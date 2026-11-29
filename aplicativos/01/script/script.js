@@ -468,8 +468,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const AC = window.AudioContext || window.webkitAudioContext;
     let ctx = null;
     let buffer = null;
-    let shifter = null;
-    let gainNode = null;
+    let shifter = null; // O PitchShifter já atua como fonte de áudio, sem need de sourceNode
     let carregado = false;
     let carregando = false;
     let tocando = false;
@@ -483,10 +482,9 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const getCtx = () => (ctx || (ctx = new AC()));
     const getDuracao = () => (buffer ? buffer.duration : (audioEl.duration || 0));
     
-    const posicaoAtual = () => {
-        if (!tocando) return offsetInicio;
-        return Math.min(getDuracao(), offsetInicio + (getCtx().currentTime - ctxInicio) * taxa);
-    };
+    const posicaoAtual = () => tocando && ctx
+        ? Math.min(getDuracao(), offsetInicio + (ctx.currentTime - ctxInicio) * taxa)
+        : offsetInicio;
 
     const fmtTempo = (s) => {
         if (!Number.isFinite(s) || s < 0) s = 0;
@@ -499,29 +497,27 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         const dur = getDuracao(), pos = posicaoAtual();
         if (ui.seek && dur > 0) { ui.seek.max = String(dur); ui.seek.value = String(pos); }
         if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmtTempo(pos)} / ${fmtTempo(dur)}`;
-        if (pos >= dur - 0.1) { parar(); offsetInicio = 0; atualizarBotaoPlay(); return; }
+        if (pos >= dur - 0.05) { parar(); return; }
         rafId = requestAnimationFrame(loopUI);
     };
 
-    const atualizarBotaoPlay = () => {
-        if (ui.btnPlay) ui.btnPlay.textContent = tocando ? '⏸ Pausar' : '▶ Tocar';
-    };
-
-    const destruirGrafo = () => {
-        // CORREÇÃO: Removida a referência ao sourceNode órfão
-        try { if (shifter) { shifter.disconnect(); shifter.off && shifter.off(); } } catch (_) {}
-        try { if (gainNode) gainNode.disconnect(); } catch (_) {}
+    const destruirShifter = () => {
+        try { 
+            if (shifter) { 
+                shifter.disconnect(); 
+                if (shifter.off) shifter.off(); 
+            } 
+        } catch (_) {}
         shifter = null;
-        gainNode = null;
     };
 
     const parar = () => {
         if (!tocando) return;
         offsetInicio = posicaoAtual();
-        destruirGrafo();
+        destruirShifter();
         tocando = false;
         if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
-        atualizarBotaoPlay();
+        if (ui.btnPlay) ui.btnPlay.textContent = '▶ Tocar';
     };
 
     const carregar = async () => {
@@ -533,77 +529,52 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
             const c = getCtx();
             if (c.state === 'suspended') await c.resume();
             const url = audioEl.currentSrc || audioEl.src;
-            
-            // NOTA: Links diretos do Google Drive (uc?export=open) frequentemente 
-            // bloqueiam fetch por CORS ou retornam HTML de "verificação de vírus".
             const resp = await fetch(url, { mode: 'cors', credentials: 'omit' });
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            
             const ab = await resp.arrayBuffer();
             buffer = await c.decodeAudioData(ab);
             carregado = true;
             setAviso('');
             return true;
         } catch (err) {
-            setAviso(`Erro ao carregar áudio: ${err.message}. Verifique CORS ou use o fallback.`);
-            console.error("Erro no carregamento do áudio:", err);
+            setAviso(`Erro ao carregar áudio: ${err.message}`);
+            console.error("Erro no carregamento:", err);
             return false;
         } finally {
             carregando = false;
         }
     };
 
-    const calcularPitchEngine = () => {
-        // Compensa a mudança de tom causada pela alteração da taxa de reprodução
-        const compensacao = 12 * Math.log2(taxa);
-        return semitons - compensacao;
-    };
-
-    const iniciarGrafo = (offsetSegundos) => {
+    const tocarDe = async (offset) => {
         const c = getCtx();
-        destruirGrafo();
-
-        if (!buffer) return;
+        if (c.state === 'suspended') await c.resume();
+        destruirShifter();
 
         const ST = window.soundtouch;
         if (!ST || typeof ST.PitchShifter !== 'function') {
-            setAviso('Erro: soundtouchjs (PitchShifter) não foi carregado. Verifique o console.');
-            console.error("SoundTouch não encontrado em window.soundtouch:", ST);
+            setAviso('soundtouchjs não carregou. Verifique o console.');
             return;
         }
 
-        offsetInicio = Math.max(0, Math.min(offsetSegundos, buffer.duration));
+        // O PitchShifter já cria e gerencia a fonte de áudio internamente a partir do 'buffer'
+        shifter = new ST.PitchShifter(c, buffer, 4096, () => {});
+        
+        // CORREÇÃO CRÍTICA: Aplicar os valores reais de tom e andamento
+        shifter.pitchSemitones = semitons;
+        shifter.tempo = taxa;      // <-- Usa a variável 'taxa', não 1.0 fixo!
+        shifter.rate = 1.0;        // Mantém 1.0 para evitar que o motor duplique o efeito de velocidade
+
+        // Define a posição inicial de reprodução (seek)
+        const pct = (offset / buffer.duration) * 100;
+        shifter.percentagePlayed = pct;
+
+        shifter.connect(c.destination);
+
+        offsetInicio = offset;
         ctxInicio = c.currentTime;
-
-        try {
-            // O PitchShifter cria sua própria fonte de áudio internamente a partir do buffer.
-            shifter = new ST.PitchShifter(c, buffer, 4096, () => {});
-            
-            // CORREÇÃO CRÍTICA: Aplicar a taxa de andamento (tempo) atual da variável `taxa`.
-            // Antes estava fixo em 1.0, o que anulava qualquer alteração de velocidade.
-            shifter.tempo = taxa;
-            shifter.rate = 1.0; 
-            shifter.pitchSemitones = calcularPitchEngine();
-            
-        } catch (err) {
-            setAviso('Erro ao iniciar processador de áudio: ' + err.message);
-            console.error(err);
-            return;
-        }
-
-        gainNode = c.createGain();
-        gainNode.gain.value = 1.0;
-
-        shifter.connect(gainNode);
-        gainNode.connect(c.destination);
-
-        try {
-            const pct = (offsetInicio / buffer.duration) * 100;
-            shifter.percentagePlayed = pct;
-        } catch (_) {}
-
         tocando = true;
-        atualizarBotaoPlay();
+        if (ui.btnPlay) ui.btnPlay.textContent = '⏸ Pausar';
+        
         if (rafId) cancelAnimationFrame(rafId);
         rafId = requestAnimationFrame(loopUI);
     };
@@ -612,16 +583,13 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         async play() {
             const ok = await carregar();
             if (!ok || tocando) return;
-            const c = getCtx();
-            if (c.state === 'suspended') await c.resume();
-            iniciarGrafo(offsetInicio);
+            await tocarDe(offsetInicio);
         },
         pause: parar,
-        stop() {
-            parar();
-            offsetInicio = 0;
-            if (ui.seek) ui.seek.value = '0';
-            atualizarBotaoPlay();
+        stop() { 
+            parar(); 
+            offsetInicio = 0; 
+            if (ui.seek) ui.seek.value = '0'; 
         },
         async seekTo(pos) {
             const ok = await carregar();
@@ -629,38 +597,41 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
             const dur = getDuracao();
             const alvo = Math.max(0, Math.min(pos, dur));
             if (tocando) {
-                iniciarGrafo(alvo);
-            } else {
-                offsetInicio = alvo;
-                if (ui.seek) ui.seek.value = String(alvo);
+                await tocarDe(alvo);
+            } else { 
+                offsetInicio = alvo; 
+                if (ui.seek) ui.seek.value = String(alvo); 
             }
         },
         setTempo(t) {
             taxa = t;
+            if (shifter) {
+                // Atualiza o andamento em tempo real no processador
+                shifter.tempo = taxa;
+            }
             if (tocando) {
-                // Recria o grafo com a nova taxa e posição atual para aplicar o tempo
-                const pos = posicaoAtual();
-                iniciarGrafo(pos);
+                // Recalcula o ponto de partida para o cálculo de posicaoAtual() continuar preciso
+                offsetInicio = posicaoAtual();
+                ctxInicio = getCtx().currentTime;
             }
         },
         setTom(s) {
             semitons = s;
-            if (tocando) {
-                // Recria o grafo com o novo cálculo de pitch
-                const pos = posicaoAtual();
-                iniciarGrafo(pos);
+            if (shifter) {
+                // Atualiza a tonalidade em tempo real no processador
+                shifter.pitchSemitones = semitons;
             }
         },
         async preload() { await carregar(); },
         getDuracao,
         getPosicao: () => posicaoAtual(),
         estaTocando: () => tocando,
-        limpar() {
-            parar();
-            try { if (ctx) ctx.close(); } catch (_) {}
-            ctx = null;
-            buffer = null;
-            carregado = false;
+        limpar() { 
+            parar(); 
+            try { if (ctx) ctx.close(); } catch (_) {} 
+            ctx = null; 
+            buffer = null; 
+            carregado = false; 
         }
     };
 }
