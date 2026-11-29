@@ -198,7 +198,6 @@ function exportarLicaoAtualPdf() {
     `);
     janelaPdf.document.close();
 
-    // Clona o nó diretamente no contexto da janela de impressão para preservar os <canvas>
     const cloneArticle = janelaPdf.document.importNode(article, true);
     janelaPdf.document.body.appendChild(cloneArticle);
 
@@ -528,9 +527,11 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const aplicarEngineParams = () => {
         if (!engine) return;
         try {
-            engine.pitchSemitones = semitons;
-            engine.tempo = 1.0 / taxa;
-            engine.rate = 1.0;
+            const fatorPitch = Math.pow(2, semitons / 12);
+            if ('pitchSemitones' in engine) engine.pitchSemitones = semitons;
+            if ('pitch' in engine) engine.pitch = fatorPitch;
+            if ('tempo' in engine) engine.tempo = 1.0 / Math.max(taxa, 0.05);
+            if ('rate' in engine) engine.rate = 1.0;
         } catch (_) {}
     };
 
@@ -549,13 +550,13 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         gainNode = c.createGain();
         gainNode.gain.value = 1.0;
 
-        const ST = window.soundtouch;
-        if (!ST || typeof ST.SoundTouch !== 'function') {
+        const st = obterSoundTouch();
+        if (!st || typeof st.SoundTouch !== 'function') {
             setAviso('soundtouchjs não carregou. Verifique o console.');
             return;
         }
 
-        engine = new ST.SoundTouch(c.sampleRate);
+        engine = new st.SoundTouch(c.sampleRate);
         aplicarEngineParams();
 
         const bufferSize = 4096;
@@ -565,7 +566,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         const canalL = buffer.getChannelData(0);
         const canalR = canais > 1 ? buffer.getChannelData(1) : canalL;
 
-        let filaOut = new Float32Array(bufferSize * 2 * 4);
+        let filaOut = new Float32Array(bufferSize * 2 * 8);
 
         const garantirFila = (frames) => {
             const precisa = frames * 2;
@@ -576,6 +577,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         };
 
         const empurrarFila = (dados, frames) => {
+            if (!frames || frames <= 0) return;
             garantirFila(filaCount + frames);
             filaOut.set(dados.subarray(0, frames * 2), filaCount * 2);
             filaCount += frames;
@@ -599,23 +601,29 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         };
 
         const inI = new Float32Array(bufferSize * 2);
-        const outI = new Float32Array(bufferSize * 2 * 4);
+        const outI = new Float32Array(bufferSize * 2 * 8);
 
         processor.onaudioprocess = (e) => {
             const outL = e.outputBuffer.getChannelData(0);
             const outR = e.outputBuffer.numberOfChannels > 1 ? e.outputBuffer.getChannelData(1) : outL;
 
-            if (!engine || !buffer) { outL.fill(0); outR.fill(0); return; }
+            if (!engine || !buffer) {
+                outL.fill(0);
+                outR.fill(0);
+                return;
+            }
 
             try {
                 aplicarEngineParams();
 
-                while (filaCount < bufferSize) {
+                let iteracoes = 0;
+                while (filaCount < bufferSize && iteracoes < 32) {
+                    iteracoes++;
                     const disponivel = buffer.length - posicaoBuffer;
                     if (disponivel <= 0) break;
 
                     const faltaSaida = bufferSize - filaCount;
-                    const entradaNecessaria = Math.max(1, Math.ceil(faltaSaida / Math.max(taxa, 0.01)));
+                    const entradaNecessaria = Math.max(1, Math.ceil(faltaSaida * Math.max(taxa, 0.05)));
                     const ler = Math.min(Math.min(entradaNecessaria, bufferSize), disponivel);
 
                     for (let i = 0; i < ler; i++) {
@@ -634,10 +642,12 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
                     engine.process();
 
                     let got;
+                    let loopsSaida = 0;
                     do {
-                        got = engine.outputBuffer.receiveSamples(outI, outI.length / 2);
+                        got = engine.outputBuffer.receiveSamples(outI, Math.floor(outI.length / 2));
                         if (got > 0) empurrarFila(outI, got);
-                    } while (got > 0);
+                        loopsSaida++;
+                    } while (got > 0 && loopsSaida < 16);
 
                     if (posicaoBuffer >= buffer.length) break;
                 }
@@ -701,7 +711,14 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         getDuracao,
         getPosicao: () => posicaoAtual(),
         estaTocando: () => tocando,
-        limpar() { parar(); try { if (ctx) ctx.close(); } catch (_) {} ctx = null; buffer = null; carregado = false; filaCount = 0; }
+        limpar() {
+            parar();
+            try { if (ctx) ctx.close(); } catch (_) {}
+            ctx = null;
+            buffer = null;
+            carregado = false;
+            filaCount = 0;
+        }
     };
 }
 
@@ -805,21 +822,20 @@ function renderAudioBlock(innerContent) {
     btnStop.onclick = () => { motor.stop(); atualizarBotoes(); };
 
     seek.oninput = () => {
-    const pos = parseFloat(seek.value) || 0;
-    if (!motor.estaTocando()) motor.seekTo(pos);
-};
+        const pos = parseFloat(seek.value) || 0;
+        if (!motor.estaTocando()) motor.seekTo(pos);
+    };
     seek.onchange = () => {
-    motor.seekTo(parseFloat(seek.value) || 0);
+        motor.seekTo(parseFloat(seek.value) || 0);
     };
 
-    // Velocidade e tom: chamadas SÍNCRONAS (não travam a UI)
     btnLento.onclick = () => {
-        taxa = Math.max(minVel, taxa - passoVel);
+        taxa = Math.max(minVel, Number((taxa - passoVel).toFixed(2)));
         motor.setTempo(taxa);
         atualizarBotoes();
     };
     btnRapido.onclick = () => {
-        taxa = Math.min(maxVel, taxa + passoVel);
+        taxa = Math.min(maxVel, Number((taxa + passoVel).toFixed(2)));
         motor.setTempo(taxa);
         atualizarBotoes();
     };
@@ -857,9 +873,6 @@ function renderAudioBlock(innerContent) {
     box.append(linhaTransporte, linhaAndamento, linhaTom, avisoStatus, audio);
     return box;
 }
-
-
-
 
 // ============================================================
 // ORQUESTRADOR DE RENDERIZAÇÃO DE BLOCOS
