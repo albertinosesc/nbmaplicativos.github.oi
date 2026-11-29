@@ -442,119 +442,55 @@ function obterSoundTouch() {
 }
 
 function criarMotorTonalidade(audioEl, avisoEl, ui) {
-    // ui = { btnPlay, btnStop, seek, tempoLabel, statusLabel }
     const AC = window.AudioContext || window.webkitAudioContext;
     let ctx = null;
     let buffer = null;
-    let source = null;
-    let scriptNode = null;
-    let gainNode = null;
-    let engine = null;
+    let sourceNode = null;
+    let shifter = null;
     let carregado = false;
     let carregando = false;
     let tocando = false;
     let semitons = 0;
     let taxa = 1.0;
-    let offsetInicio = 0;     // posição no buffer quando o source.start() foi chamado
-    let ctxInicio = 0;        // ctx.currentTime no start
+    let offsetInicio = 0;
+    let ctxInicio = 0;
     let rafId = null;
 
     const setAviso = (m) => { if (avisoEl) avisoEl.textContent = m || ''; };
-
-    const getCtx = () => {
-        if (!ctx) ctx = new AC();
-        return ctx;
-    };
-
+    const getCtx = () => (ctx || (ctx = new AC()));
     const getDuracao = () => (buffer ? buffer.duration : (audioEl.duration || 0));
-    const posicaoAtual = () => {
-        if (!tocando || !ctx) return offsetInicio;
-        return Math.min(getDuracao(), offsetInicio + (ctx.currentTime - ctxInicio) * taxa);
-    };
+    const posicaoAtual = () => tocando && ctx
+        ? Math.min(getDuracao(), offsetInicio + (ctx.currentTime - ctxInicio) * taxa)
+        : offsetInicio;
 
-    const pararSource = () => {
-        if (source) {
-            try { source.onended = null; source.stop(); source.disconnect(); } catch (_) {}
-            source = null;
-        }
-        tocando = false;
-        if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    const fmtTempo = (s) => {
+        if (!Number.isFinite(s) || s < 0) s = 0;
+        const m = Math.floor(s / 60), r = Math.floor(s % 60);
+        return `${m}:${String(r).padStart(2, '0')}`;
     };
 
     const loopUI = () => {
         if (!tocando) return;
-        const dur = getDuracao();
-        const pos = posicaoAtual();
-        if (ui.seek && dur > 0) {
-            ui.seek.max = String(dur);
-            ui.seek.value = String(pos);
-        }
-        if (ui.tempoLabel) {
-            ui.tempoLabel.textContent = `${fmtTempo(pos)} / ${fmtTempo(dur)}`;
-        }
-        if (pos >= dur - 0.05) {
-            pararSource();
-            offsetInicio = 0;
-            if (ui.btnPlay) ui.btnPlay.textContent = '▶ Tocar';
-            return;
-        }
+        const dur = getDuracao(), pos = posicaoAtual();
+        if (ui.seek && dur > 0) { ui.seek.max = String(dur); ui.seek.value = String(pos); }
+        if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmtTempo(pos)} / ${fmtTempo(dur)}`;
+        if (pos >= dur - 0.05) { parar(); return; }
         rafId = requestAnimationFrame(loopUI);
     };
 
-    const fmtTempo = (s) => {
-        if (!Number.isFinite(s) || s < 0) s = 0;
-        const m = Math.floor(s / 60);
-        const r = Math.floor(s % 60);
-        return `${m}:${String(r).padStart(2, '0')}`;
+    const destruirShifter = () => {
+        try { if (shifter) { shifter.disconnect(); shifter.off && shifter.off(); } } catch (_) {}
+        try { if (sourceNode) { sourceNode.onended = null; sourceNode.stop(); sourceNode.disconnect(); } } catch (_) {}
+        shifter = null; sourceNode = null;
     };
 
-    const montarGrafo = () => {
-        const c = getCtx();
-        // Engine sempre presente; se falhar, ainda toca sem transposição
-        try {
-            engine = new window.soundtouch.SoundTouch(c.sampleRate);
-            engine.tempo = 1.0;
-            engine.pitchSemitones = semitons;
-        } catch (_) { engine = null; }
-
-        if (!engine) return false;
-
-        const bufSize = 4096;
-        scriptNode = c.createScriptProcessor(bufSize, 2, 2);
-        gainNode = c.createGain();
-        gainNode.gain.value = 1.0;
-
-        const inI = new Float32Array(bufSize * 2);
-        const outI = new Float32Array(bufSize * 2);
-
-        scriptNode.onaudioprocess = (e) => {
-            const iL = e.inputBuffer.getChannelData(0);
-            const iR = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : iL;
-            const oL = e.outputBuffer.getChannelData(0);
-            const oR = e.outputBuffer.numberOfChannels > 1 ? e.outputBuffer.getChannelData(1) : oL;
-            if (!engine || semitons === 0) { oL.set(iL); oR.set(iR); return; }
-            try {
-                engine.pitchSemitones = semitons;
-                for (let i = 0; i < bufSize; i++) { inI[i*2]=iL[i]; inI[i*2+1]=iR[i]; }
-                engine.inputBuffer.putSamples(inI, 0, bufSize);
-                engine.process();
-                const got = engine.outputBuffer.receiveSamples(outI, bufSize);
-                for (let i = 0; i < bufSize; i++) {
-                    if (i < got) { oL[i]=outI[i*2]; oR[i]=outI[i*2+1]; }
-                    else { oL[i]=0; oR[i]=0; }
-                }
-            } catch (_) { oL.set(iL); oR.set(iR); }
-        };
-
-        scriptNode.connect(gainNode);
-        gainNode.connect(c.destination);
-        return true;
-    };
-
-    const limparGrafo = () => {
-        try { if (scriptNode) { scriptNode.disconnect(); scriptNode.onaudioprocess = null; } } catch (_) {}
-        try { if (gainNode) gainNode.disconnect(); } catch (_) {}
-        scriptNode = null; gainNode = null; engine = null;
+    const parar = () => {
+        if (!tocando) return;
+        offsetInicio = posicaoAtual();
+        destruirShifter();
+        tocando = false;
+        if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+        if (ui.btnPlay) ui.btnPlay.textContent = '▶ Tocar';
     };
 
     const carregar = async () => {
@@ -574,7 +510,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
             setAviso('');
             return true;
         } catch (err) {
-            setAviso(`Erro ao carregar áudio: ${err.message}. Se for CORS, o servidor bloqueia.`);
+            setAviso(`Erro ao carregar áudio: ${err.message}`);
             return false;
         } finally {
             carregando = false;
@@ -584,63 +520,41 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const tocarDe = async (offset) => {
         const c = getCtx();
         if (c.state === 'suspended') await c.resume();
-        if (!montarGrafo()) {
-            // Fallback: toca pelo elemento nativo, sem transposição
-            try { audioEl.currentTime = offset; audioEl.playbackRate = taxa; await audioEl.play(); } catch (_) {}
-            tocando = true; offsetInicio = offset; ctxInicio = c.currentTime;
-            loopUI();
+        destruirShifter();
+
+        // Fonte do buffer
+        sourceNode = c.createBufferSource();
+        sourceNode.buffer = buffer;
+
+        // PitchShifter do soundtouchjs (já cuida de pitch + tempo internamente)
+        const ST = window.soundtouch;
+        if (!ST || typeof ST.PitchShifter !== 'function') {
+            setAviso('soundtouchjs não carregou. Verifique o console.');
             return;
         }
-        pararSource();
-        source = c.createBufferSource();
-        source.buffer = buffer;
-        source.playbackRate.value = taxa;
-        source.connect(scriptNode);
+        shifter = new ST.PitchShifter(c, buffer, 4096, () => {});
+        shifter.pitchSemitones = semitons;
+        shifter.tempo = 1.0;
+        shifter.rate = 1.0;
+
+        shifter.connect(c.destination);
+
         offsetInicio = Math.max(0, Math.min(offset, buffer.duration));
         ctxInicio = c.currentTime;
-        source.start(0, offsetInicio);
+        sourceNode.start(0, offsetInicio);
         tocando = true;
         if (ui.btnPlay) ui.btnPlay.textContent = '⏸ Pausar';
         rafId = requestAnimationFrame(loopUI);
-        source.onended = () => {
-            // Só marca como parado se ninguém parou manualmente
-            if (tocando) {
-                tocando = false;
-                offsetInicio = 0;
-                if (ui.btnPlay) ui.btnPlay.textContent = '▶ Tocar';
-            }
-        };
     };
 
-    const pausar = () => {
-        if (!tocando) return;
-        offsetInicio = posicaoAtual();
-        if (source) {
-            try { source.onended = null; source.stop(); source.disconnect(); } catch (_) {}
-            source = null;
-        }
-        tocando = false;
-        if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
-        if (ui.btnPlay) ui.btnPlay.textContent = '▶ Tocar';
-    };
-
-    const stop = () => {
-        pausar();
-        offsetInicio = 0;
-        if (ui.seek) ui.seek.value = '0';
-        if (ui.tempoLabel) ui.tempoLabel.textContent = `0:00 / ${fmtTempo(getDuracao())}`;
-    };
-
-    // API pública
     return {
         async play() {
             const ok = await carregar();
-            if (!ok) return;
-            if (tocando) return;
+            if (!ok || tocando) return;
             await tocarDe(offsetInicio);
         },
-        pause() { pausar(); },
-        stop() { stop(); },
+        pause: parar,
+        stop() { parar(); offsetInicio = 0; if (ui.seek) ui.seek.value = '0'; },
         async seekTo(pos) {
             const ok = await carregar();
             if (!ok) return;
@@ -651,29 +565,19 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         },
         setTempo(t) {
             taxa = t;
-            if (source) {
-                try { source.playbackRate.value = t; } catch (_) {}
-            }
-            // recalibra referência para o seek continuar correto
-            if (tocando) {
-                const pos = posicaoAtual();
-                offsetInicio = pos;
-                ctxInicio = getCtx().currentTime;
-            }
+            if (shifter) { try { shifter.tempo = 1.0; } catch (_) {} }
+            if (sourceNode) { try { sourceNode.playbackRate.value = t; } catch (_) {} }
+            if (tocando) { offsetInicio = posicaoAtual(); ctxInicio = getCtx().currentTime; }
         },
         setTom(s) {
             semitons = s;
-            if (engine) engine.pitchSemitones = s;
+            if (shifter) { try { shifter.pitchSemitones = s; } catch (_) {} }
         },
         async preload() { await carregar(); },
         getDuracao,
         getPosicao: () => posicaoAtual(),
         estaTocando: () => tocando,
-        limpar() {
-            pararSource(); limparGrafo();
-            try { if (ctx) ctx.close(); } catch (_) {}
-            ctx = null; buffer = null; carregado = false;
-        }
+        limpar() { parar(); try { if (ctx) ctx.close(); } catch (_) {} ctx = null; buffer = null; carregado = false; }
     };
 }
 
