@@ -765,8 +765,12 @@ function renderAudioBlock(innerContent) {
     btnStop.onclick = () => { motor.stop(); atualizarBotoes(); };
 
     seek.oninput = () => {
-        motor.seekTo(parseFloat(seek.value) || 0);
-    };
+    const pos = parseFloat(seek.value) || 0;
+    if (!motor.estaTocando()) motor.seekTo(pos);
+};
+seek.onchange = () => {
+    motor.seekTo(parseFloat(seek.value) || 0);
+};
 
     // Velocidade e tom: chamadas SÍNCRONAS (não travam a UI)
     btnLento.onclick = () => {
