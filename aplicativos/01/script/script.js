@@ -446,22 +446,24 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     let ctx = null;
     let buffer = null;
     let sourceNode = null;
-    let shifter = null;
+    let processor = null;
+    let engine = null;            // SoundTouch (não PitchShifter)
     let carregado = false;
     let carregando = false;
     let tocando = false;
     let semitons = 0;
     let taxa = 1.0;
-    let offsetInicio = 0;
-    let ctxInicio = 0;
+    let offsetInicio = 0;         // posição no buffer no momento do start
+    let ctxInicio = 0;            // ctx.currentTime no start
     let rafId = null;
+    let ultimoBufferOut = null;
 
     const setAviso = (m) => { if (avisoEl) avisoEl.textContent = m || ''; };
     const getCtx = () => (ctx || (ctx = new AC()));
     const getDuracao = () => (buffer ? buffer.duration : (audioEl.duration || 0));
     const posicaoAtual = () => {
-        if (!tocando || !ctx) return offsetInicio;
-        return Math.min(getDuracao(), offsetInicio + (ctx.currentTime - ctxInicio) * taxa);
+        if (!tocando) return offsetInicio;
+        return Math.min(getDuracao(), offsetInicio + (getCtx().currentTime - ctxInicio) * taxa);
     };
 
     const fmtTempo = (s) => {
@@ -475,15 +477,21 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         const dur = getDuracao(), pos = posicaoAtual();
         if (ui.seek && dur > 0) { ui.seek.max = String(dur); ui.seek.value = String(pos); }
         if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmtTempo(pos)} / ${fmtTempo(dur)}`;
-        if (pos >= dur - 0.05) { parar(); return; }
+        if (pos >= dur - 0.05) { parar(); offsetInicio = 0; atualizarBotaoPlay(); return; }
         rafId = requestAnimationFrame(loopUI);
     };
 
+    const atualizarBotaoPlay = () => {
+        if (ui.btnPlay) ui.btnPlay.textContent = tocando ? '⏸ Pausar' : '▶ Tocar';
+    };
+
     const destruirGrafo = () => {
-        try { if (shifter) { shifter.disconnect(); shifter.off && shifter.off(); } } catch (_) {}
+        try { if (processor) { processor.disconnect(); processor.onaudioprocess = null; } } catch (_) {}
         try { if (sourceNode) { sourceNode.onended = null; sourceNode.stop(); sourceNode.disconnect(); } } catch (_) {}
-        shifter = null;
+        processor = null;
         sourceNode = null;
+        engine = null;
+        ultimoBufferOut = null;
     };
 
     const parar = () => {
@@ -492,7 +500,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         destruirGrafo();
         tocando = false;
         if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
-        if (ui.btnPlay) ui.btnPlay.textContent = '▶ Tocar';
+        atualizarBotaoPlay();
     };
 
     const carregar = async () => {
@@ -519,14 +527,12 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         }
     };
 
-    // Cria um novo grafo a partir de um offset, aplicando semitons e taxa atuais
-    const iniciarGrafo = async (offset) => {
+    const iniciarGrafo = (offset) => {
         const c = getCtx();
-        if (c.state === 'suspended') await c.resume();
         destruirGrafo();
 
         const ST = window.soundtouch;
-        if (!ST || typeof ST.PitchShifter !== 'function') {
+        if (!ST || typeof ST.SoundTouch !== 'function') {
             setAviso('soundtouchjs não carregou. Verifique o console.');
             return false;
         }
@@ -534,42 +540,56 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         offsetInicio = Math.max(0, Math.min(offset, buffer.duration));
         ctxInicio = c.currentTime;
 
-        // playbackRate controla a VELOCIDADE (e afeta a duração real tocada)
-        // pitchSemitones controla o TOM (independente da velocidade)
         sourceNode = c.createBufferSource();
         sourceNode.buffer = buffer;
-        sourceNode.playbackRate.value = taxa;
 
-        shifter = new ST.PitchShifter(c, buffer, 4096, () => {});
-        shifter.pitchSemitones = semitons;
-        shifter.tempo = 1.0;   // tempo interno do shifter sempre 1.0
-        shifter.rate = 1.0;    // rate interno sempre 1.0
+        engine = new ST.SoundTouch(c.sampleRate);
+        engine.tempo = 1.0;              // velocidade fica no sourceNode
+        engine.pitchSemitones = semitons;
 
-        // O shifter lê o buffer do INÍCIO. Para começar no offset, precisamos
-        // usar sourceNode com offset. Como o PitchShifter não aceita offset,
-        // usamos o sourceNode para alimentar o shifter via MediaElementSource?
-        // Não — o PitchShifter espera um AudioBuffer, não um nó.
-        //
-        // Solução: o PitchShifter do soundtouchjs NÃO toca um AudioBufferSourceNode.
-        // Ele toca o buffer diretamente via ScriptProcessor interno. Portanto,
-        // o "start/stop" é controlado por nós: criamos o shifter, ele conecta ao
-        // destino e começa a tocar do início do buffer IMEDIATAMENTE.
-        //
-        // Para respeitar o offset e o playbackRate, precisamos contornar:
-        // - PitchShifter tem uma propriedade interna `_filter.sourcePosition`.
-        // - Podemos setá-la via `shifter.percentagePlayed = pct`.
+        const bufferSize = 4096;
+        processor = c.createScriptProcessor(bufferSize, 2, 2);
+        const interleavedIn = new Float32Array(bufferSize * 2);
+        const interleavedOut = new Float32Array(bufferSize * 2);
 
-        shifter.connect(c.destination);
+        processor.onaudioprocess = (e) => {
+            const inL = e.inputBuffer.getChannelData(0);
+            const inR = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : inL;
+            const outL = e.outputBuffer.getChannelData(0);
+            const outR = e.outputBuffer.numberOfChannels > 1 ? e.outputBuffer.getChannelData(1) : outL;
 
-        // Ajusta posição inicial do shifter (em % do buffer)
-        try {
-            const pct = offsetInicio / buffer.duration;
-            shifter.percentagePlayed = pct * 100;
-        } catch (_) {}
+            if (!engine) { outL.set(inL); outR.set(inR); return; }
 
-        // O PitchShifter tem seu próprio sourcePosition interno; usamos como relógio
+            try {
+                // Atualiza pitch a cada bloco — SoundTouch aceita em runtime
+                engine.pitchSemitones = semitons;
+
+                for (let i = 0; i < bufferSize; i++) {
+                    interleavedIn[i * 2] = inL[i];
+                    interleavedIn[i * 2 + 1] = inR[i];
+                }
+                engine.inputBuffer.putSamples(interleavedIn, 0, bufferSize);
+                engine.process();
+                const got = engine.outputBuffer.receiveSamples(interleavedOut, bufferSize);
+
+                for (let i = 0; i < bufferSize; i++) {
+                    if (i < got) {
+                        outL[i] = interleavedOut[i * 2];
+                        outR[i] = interleavedOut[i * 2 + 1];
+                    } else { outL[i] = 0; outR[i] = 0; }
+                }
+            } catch (_) {
+                outL.set(inL); outR.set(inR);
+            }
+        };
+
+        sourceNode.connect(processor);
+        processor.connect(c.destination);
+
+        sourceNode.playbackRate.value = taxa;   // VELOCIDADE
+        sourceNode.start(0, offsetInicio);
         tocando = true;
-        if (ui.btnPlay) ui.btnPlay.textContent = '⏸ Pausar';
+        atualizarBotaoPlay();
         if (rafId) cancelAnimationFrame(rafId);
         rafId = requestAnimationFrame(loopUI);
         return true;
@@ -579,31 +599,30 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         async play() {
             const ok = await carregar();
             if (!ok || tocando) return;
-            await iniciarGrafo(offsetInicio);
+            iniciarGrafo(offsetInicio);
         },
         pause: parar,
-        stop() { parar(); offsetInicio = 0; if (ui.seek) ui.seek.value = '0'; },
+        stop() { parar(); offsetInicio = 0; if (ui.seek) ui.seek.value = '0'; atualizarBotaoPlay(); },
         async seekTo(pos) {
             const ok = await carregar();
             if (!ok) return;
             const dur = getDuracao();
             const alvo = Math.max(0, Math.min(pos, dur));
-            if (tocando) await iniciarGrafo(alvo);
+            if (tocando) { iniciarGrafo(alvo); }
             else { offsetInicio = alvo; if (ui.seek) ui.seek.value = String(alvo); }
         },
-        async setTempo(t) {
+        setTempo(t) {
             taxa = t;
-            if (tocando) {
-                const pos = posicaoAtual();
-                await iniciarGrafo(pos);
+            if (tocando && sourceNode) {
+                try { sourceNode.playbackRate.value = t; } catch (_) {}
+                // recalibra relógio para o seek continuar correto
+                offsetInicio = posicaoAtual();
+                ctxInicio = getCtx().currentTime;
             }
         },
-        async setTom(s) {
+        setTom(s) {
             semitons = s;
-            if (tocando) {
-                const pos = posicaoAtual();
-                await iniciarGrafo(pos);
-            }
+            if (engine) { try { engine.pitchSemitones = s; } catch (_) {} }
         },
         async preload() { await carregar(); },
         getDuracao,
@@ -710,16 +729,46 @@ function renderAudioBlock(innerContent) {
         await motor.play();
         atualizarBotoes();
     };
+
     btnStop.onclick = () => { motor.stop(); atualizarBotoes(); };
-    seek.oninput = async () => { await motor.seekTo(parseFloat(seek.value) || 0); };
 
-    btnLento.onclick = async () => { taxa = Math.max(minVel, taxa - passoVel); await motor.setTempo(taxa); atualizarBotoes(); };
-btnRapido.onclick = async () => { taxa = Math.min(maxVel, taxa + passoVel); await motor.setTempo(taxa); atualizarBotoes(); };
-btnNormalVel.onclick = async () => { taxa = 1.0; await motor.setTempo(taxa); atualizarBotoes(); };
+    seek.oninput = () => {
+        motor.seekTo(parseFloat(seek.value) || 0);
+    };
 
-btnTomMenos.onclick = async () => { semitons = Math.max(minTom, semitons - 1); await motor.setTom(semitons); atualizarBotoes(); };
-btnTomMais.onclick = async () => { semitons = Math.min(maxTom, semitons + 1); await motor.setTom(semitons); atualizarBotoes(); };
-btnTomZero.onclick = async () => { semitons = 0; await motor.setTom(0); atualizarBotoes(); };
+    // Velocidade e tom: chamadas SÍNCRONAS (não travam a UI)
+    btnLento.onclick = () => {
+        taxa = Math.max(minVel, taxa - passoVel);
+        motor.setTempo(taxa);
+        atualizarBotoes();
+    };
+    btnRapido.onclick = () => {
+        taxa = Math.min(maxVel, taxa + passoVel);
+        motor.setTempo(taxa);
+        atualizarBotoes();
+    };
+    btnNormalVel.onclick = () => {
+        taxa = 1.0;
+        motor.setTempo(taxa);
+        atualizarBotoes();
+    };
+
+    btnTomMenos.onclick = () => {
+        semitons = Math.max(minTom, semitons - 1);
+        motor.setTom(semitons);
+        atualizarBotoes();
+    };
+    btnTomMais.onclick = () => {
+        semitons = Math.min(maxTom, semitons + 1);
+        motor.setTom(semitons);
+        atualizarBotoes();
+    };
+    btnTomZero.onclick = () => {
+        semitons = 0;
+        motor.setTom(0);
+        atualizarBotoes();
+    };
+
     if (driveInfo) {
         audio.addEventListener('error', () => {
             motor.limpar();
@@ -727,13 +776,11 @@ btnTomZero.onclick = async () => { semitons = 0; await motor.setTom(0); atualiza
         }, { once: true });
     }
 
-    // Pré-carrega em background (não bloqueia)
     setTimeout(() => { motor.preload(); }, 300);
 
     box.append(linhaTransporte, linhaAndamento, linhaTom, avisoStatus, audio);
     return box;
 }
-
 // ============================================================
 // ORQUESTRADOR DE RENDERIZAÇÃO DE BLOCOS
 // ============================================================
