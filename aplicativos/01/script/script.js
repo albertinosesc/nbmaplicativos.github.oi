@@ -410,11 +410,18 @@ async function loadLesson(fileName) {
     }
 }
 
+
 // ============================================================
-// MÓDULO DE ÁUDIO: ANDAMENTO E TONALIDADE SEPARADOS
+// MÓDULO DE ÁUDIO — SOUND­TOUCHJS 0.1.30
+// Reprodução, andamento e tonalidade independentes
 // ============================================================
+
+// ------------------------------------------------------------
+// 1. CONVERTER URL DO GOOGLE DRIVE
+// ------------------------------------------------------------
 function converterUrlGoogleDrive(url) {
     const str = String(url || '').trim();
+
     const match =
         str.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
         str.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i) ||
@@ -423,13 +430,18 @@ function converterUrlGoogleDrive(url) {
     if (!match) return null;
 
     const fileId = match[1];
+
     return {
         fileId,
-        directUrl: `https://docs.google.com/uc?export=open&id=${fileId}`,
+        directUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
         previewUrl: `https://drive.google.com/file/d/${fileId}/preview`
     };
 }
 
+
+// ------------------------------------------------------------
+// 2. LOCALIZAR A BIBLIOTECA SOUNDTOUCH
+// ------------------------------------------------------------
 function obterSoundTouch() {
     const candidatos = [
         window.soundtouch,
@@ -438,220 +450,521 @@ function obterSoundTouch() {
         window
     ].filter(Boolean);
 
-    return candidatos.find((obj) => obj && (obj.SoundTouch || obj.PitchShifter)) || null;
+    for (const obj of candidatos) {
+        if (typeof obj.PitchShifter === 'function') {
+            return obj;
+        }
+    }
+
+    if (typeof window.PitchShifter === 'function') {
+        return { PitchShifter: window.PitchShifter };
+    }
+
+    return null;
 }
 
+
+// ------------------------------------------------------------
+// 3. MOTOR DE ÁUDIO
+// ------------------------------------------------------------
 function criarMotorTonalidade(audioEl, avisoEl, ui) {
+
     const AC = window.AudioContext || window.webkitAudioContext;
+
     let ctx = null;
     let buffer = null;
-    let sourceNode = null;
     let shifter = null;
     let gainNode = null;
+
     let carregado = false;
-    let carregando = false;
+    let carregando = null;
     let tocando = false;
+
     let semitons = 0;
     let taxa = 1.0;
+
     let offsetInicio = 0;
     let ctxInicio = 0;
+
     let rafId = null;
 
-    const setAviso = (m) => { if (avisoEl) avisoEl.textContent = m || ''; };
-    const getCtx = () => (ctx || (ctx = new AC()));
-    const getDuracao = () => (buffer ? buffer.duration : (audioEl.duration || 0));
+    const setAviso = (mensagem) => {
+        if (avisoEl) avisoEl.textContent = mensagem || '';
+    };
+
+    const getCtx = () => {
+        if (!AC) {
+            throw new Error('Este navegador não suporta Web Audio API.');
+        }
+
+        if (!ctx || ctx.state === 'closed') {
+            ctx = new AC();
+        }
+
+        return ctx;
+    };
+
+    const getDuracao = () => {
+        return buffer ? buffer.duration : 0;
+    };
+
     const posicaoAtual = () => {
-        if (!tocando) return offsetInicio;
-        return Math.min(getDuracao(), offsetInicio + (getCtx().currentTime - ctxInicio) * taxa);
+        if (!tocando || !ctx) return offsetInicio;
+
+        const decorrido = ctx.currentTime - ctxInicio;
+
+        return Math.min(
+            getDuracao(),
+            Math.max(0, offsetInicio + decorrido * taxa)
+        );
     };
 
-    const fmtTempo = (s) => {
-        if (!Number.isFinite(s) || s < 0) s = 0;
-        const m = Math.floor(s / 60), r = Math.floor(s % 60);
-        return `${m}:${String(r).padStart(2, '0')}`;
-    };
+    const fmtTempo = (segundos) => {
+        if (!Number.isFinite(segundos) || segundos < 0) {
+            segundos = 0;
+        }
 
-    const loopUI = () => {
-        if (!tocando) return;
-        const dur = getDuracao(), pos = posicaoAtual();
-        if (ui.seek && dur > 0) { ui.seek.max = String(dur); ui.seek.value = String(pos); }
-        if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmtTempo(pos)} / ${fmtTempo(dur)}`;
-        if (pos >= dur - 0.1) { parar(); offsetInicio = 0; atualizarBotaoPlay(); return; }
-        rafId = requestAnimationFrame(loopUI);
+        const minutos = Math.floor(segundos / 60);
+        const resto = Math.floor(segundos % 60);
+
+        return `${minutos}:${String(resto).padStart(2, '0')}`;
     };
 
     const atualizarBotaoPlay = () => {
-        if (ui.btnPlay) ui.btnPlay.textContent = tocando ? '⏸ Pausar' : '▶ Tocar';
-    };
-
-    const destruirGrafo = () => {
-        try { if (shifter) { shifter.disconnect(); shifter.off && shifter.off(); } } catch (_) {}
-        try { if (sourceNode) { sourceNode.onended = null; sourceNode.stop(); sourceNode.disconnect(); } } catch (_) {}
-        try { if (gainNode) gainNode.disconnect(); } catch (_) {}
-        shifter = null;
-        sourceNode = null;
-        gainNode = null;
-    };
-
-    const parar = () => {
-        if (!tocando) return;
-        offsetInicio = posicaoAtual();
-        destruirGrafo();
-        tocando = false;
-        if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
-        atualizarBotaoPlay();
-    };
-
-    const carregar = async () => {
-        if (carregado) return true;
-        if (carregando) return false;
-        carregando = true;
-        setAviso('Carregando áudio...');
-        try {
-            const c = getCtx();
-            if (c.state === 'suspended') await c.resume();
-            const url = audioEl.currentSrc || audioEl.src;
-            const resp = await fetch(url, { mode: 'cors', credentials: 'omit' });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            const ab = await resp.arrayBuffer();
-            buffer = await c.decodeAudioData(ab);
-            carregado = true;
-            setAviso('');
-            return true;
-        } catch (err) {
-            setAviso(`Erro ao carregar áudio: ${err.message}`);
-            return false;
-        } finally {
-            carregando = false;
+        if (ui.btnPlay) {
+            ui.btnPlay.textContent = tocando ? '⏸ Pausar' : '▶ Tocar';
         }
     };
 
-    const calcularPitchEngine = () => {
-        const compensacao = 12 * Math.log2(taxa);
-        return semitons - compensacao;
-    };
+    // --------------------------------------------------------
+    // ATUALIZAÇÃO DA INTERFACE
+    // --------------------------------------------------------
+    const loopUI = () => {
+        if (!tocando) return;
 
-    const iniciarGrafo = (offsetSegundos) => {
-        const c = getCtx();
-        destruirGrafo();
+        const duracao = getDuracao();
+        const posicao = posicaoAtual();
 
-        if (!buffer) return;
+        if (ui.seek && !ui.isSeeking?.() && duracao > 0) {
+            ui.seek.max = String(duracao);
+            ui.seek.value = String(posicao);
+        }
 
-        const ST = window.soundtouch;
-        if (!ST || typeof ST.PitchShifter !== 'function') {
-            setAviso('soundtouchjs (PitchShifter) não carregou. Verifique o console.');
+        if (ui.tempoLabel) {
+            ui.tempoLabel.textContent =
+                `${fmtTempo(posicao)} / ${fmtTempo(duracao)}`;
+        }
+
+        if (duracao > 0 && posicao >= duracao - 0.15) {
+            parar();
+            offsetInicio = 0;
+
+            if (ui.seek) ui.seek.value = '0';
+
+            if (ui.tempoLabel) {
+                ui.tempoLabel.textContent =
+                    `0:00 / ${fmtTempo(duracao)}`;
+            }
+
+            atualizarBotaoPlay();
             return;
         }
 
-        offsetInicio = Math.max(0, Math.min(offsetSegundos, buffer.duration));
-        ctxInicio = c.currentTime;
-
-        sourceNode = c.createBufferSource();
-        sourceNode.buffer = buffer;
-        sourceNode.playbackRate.value = taxa;
-
-        shifter = new ST.PitchShifter(c, buffer, 4096, () => {});
-        try {
-            shifter.pitchSemitones = calcularPitchEngine();
-            shifter.tempo = 1.0;
-            shifter.rate = 1.0;
-        } catch (_) {}
-
-        gainNode = c.createGain();
-        gainNode.gain.value = 1.0;
-
-        shifter.connect(gainNode);
-        gainNode.connect(c.destination);
-
-        try {
-            const pct = (offsetInicio / buffer.duration) * 100;
-            shifter.percentagePlayed = pct;
-        } catch (_) {}
-
-        tocando = true;
-        atualizarBotaoPlay();
-        if (rafId) cancelAnimationFrame(rafId);
         rafId = requestAnimationFrame(loopUI);
     };
 
+    // --------------------------------------------------------
+    // DESTRUIR O PROCESSAMENTO ANTERIOR
+    // --------------------------------------------------------
+    const destruirGrafo = () => {
+
+        if (shifter) {
+            try {
+                shifter.disconnect();
+            } catch (_) {}
+
+            try {
+                shifter.off();
+            } catch (_) {}
+        }
+
+        if (gainNode) {
+            try {
+                gainNode.disconnect();
+            } catch (_) {}
+        }
+
+        shifter = null;
+        gainNode = null;
+    };
+
+    // --------------------------------------------------------
+    // PAUSAR
+    // --------------------------------------------------------
+    const parar = () => {
+
+        if (!tocando) return;
+
+        offsetInicio = posicaoAtual();
+
+        destruirGrafo();
+
+        tocando = false;
+
+        if (rafId !== null) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+        }
+
+        atualizarBotaoPlay();
+    };
+
+    // --------------------------------------------------------
+    // CARREGAR O ARQUIVO DE ÁUDIO
+    // --------------------------------------------------------
+    const carregar = async () => {
+
+        if (carregado) return true;
+
+        if (carregando) return carregando;
+
+        carregando = (async () => {
+
+            try {
+                setAviso('Carregando áudio...');
+
+                const c = getCtx();
+
+                const url = audioEl.currentSrc || audioEl.src;
+
+                if (!url) {
+                    throw new Error('Endereço do áudio não informado.');
+                }
+
+                const resposta = await fetch(url, {
+                    mode: 'cors',
+                    credentials: 'omit'
+                });
+
+                if (!resposta.ok) {
+                    throw new Error(`Erro HTTP ${resposta.status}`);
+                }
+
+                const dados = await resposta.arrayBuffer();
+
+                buffer = await c.decodeAudioData(dados);
+
+                if (!buffer || !buffer.duration) {
+                    throw new Error('Não foi possível decodificar o áudio.');
+                }
+
+                carregado = true;
+
+                if (ui.seek) {
+                    ui.seek.max = String(buffer.duration);
+                }
+
+                if (ui.tempoLabel) {
+                    ui.tempoLabel.textContent =
+                        `0:00 / ${fmtTempo(buffer.duration)}`;
+                }
+
+                setAviso('');
+
+                return true;
+
+            } catch (erro) {
+
+                buffer = null;
+                carregado = false;
+
+                setAviso(`Erro ao carregar áudio: ${erro.message}`);
+
+                console.error('[Player de áudio]', erro);
+
+                return false;
+
+            } finally {
+                carregando = null;
+            }
+
+        })();
+
+        return carregando;
+    };
+
+    // --------------------------------------------------------
+    // CÁLCULO DA TONALIDADE
+    // --------------------------------------------------------
+    const calcularPitchEngine = () => {
+        return Math.pow(2, semitons / 12);
+    };
+
+    // --------------------------------------------------------
+    // INICIAR O PROCESSADOR SOUNDTOUCH
+    // --------------------------------------------------------
+    const iniciarGrafo = (offsetSegundos) => {
+
+        const c = getCtx();
+
+        if (!buffer) {
+            throw new Error('O áudio ainda não foi carregado.');
+        }
+
+        destruirGrafo();
+
+        const ST = obterSoundTouch();
+
+        if (!ST || typeof ST.PitchShifter !== 'function') {
+            throw new Error(
+                'PitchShifter não encontrado. Verifique o carregamento do SoundTouchJS.'
+            );
+        }
+
+        offsetInicio = Math.max(
+            0,
+            Math.min(offsetSegundos, buffer.duration)
+        );
+
+        ctxInicio = c.currentTime;
+
+        // Criar o processador diretamente com o AudioBuffer.
+        shifter = new ST.PitchShifter(c, buffer, 4096);
+
+        // ANDAMENTO: 1.0 = velocidade original.
+        shifter.tempo = taxa;
+
+        // TONALIDADE: multiplicador de frequência.
+        shifter.pitch = calcularPitchEngine();
+
+        // Posição inicial em porcentagem do arquivo.
+        shifter.percentagePlayed =
+            (offsetInicio / buffer.duration) * 100;
+
+        // Controle de volume.
+        gainNode = c.createGain();
+        gainNode.gain.value = 1.0;
+
+        // Conectar o processador à saída.
+        shifter.connect(gainNode);
+        gainNode.connect(c.destination);
+
+        tocando = true;
+
+        atualizarBotaoPlay();
+
+        if (rafId !== null) {
+            cancelAnimationFrame(rafId);
+        }
+
+        rafId = requestAnimationFrame(loopUI);
+    };
+
+    // --------------------------------------------------------
+    // OBJETO DE CONTROLE
+    // --------------------------------------------------------
     return {
+
+        // REPRODUZIR
         async play() {
-            const ok = await carregar();
-            if (!ok || tocando) return;
-            const c = getCtx();
-            if (c.state === 'suspended') await c.resume();
-            iniciarGrafo(offsetInicio);
+
+            try {
+                const ok = await carregar();
+
+                if (!ok || tocando) return;
+
+                const c = getCtx();
+
+                if (c.state === 'suspended') {
+                    await c.resume();
+                }
+
+                if (offsetInicio >= getDuracao()) {
+                    offsetInicio = 0;
+                }
+
+                iniciarGrafo(offsetInicio);
+
+            } catch (erro) {
+                setAviso(`Erro na reprodução: ${erro.message}`);
+                console.error(erro);
+                parar();
+            }
         },
-        pause: parar,
+
+        // PAUSAR
+        pause() {
+            parar();
+        },
+
+        // PARAR E VOLTAR AO INÍCIO
         stop() {
             parar();
+
             offsetInicio = 0;
-            if (ui.seek) ui.seek.value = '0';
+
+            if (ui.seek) {
+                ui.seek.value = '0';
+            }
+
+            if (ui.tempoLabel) {
+                ui.tempoLabel.textContent =
+                    `0:00 / ${fmtTempo(getDuracao())}`;
+            }
+
             atualizarBotaoPlay();
         },
-        async seekTo(pos) {
+
+        // ALTERAR POSIÇÃO
+        async seekTo(posicao) {
+
             const ok = await carregar();
+
             if (!ok) return;
-            const dur = getDuracao();
-            const alvo = Math.max(0, Math.min(pos, dur));
+
+            const alvo = Math.max(
+                0,
+                Math.min(Number(posicao) || 0, getDuracao())
+            );
+
             if (tocando) {
-                iniciarGrafo(alvo);
+                try {
+                    iniciarGrafo(alvo);
+                } catch (erro) {
+                    setAviso(`Erro ao mudar posição: ${erro.message}`);
+                    parar();
+                }
+
             } else {
                 offsetInicio = alvo;
-                if (ui.seek) ui.seek.value = String(alvo);
+
+                if (ui.seek) {
+                    ui.seek.value = String(alvo);
+                }
+
+                if (ui.tempoLabel) {
+                    ui.tempoLabel.textContent =
+                        `${fmtTempo(alvo)} / ${fmtTempo(getDuracao())}`;
+                }
             }
         },
-        setTempo(t) {
-            taxa = t;
-            if (tocando) {
-                const pos = posicaoAtual();
-                iniciarGrafo(pos);
+
+        // ALTERAR ANDAMENTO SEM ALTERAR A TONALIDADE
+        setTempo(novoTempo) {
+
+            const posicao = posicaoAtual();
+
+            taxa = Math.max(0.5, Math.min(2.0, Number(novoTempo) || 1));
+
+            if (tocando && shifter) {
+
+                // Preservar a posição ao mudar a velocidade.
+                offsetInicio = posicao;
+                ctxInicio = ctx.currentTime;
+
+                shifter.tempo = taxa;
             }
         },
-        setTom(s) {
-            semitons = s;
-            if (tocando) {
-                const pos = posicaoAtual();
-                iniciarGrafo(pos);
+
+        // ALTERAR TONALIDADE SEM ALTERAR O ANDAMENTO
+        setTom(novosSemitons) {
+
+            semitons = Math.max(
+                -12,
+                Math.min(12, Number(novosSemitons) || 0)
+            );
+
+            if (tocando && shifter) {
+                shifter.pitch = calcularPitchEngine();
             }
         },
-        async preload() { await carregar(); },
+
+        // PRÉ-CARREGAR
+        async preload() {
+            return await carregar();
+        },
+
         getDuracao,
+
         getPosicao: () => posicaoAtual(),
+
         estaTocando: () => tocando,
-        limpar() {
+
+        // LIBERAR MEMÓRIA
+        async limpar() {
+
             parar();
-            try { if (ctx) ctx.close(); } catch (_) {}
+
+            destruirGrafo();
+
+            if (ctx && ctx.state !== 'closed') {
+                try {
+                    await ctx.close();
+                } catch (_) {}
+            }
+
             ctx = null;
             buffer = null;
             carregado = false;
+            carregando = null;
+            offsetInicio = 0;
         }
     };
 }
 
 
-
+// ============================================================
+// 4. CONSTRUIR O PLAYER DE ÁUDIO
+// ============================================================
 function renderAudioBlock(innerContent) {
+
     const limpo = String(innerContent || '').trim();
+
     if (!limpo) return document.createElement('div');
 
-    const iframeMatch = limpo.match(/<iframe[^>]*\ssrc=["']([^"']+)["'][^>]*>/i);
+    const iframeMatch = limpo.match(
+        /<iframe[^>]*\ssrc=["']([^"']+)["'][^>]*>/i
+    );
+
     const srcIframe = iframeMatch ? iframeMatch[1].trim() : '';
-    const driveInfo = !srcIframe ? converterUrlGoogleDrive(limpo) : null;
+
+    const driveInfo = !srcIframe
+        ? converterUrlGoogleDrive(limpo)
+        : null;
 
     const box = document.createElement('div');
-    box.className = 'lesson-audio-box player-box';
-    box.style.cssText = 'font-family:Arial,sans-serif;max-width:600px;width:100%;box-sizing:border-box;margin:12px 0;padding:14px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a';
 
-    const montarIframeFallback = (urlEmbed, msg) => {
+    box.className = 'lesson-audio-box player-box';
+
+    box.style.cssText =
+        'font-family:Arial,sans-serif;max-width:600px;width:100%;box-sizing:border-box;margin:12px 0;padding:14px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a';
+
+    // --------------------------------------------------------
+    // FALLBACK GOOGLE DRIVE
+    // --------------------------------------------------------
+    const montarIframeFallback = (urlEmbed, mensagem) => {
+
         box.replaceChildren();
+
         const iframe = document.createElement('iframe');
-        iframe.src = urlEmbed; iframe.width='100%'; iframe.height='60';
-        iframe.frameBorder='0'; iframe.allow='autoplay'; iframe.allowFullscreen = true;
-        iframe.style.cssText='display:block;border:0;border-radius:4px;';
+
+        iframe.src = urlEmbed;
+        iframe.width = '100%';
+        iframe.height = '80';
+        iframe.frameBorder = '0';
+        iframe.allow = 'autoplay';
+        iframe.allowFullscreen = true;
+
+        iframe.style.cssText =
+            'display:block;border:0;border-radius:4px;';
+
         const aviso = document.createElement('div');
-        aviso.style.cssText='margin-top:6px;font-size:11px;color:#64748b;';
-        aviso.textContent = msg;
+
+        aviso.style.cssText =
+            'margin-top:6px;font-size:11px;color:#64748b;';
+
+        aviso.textContent = mensagem;
+
         box.append(iframe, aviso);
     };
 
@@ -660,131 +973,381 @@ function renderAudioBlock(innerContent) {
         return box;
     }
 
-    const urlFinal = driveInfo ? driveInfo.directUrl : limpo;
+    // --------------------------------------------------------
+    // ELEMENTO DE ÁUDIO
+    // --------------------------------------------------------
+    const urlFinal = driveInfo
+        ? driveInfo.directUrl
+        : limpo;
 
     const audio = document.createElement('audio');
-    audio.preload = 'auto';
+
+    audio.preload = 'none';
+    audio.crossOrigin = 'anonymous';
     audio.src = urlFinal;
     audio.style.display = 'none';
-    if (/archive\.org/i.test(urlFinal)) audio.crossOrigin = 'anonymous';
 
-    const estiloBtn = 'padding:8px 14px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13px;font-weight:500';
-    const estiloBtnAtivo = estiloBtn + ';background:#2563eb;color:#fff;border-color:#2563eb';
+    // --------------------------------------------------------
+    // ESTILOS
+    // --------------------------------------------------------
+    const estiloBtn =
+        'padding:8px 14px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13px;font-weight:500';
 
+    const estiloBtnAtivo =
+        estiloBtn +
+        ';background:#2563eb;color:#fff;border-color:#2563eb';
+
+    // --------------------------------------------------------
+    // LINHA DE REPRODUÇÃO
+    // --------------------------------------------------------
     const linhaTransporte = document.createElement('div');
-    linhaTransporte.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px';
+
+    linhaTransporte.style.cssText =
+        'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px';
+
     const btnPlay = document.createElement('button');
-    btnPlay.type='button'; btnPlay.textContent='▶ Tocar'; btnPlay.style.cssText = estiloBtnAtivo;
+
+    btnPlay.type = 'button';
+    btnPlay.textContent = '▶ Tocar';
+    btnPlay.style.cssText = estiloBtnAtivo;
+
     const btnStop = document.createElement('button');
-    btnStop.type='button'; btnStop.textContent='⏹ Parar'; btnStop.style.cssText = estiloBtn;
+
+    btnStop.type = 'button';
+    btnStop.textContent = '⏹ Parar';
+    btnStop.style.cssText = estiloBtn;
+
     const seek = document.createElement('input');
-    seek.type='range'; seek.min='0'; seek.max='100'; seek.value='0'; seek.step='0.1';
-    seek.style.cssText = 'flex:1;min-width:150px;accent-color:#2563eb';
+
+    seek.type = 'range';
+    seek.min = '0';
+    seek.max = '100';
+    seek.value = '0';
+    seek.step = '0.1';
+
+    seek.style.cssText =
+        'flex:1;min-width:150px;accent-color:#2563eb';
+
     const tempoLabel = document.createElement('span');
-    tempoLabel.style.cssText = 'font-size:12px;color:#475569;min-width:90px;text-align:right';
+
+    tempoLabel.style.cssText =
+        'font-size:12px;color:#475569;min-width:90px;text-align:right';
+
     tempoLabel.textContent = '0:00 / 0:00';
-    linhaTransporte.append(btnPlay, btnStop, seek, tempoLabel);
 
+    linhaTransporte.append(
+        btnPlay,
+        btnStop,
+        seek,
+        tempoLabel
+    );
+
+    // --------------------------------------------------------
+    // LINHA DE ANDAMENTO
+    // --------------------------------------------------------
     const linhaAndamento = document.createElement('div');
-    linhaAndamento.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px';
-    const btnLento = document.createElement('button'); btnLento.type='button'; btnLento.textContent='−'; btnLento.title='Diminuir velocidade'; btnLento.style.cssText = estiloBtn;
-    const indicadorVel = document.createElement('strong'); indicadorVel.textContent='1.00x'; indicadorVel.style.cssText='font-size:14px;min-width:60px;text-align:center';
-    const btnRapido = document.createElement('button'); btnRapido.type='button'; btnRapido.textContent='+'; btnRapido.title='Aumentar velocidade'; btnRapido.style.cssText = estiloBtn;
-    const btnNormalVel = document.createElement('button'); btnNormalVel.type='button'; btnNormalVel.textContent='Reset'; btnNormalVel.style.cssText = estiloBtn;
-    const spanVel = document.createElement('span'); spanVel.style.cssText='font-size:13px;color:#475569;margin-left:auto';
-    spanVel.appendChild(document.createTextNode('Andamento: ')); spanVel.appendChild(indicadorVel);
-    linhaAndamento.append(btnLento, btnRapido, btnNormalVel, spanVel);
 
+    linhaAndamento.style.cssText =
+        'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px';
+
+    const btnLento = document.createElement('button');
+
+    btnLento.type = 'button';
+    btnLento.textContent = '−';
+    btnLento.title = 'Diminuir velocidade';
+    btnLento.style.cssText = estiloBtn;
+
+    const indicadorVel = document.createElement('strong');
+
+    indicadorVel.textContent = '1.00x';
+
+    indicadorVel.style.cssText =
+        'font-size:14px;min-width:60px;text-align:center';
+
+    const btnRapido = document.createElement('button');
+
+    btnRapido.type = 'button';
+    btnRapido.textContent = '+';
+    btnRapido.title = 'Aumentar velocidade';
+    btnRapido.style.cssText = estiloBtn;
+
+    const btnNormalVel = document.createElement('button');
+
+    btnNormalVel.type = 'button';
+    btnNormalVel.textContent = 'Reset';
+    btnNormalVel.style.cssText = estiloBtn;
+
+    const spanVel = document.createElement('span');
+
+    spanVel.style.cssText =
+        'font-size:13px;color:#475569;margin-left:auto';
+
+    spanVel.append(
+        document.createTextNode('Andamento: '),
+        indicadorVel
+    );
+
+    linhaAndamento.append(
+        btnLento,
+        btnRapido,
+        btnNormalVel,
+        spanVel
+    );
+
+    // --------------------------------------------------------
+    // LINHA DE TONALIDADE
+    // --------------------------------------------------------
     const linhaTom = document.createElement('div');
-    linhaTom.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap';
-    const btnTomMenos = document.createElement('button'); btnTomMenos.type='button'; btnTomMenos.textContent='− Tom'; btnTomMenos.title='Baixar 1 semitom'; btnTomMenos.style.cssText = estiloBtn;
-    const indicadorTom = document.createElement('strong'); indicadorTom.textContent='0 st'; indicadorTom.style.cssText='font-size:14px;min-width:60px;text-align:center';
-    const btnTomMais = document.createElement('button'); btnTomMais.type='button'; btnTomMais.textContent='+ Tom'; btnTomMais.title='Subir 1 semitom'; btnTomMais.style.cssText = estiloBtn;
-    const btnTomZero = document.createElement('button'); btnTomZero.type='button'; btnTomZero.textContent='Reset'; btnTomZero.style.cssText = estiloBtn;
-    const spanTom = document.createElement('span'); spanTom.style.cssText='font-size:13px;color:#475569;margin-left:auto';
-    spanTom.appendChild(document.createTextNode('Tonalidade: ')); spanTom.appendChild(indicadorTom);
-    linhaTom.append(btnTomMenos, btnTomMais, btnTomZero, spanTom);
 
+    linhaTom.style.cssText =
+        'display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+
+    const btnTomMenos = document.createElement('button');
+
+    btnTomMenos.type = 'button';
+    btnTomMenos.textContent = '− Tom';
+    btnTomMenos.title = 'Baixar 1 semitom';
+    btnTomMenos.style.cssText = estiloBtn;
+
+    const indicadorTom = document.createElement('strong');
+
+    indicadorTom.textContent = '0 st';
+
+    indicadorTom.style.cssText =
+        'font-size:14px;min-width:60px;text-align:center';
+
+    const btnTomMais = document.createElement('button');
+
+    btnTomMais.type = 'button';
+    btnTomMais.textContent = '+ Tom';
+    btnTomMais.title = 'Subir 1 semitom';
+    btnTomMais.style.cssText = estiloBtn;
+
+    const btnTomZero = document.createElement('button');
+
+    btnTomZero.type = 'button';
+    btnTomZero.textContent = 'Reset';
+    btnTomZero.style.cssText = estiloBtn;
+
+    const spanTom = document.createElement('span');
+
+    spanTom.style.cssText =
+        'font-size:13px;color:#475569;margin-left:auto';
+
+    spanTom.append(
+        document.createTextNode('Tonalidade: '),
+        indicadorTom
+    );
+
+    linhaTom.append(
+        btnTomMenos,
+        btnTomMais,
+        btnTomZero,
+        spanTom
+    );
+
+    // --------------------------------------------------------
+    // MENSAGENS
+    // --------------------------------------------------------
     const avisoStatus = document.createElement('div');
-    avisoStatus.style.cssText = 'margin-top:8px;font-size:11px;color:#dc2626;min-height:14px';
 
-    const ui = { btnPlay, btnStop, seek, tempoLabel };
-    const motor = criarMotorTonalidade(audio, avisoStatus, ui);
+    avisoStatus.style.cssText =
+        'margin-top:8px;font-size:11px;color:#dc2626;min-height:14px';
 
-    let taxa = 1.0, semitons = 0;
-    const fmtSemitons = (s) => (s > 0 ? `+${s} st` : `${s} st`);
-    const passoVel = 0.05, minVel = 0.5, maxVel = 2.0, minTom = -12, maxTom = 12;
+    // --------------------------------------------------------
+    // INICIALIZAR MOTOR
+    // --------------------------------------------------------
+    let taxa = 1.0;
+    let semitons = 0;
+    let arrastandoSeek = false;
+
+    const ui = {
+        btnPlay,
+        btnStop,
+        seek,
+        tempoLabel,
+        isSeeking: () => arrastandoSeek
+    };
+
+    const motor = criarMotorTonalidade(
+        audio,
+        avisoStatus,
+        ui
+    );
+
+    // --------------------------------------------------------
+    // ATUALIZAR INDICADORES
+    // --------------------------------------------------------
+    const fmtSemitons = (s) => {
+        return s > 0 ? `+${s} st` : `${s} st`;
+    };
 
     const atualizarBotoes = () => {
+
         indicadorVel.textContent = `${taxa.toFixed(2)}x`;
+
         indicadorTom.textContent = fmtSemitons(semitons);
-        btnPlay.textContent = motor.estaTocando() ? '⏸ Pausar' : '▶ Tocar';
+
+        btnPlay.textContent =
+            motor.estaTocando() ? '⏸ Pausar' : '▶ Tocar';
     };
 
+    // --------------------------------------------------------
+    // PLAY / PAUSE
+    // --------------------------------------------------------
     btnPlay.onclick = async () => {
-        if (motor.estaTocando()) { motor.pause(); atualizarBotoes(); return; }
-        btnPlay.textContent = '⏳...';
+
+        if (motor.estaTocando()) {
+            motor.pause();
+            atualizarBotoes();
+            return;
+        }
+
+        btnPlay.textContent = '⏳ Carregando...';
+
         await motor.play();
+
         atualizarBotoes();
     };
 
-    btnStop.onclick = () => { motor.stop(); atualizarBotoes(); };
+    // --------------------------------------------------------
+    // STOP
+    // --------------------------------------------------------
+    btnStop.onclick = () => {
+        motor.stop();
+        atualizarBotoes();
+    };
 
+    // --------------------------------------------------------
+    // BARRA DE PROGRESSO
+    // --------------------------------------------------------
     seek.oninput = () => {
-    const pos = parseFloat(seek.value) || 0;
-    if (!motor.estaTocando()) motor.seekTo(pos);
-};
+        arrastandoSeek = true;
+    };
+
     seek.onchange = () => {
-    motor.seekTo(parseFloat(seek.value) || 0);
+
+        const posicao = parseFloat(seek.value) || 0;
+
+        arrastandoSeek = false;
+
+        motor.seekTo(posicao);
     };
 
-    // Velocidade e tom: chamadas SÍNCRONAS (não travam a UI)
+    // --------------------------------------------------------
+    // DIMINUIR ANDAMENTO
+    // --------------------------------------------------------
     btnLento.onclick = () => {
-        taxa = Math.max(minVel, taxa - passoVel);
+
+        taxa = Math.max(0.5, taxa - 0.05);
+
         motor.setTempo(taxa);
+
         atualizarBotoes();
     };
+
+    // --------------------------------------------------------
+    // AUMENTAR ANDAMENTO
+    // --------------------------------------------------------
     btnRapido.onclick = () => {
-        taxa = Math.min(maxVel, taxa + passoVel);
+
+        taxa = Math.min(2.0, taxa + 0.05);
+
         motor.setTempo(taxa);
+
         atualizarBotoes();
     };
+
+    // --------------------------------------------------------
+    // RESET ANDAMENTO
+    // --------------------------------------------------------
     btnNormalVel.onclick = () => {
+
         taxa = 1.0;
+
         motor.setTempo(taxa);
+
         atualizarBotoes();
     };
 
+    // --------------------------------------------------------
+    // DIMINUIR TONALIDADE
+    // --------------------------------------------------------
     btnTomMenos.onclick = () => {
-        semitons = Math.max(minTom, semitons - 1);
+
+        semitons = Math.max(-12, semitons - 1);
+
         motor.setTom(semitons);
+
         atualizarBotoes();
     };
+
+    // --------------------------------------------------------
+    // AUMENTAR TONALIDADE
+    // --------------------------------------------------------
     btnTomMais.onclick = () => {
-        semitons = Math.min(maxTom, semitons + 1);
+
+        semitons = Math.min(12, semitons + 1);
+
         motor.setTom(semitons);
+
         atualizarBotoes();
     };
+
+    // --------------------------------------------------------
+    // RESET TONALIDADE
+    // --------------------------------------------------------
     btnTomZero.onclick = () => {
+
         semitons = 0;
+
         motor.setTom(0);
+
         atualizarBotoes();
     };
 
-    if (driveInfo) {
-        audio.addEventListener('error', () => {
-            motor.limpar();
-            montarIframeFallback(driveInfo.previewUrl, 'Reproduzindo via Google Drive.');
-        }, { once: true });
-    }
+    // --------------------------------------------------------
+    // ERRO DE ÁUDIO E FALLBACK GOOGLE DRIVE
+    // --------------------------------------------------------
+    audio.addEventListener('error', () => {
 
-    setTimeout(() => { motor.preload(); }, 300);
+        if (driveInfo) {
+            montarIframeFallback(
+                driveInfo.previewUrl,
+                'Não foi possível processar o áudio diretamente. Player do Google Drive.'
+            );
+        }
+    }, { once: true });
 
-    box.append(linhaTransporte, linhaAndamento, linhaTom, avisoStatus, audio);
+    // --------------------------------------------------------
+    // PRÉ-CARREGAMENTO
+    // --------------------------------------------------------
+    setTimeout(async () => {
+
+        const ok = await motor.preload();
+
+        if (!ok && driveInfo) {
+            montarIframeFallback(
+                driveInfo.previewUrl,
+                'O Google Drive não permitiu o processamento direto. Utilize o player externo.'
+            );
+        }
+
+    }, 300);
+
+    // --------------------------------------------------------
+    // MONTAR PLAYER
+    // --------------------------------------------------------
+    box.append(
+        linhaTransporte,
+        linhaAndamento,
+        linhaTom,
+        avisoStatus,
+        audio
+    );
+
     return box;
 }
-
-
 
 
 // ============================================================
