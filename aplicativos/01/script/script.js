@@ -666,6 +666,8 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         async play() {
             const ok = await carregar();
             if (!ok || tocando) return;
+            const c = getCtx();
+            if (c.state === 'suspended') await c.resume();
             iniciarGrafo(posicaoAtual());
         },
         pause: parar,
