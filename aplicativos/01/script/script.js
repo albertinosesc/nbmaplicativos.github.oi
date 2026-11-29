@@ -431,71 +431,161 @@ function converterUrlGoogleDrive(url) {
 }
 
 function criarMotorTonalidade(audioEl, avisoEl) {
-    // Tenta integrar com SoundTouchJS se estiver carregado na página
-    const stGlobal = window.soundtouch || window.SoundTouchJS || null;
-    if (!stGlobal || !stGlobal.WebAudioPitchShifter) {
-        return {
-            suportaPitchReal: false,
-            aplicar(semitons, tempoTaxa) {
-                audioEl.playbackRate = tempoTaxa;
-                if (avisoEl && semitons !== 0) {
-                    avisoEl.textContent = 'Para alterar a tonalidade sem mudar o andamento, inclua a biblioteca SoundTouchJS e use áudio com CORS liberado.';
-                } else if (avisoEl) {
-                    avisoEl.textContent = '';
-                }
-            },
-            limpar() {}
-        };
-    }
+    const st = window.soundtouch || window.SoundTouchJS || window;
+    const temSoundTouch = Boolean(st && (st.SoundTouch || st.PitchShifter));
 
-    let shifter = null;
+    let ctx = null;
+    let sourceNode = null;
+    let scriptNode = null;
+    let pitchShifter = null;
+    let semitonsAtual = 0;
+    let tempoAtual = 1.0;
     let corsBloqueado = false;
+    let conectado = false;
 
-    const garantirShifter = () => {
-        if (shifter || corsBloqueado) return shifter;
+    const atualizarParametrosInternos = (semitons, tempoTaxa) => {
+        semitonsAtual = semitons;
+        tempoAtual = tempoTaxa;
+        audioEl.playbackRate = tempoTaxa;
+
+        if (!pitchShifter) return;
+        const fatorPitch = Math.pow(2, semitons / 12);
+        try {
+            if (typeof pitchShifter.pitchSemitones === 'number') {
+                pitchShifter.pitchSemitones = semitons;
+            }
+            if (typeof pitchShifter.pitch === 'number') {
+                pitchShifter.pitch = fatorPitch;
+            }
+            if (typeof pitchShifter.tempo === 'number') {
+                pitchShifter.tempo = 1.0;
+            }
+        } catch (_) {}
+    };
+
+    const inicializarAudioGraph = () => {
+        if (conectado || corsBloqueado) return conectado;
+        if (!temSoundTouch) return false;
+
         try {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) return null;
-            const ctx = new AudioCtx();
-            const node = stGlobal.WebAudioPitchShifter(ctx, audioEl, 1024);
-            node.connect(ctx.destination);
-            shifter = { ctx, node };
-            return shifter;
+            if (!AudioCtx) return false;
+
+            if (!ctx) ctx = new AudioCtx();
+            if (ctx.state === 'suspended') {
+                ctx.resume().catch(() => {});
+            }
+
+            if (!sourceNode) {
+                sourceNode = ctx.createMediaElementSource(audioEl);
+            }
+
+            if (st.PitchShifter && !pitchShifter) {
+                const bufferSize = 2048;
+                pitchShifter = new st.PitchShifter(ctx, sourceNode, bufferSize);
+                pitchShifter.connect(ctx.destination);
+            } else if (st.SoundTouch && !scriptNode) {
+                const bufferSize = 2048;
+                const soundTouchEngine = new st.SoundTouch(ctx.sampleRate);
+                scriptNode = ctx.createScriptProcessor(bufferSize, 2, 2);
+
+                const samplesInL = new Float32Array(bufferSize);
+                const samplesInR = new Float32Array(bufferSize);
+                const samplesOut = new Float32Array(bufferSize * 2);
+
+                scriptNode.onaudioprocess = (event) => {
+                    const inL = event.inputBuffer.getChannelData(0);
+                    const inR = event.inputBuffer.numberOfChannels > 1
+                        ? event.inputBuffer.getChannelData(1)
+                        : inL;
+                    const outL = event.outputBuffer.getChannelData(0);
+                    const outR = event.outputBuffer.numberOfChannels > 1
+                        ? event.outputBuffer.getChannelData(1)
+                        : outL;
+
+                    soundTouchEngine.pitchSemitones = semitonsAtual;
+                    soundTouchEngine.tempo = 1.0;
+
+                    for (let i = 0; i < bufferSize; i++) {
+                        samplesInL[i] = inL[i];
+                        samplesInR[i] = inR[i];
+                    }
+
+                    const interleaved = new Float32Array(bufferSize * 2);
+                    for (let i = 0; i < bufferSize; i++) {
+                        interleaved[i * 2] = samplesInL[i];
+                        interleaved[i * 2 + 1] = samplesInR[i];
+                    }
+
+                    soundTouchEngine.inputBuffer.putSamples(interleaved, 0, bufferSize);
+                    soundTouchEngine.process();
+                    const received = soundTouchEngine.outputBuffer.receiveSamples(samplesOut, bufferSize);
+
+                    for (let i = 0; i < bufferSize; i++) {
+                        if (i < received) {
+                            outL[i] = samplesOut[i * 2];
+                            outR[i] = samplesOut[i * 2 + 1];
+                        } else {
+                            outL[i] = 0;
+                            outR[i] = 0;
+                        }
+                    }
+                };
+
+                sourceNode.connect(scriptNode);
+                scriptNode.connect(ctx.destination);
+            }
+
+            conectado = true;
+            if (avisoEl) avisoEl.textContent = '';
+            return true;
         } catch (_) {
             corsBloqueado = true;
-            return null;
+            try {
+                if (sourceNode) sourceNode.connect(ctx.destination);
+            } catch (__) {}
+            return false;
         }
     };
 
     return {
-        suportaPitchReal: true,
         aplicar(semitons, tempoTaxa) {
-            audioEl.playbackRate = tempoTaxa;
-            const motor = garantirShifter();
-            if (!motor) {
+            atualizarParametrosInternos(semitons, tempoTaxa);
+
+            if (semitons === 0 && !conectado) {
+                if (avisoEl) avisoEl.textContent = '';
+                return;
+            }
+
+            if (!temSoundTouch) {
                 if (avisoEl && semitons !== 0) {
-                    avisoEl.textContent = 'Tonalidade em tempo real indisponível para esta origem de áudio (verifique CORS).';
-                } else if (avisoEl) {
-                    avisoEl.textContent = '';
+                    avisoEl.textContent = 'Biblioteca de tonalidade não detectada nesta página.';
                 }
                 return;
             }
-            if (motor.ctx && motor.ctx.state === 'suspended') {
-                motor.ctx.resume().catch(() => {});
+
+            const ok = inicializarAudioGraph();
+            if (!ok && semitons !== 0 && avisoEl) {
+                avisoEl.textContent = 'Este áudio não permite alterar a tonalidade em tempo real (restrição de CORS/origem). O andamento continua funcionando.';
             }
-            const fatorPitch = Math.pow(2, semitons / 12);
-            if (typeof motor.node.pitchSemitones === 'number') {
-                motor.node.pitchSemitones = semitons;
-            } else if (typeof motor.node.pitch === 'number') {
-                motor.node.pitch = fatorPitch;
-            }
-            if (avisoEl) avisoEl.textContent = '';
         },
         limpar() {
-            if (shifter && shifter.ctx && typeof shifter.ctx.close === 'function') {
-                shifter.ctx.close().catch(() => {});
-            }
-            shifter = null;
+            try {
+                if (scriptNode) {
+                    scriptNode.disconnect();
+                    scriptNode.onaudioprocess = null;
+                }
+                if (pitchShifter && typeof pitchShifter.disconnect === 'function') {
+                    pitchShifter.disconnect();
+                }
+                if (sourceNode) sourceNode.disconnect();
+                if (ctx && typeof ctx.close === 'function') ctx.close().catch(() => {});
+            } catch (_) {}
+            scriptNode = null;
+            pitchShifter = null;
+            sourceNode = null;
+            ctx = null;
+            conectado = false;
         }
     };
 }
@@ -692,7 +782,7 @@ function renderAudioBlock(innerContent) {
             motorTom.limpar();
             montarIframeFallback(
                 driveInfo.previewUrl,
-                'Reproduzindo via player do Google Drive (o Drive bloqueou o stream direto).'
+                'Reproduzindo via player do Google Drive (o Drive não permite stream direto nem ajuste de velocidade/tom por aqui).'
             );
         }, { once: true });
     }
