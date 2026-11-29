@@ -411,6 +411,103 @@ async function loadLesson(fileName) {
 }
 
 // ============================================================
+// MÓDULO DE ÁUDIO COM CONTROLE DE ANDAMENTO ([AUDIO]...[/AUDIO])
+// ============================================================
+function renderAudioBlock(innerContent) {
+    const limpo = String(innerContent || '').trim();
+    if (!limpo) return document.createElement('div');
+
+    const iframeMatch = limpo.match(/<iframe[^>]*\ssrc=["']([^"']+)["'][^>]*>/i);
+    const srcIframe = iframeMatch ? iframeMatch[1].trim() : '';
+
+    const box = document.createElement('div');
+    box.className = 'lesson-audio-box player-box';
+    box.style.cssText = [
+        'font-family: Arial, sans-serif',
+        'max-width: 520px',
+        'width: 100%',
+        'box-sizing: border-box',
+        'margin: 12px 0',
+        'padding: 12px',
+        'border: 1px solid #cbd5e1',
+        'border-radius: 8px',
+        'background: #ffffff',
+        'color: #0f172a'
+    ].join('; ');
+
+    if (srcIframe) {
+        const iframe = document.createElement('iframe');
+        iframe.src = srcIframe;
+        iframe.width = '100%';
+        iframe.height = '34';
+        iframe.frameBorder = '0';
+        iframe.allowFullscreen = true;
+        iframe.style.cssText = 'display: block; border: 0; border-radius: 4px;';
+
+        const aviso = document.createElement('div');
+        aviso.style.cssText = 'margin-top: 6px; font-size: 11px; color: #64748b;';
+        aviso.textContent = 'Player externo (iframe): para ajustar o andamento em %, informe a URL direta do áudio (ex: .mp3) entre [AUDIO] e [/AUDIO].';
+
+        box.append(iframe, aviso);
+        return box;
+    }
+
+    const audio = document.createElement('audio');
+    audio.controls = true;
+    audio.preload = 'metadata';
+    audio.style.width = '100%';
+
+    const source = document.createElement('source');
+    source.src = limpo;
+    source.type = 'audio/mpeg';
+    audio.appendChild(source);
+
+    const controles = document.createElement('div');
+    controles.className = 'controles-velocidade';
+    controles.style.cssText = 'margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;';
+
+    const estiloBtn = 'padding: 6px 12px; cursor: pointer; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a; font-size: 12px;';
+
+    const btnLento = document.createElement('button');
+    btnLento.type = 'button';
+    btnLento.textContent = '- Velocidade';
+    btnLento.style.cssText = estiloBtn;
+
+    const btnNormal = document.createElement('button');
+    btnNormal.type = 'button';
+    btnNormal.textContent = '1.0x (Normal)';
+    btnNormal.style.cssText = estiloBtn;
+
+    const btnRapido = document.createElement('button');
+    btnRapido.type = 'button';
+    btnRapido.textContent = '+ Velocidade';
+    btnRapido.style.cssText = estiloBtn;
+
+    const spanVel = document.createElement('span');
+    spanVel.style.fontSize = '13px';
+    spanVel.appendChild(document.createTextNode('Andamento: '));
+
+    const indicador = document.createElement('strong');
+    indicador.textContent = '1.00x';
+    spanVel.appendChild(indicador);
+
+    const passo = 0.05;
+    const atualizarVelocidade = (novaTaxa) => {
+        const taxaLimitada = Math.min(2.0, Math.max(0.5, Number(Number(novaTaxa).toFixed(2))));
+        audio.playbackRate = taxaLimitada;
+        indicador.textContent = `${taxaLimitada.toFixed(2)}x`;
+    };
+
+    btnLento.addEventListener('click', () => atualizarVelocidade(audio.playbackRate - passo));
+    btnRapido.addEventListener('click', () => atualizarVelocidade(audio.playbackRate + passo));
+    btnNormal.addEventListener('click', () => atualizarVelocidade(1.0));
+
+    controles.append(btnLento, btnNormal, btnRapido, spanVel);
+    box.append(audio, controles);
+    return box;
+}
+
+// ============================================================
 // ORQUESTRADOR DE RENDERIZAÇÃO DE BLOCOS
 // ============================================================
 function renderLesson(text) {
@@ -444,7 +541,7 @@ function renderLessonIntoContainer(text, container, idPrefix = 'abc') {
     const restoreCodeBlocks = (str) =>
         String(str || '').replace(/@@CODEBLOCK_(\d+)@@/g, (_, idx) => codeBlocks[Number(idx)] ?? '');
 
-    const tokenRegex = /\[(ABC|CIFRA(?:\s+[^\]]*)?|MD|LINK|VIDEO|VIOLAO|IMAGEM(?:\s+[^\]]*)?|PDF(?:\s+[^\]]*)?)\]([\s\S]*?)\[\/(ABC|CIFRA|MD|LINK|VIDEO|VIOLAO|IMAGEM|PDF)\]/gi;
+    const tokenRegex = /\[(ABC|CIFRA(?:\s+[^\]]*)?|MD|LINK|VIDEO|VIOLAO|AUDIO|IMAGEM(?:\s+[^\]]*)?|PDF(?:\s+[^\]]*)?)\]([\s\S]*?)\[\/(ABC|CIFRA|MD|LINK|VIDEO|VIOLAO|AUDIO|IMAGEM|PDF)\]/gi;
     let lastIndex = 0;
     let match;
     let abcCounter = 0;
@@ -467,6 +564,8 @@ function renderLessonIntoContainer(text, container, idPrefix = 'abc') {
             container.appendChild(window.MarkdownModule.render(innerContent));
         } else if (tagType === 'LINK' && window.LinksModule) {
             container.appendChild(window.LinksModule.render(innerContent));
+        } else if (tagType === 'AUDIO') {
+            container.appendChild(renderAudioBlock(innerContent));
         } else if (tagType === 'IMAGEM' && window.ImagemModule) {
             container.appendChild(window.ImagemModule.render(innerContent, match[0]));
         } else if (tagType === 'PDF' && window.PdfModule) {
@@ -897,6 +996,12 @@ const TAGS_EDITOR_ADMIN = [
         wrapSelection: false
     },
     {
+        label: '🔊 Áudio',
+        title: 'Inserir bloco de áudio com controle de andamento',
+        insert: '[AUDIO]\nhttps://archive.org/download/24105_202611/24105.mp3\n[/AUDIO]\n',
+        wrapSelection: false
+    },
+    {
         label: '🎼 ABC',
         title: 'Inserir partitura ABC',
         insert: '[ABC]\nX:1\nT:Título\nM:4/4\nL:1/4\nK:C\nC D E F |\n[/ABC]\n',
@@ -927,10 +1032,10 @@ const TAGS_EDITOR_ADMIN = [
         wrapSelection: true
     },
     {
-    label: '📑 Índice',
-    title: 'Inserir índice com âncoras',
-    insert: '<div class="info-box" id="indice-licao">\n    <strong>Índice:</strong>\n    <ul>\n        <li><a href="#secao-1">Seção 1</a></li>\n        <li><a href="#secao-2">Seção 2</a></li>\n    </ul>\n</div>\n\n<h3 id="secao-1">Seção 1</h3>\n',
-    wrapSelection: false
+        label: '📑 Índice',
+        title: 'Inserir índice com âncoras',
+        insert: '<div class="info-box" id="indice-licao">\n    <strong>Índice:</strong>\n    <ul>\n        <li><a href="#secao-1">Seção 1</a></li>\n        <li><a href="#secao-2">Seção 2</a></li>\n    </ul>\n</div>\n\n<h3 id="secao-1">Seção 1</h3>\n',
+        wrapSelection: false
     }
 ];
 
