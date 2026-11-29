@@ -564,7 +564,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         const canalL = buffer.getChannelData(0);
         const canalR = canais > 1 ? buffer.getChannelData(1) : canalL;
 
-        let filaOut = new Float32Array(bufferSize * 2 * 4);
+        let filaOut = new Float32Array(bufferSize * 2 * 8);
 
         const garantirFila = (frames) => {
             const precisa = frames * 2;
@@ -597,7 +597,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         };
 
         const inI = new Float32Array(bufferSize * 2);
-        const outI = new Float32Array(bufferSize * 2 * 4);
+        const outI = new Float32Array(bufferSize * 2 * 8);
 
         let ponteiroLeitura = posicaoBuffer;
 
@@ -633,11 +633,14 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
                 engine.inputBuffer.putSamples(inI, 0, bufferSize);
                 engine.process();
 
-                let got;
-                do {
-                    got = engine.outputBuffer.receiveSamples(outI, outI.length / 2);
-                    if (got > 0) empurrarFila(outI, got);
-                } while (got > 0);
+                while (engine.outputBuffer.frameCount > 0) {
+                    const disp = engine.outputBuffer.frameCount;
+                    const cap = Math.floor(outI.length / 2);
+                    const n = Math.min(disp, cap);
+                    const got = engine.outputBuffer.receiveSamples(outI, n);
+                    if (got <= 0) break;
+                    empurrarFila(outI, got);
+                }
 
                 puxarFila(outL, outR, bufferSize);
 
