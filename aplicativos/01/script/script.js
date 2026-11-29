@@ -443,189 +443,199 @@ function obterSoundTouch() {
 
 function criarMotorTonalidade(audioEl, avisoEl) {
     let ctx = null;
+    let audioBuffer = null;
     let sourceNode = null;
     let scriptNode = null;
     let soundTouchEngine = null;
+    let gainNode = null;
     let semitonsAtual = 0;
     let taxaAtual = 1.0;
+    let tocando = false;
+    let iniciadoEm = 0;
+    let offsetAtual = 0;
     let bloqueado = false;
-    let inicializado = false;
-    let inicializando = false;
-    let ultimoErro = '';
+    let carregando = false;
+    let carregado = false;
 
-    const setAviso = (msg) => {
-        if (avisoEl) avisoEl.textContent = msg || '';
+    const setAviso = (msg) => { if (avisoEl) avisoEl.textContent = msg || ''; };
+
+    const getCtx = () => {
+        if (!ctx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            ctx = new AC();
+        }
+        return ctx;
     };
 
-    const desconectarNos = () => {
-        try { if (scriptNode) { scriptNode.disconnect(); scriptNode.onaudioprocess = null; } } catch (_) {}
-        try { if (sourceNode) sourceNode.disconnect(); } catch (_) {}
-        scriptNode = null;
+    const pararSource = () => {
+        try { if (sourceNode) { sourceNode.onended = null; sourceNode.stop(); sourceNode.disconnect(); } } catch (_) {}
         sourceNode = null;
+        tocando = false;
+    };
+
+    const pararScript = () => {
+        try { if (scriptNode) { scriptNode.disconnect(); scriptNode.onaudioprocess = null; } } catch (_) {}
+        scriptNode = null;
+        try { if (gainNode) gainNode.disconnect(); } catch (_) {}
+        gainNode = null;
         soundTouchEngine = null;
-        inicializado = false;
     };
 
-    const aplicarPitchNoEngine = () => {
-        if (!soundTouchEngine) return;
-        try {
-            // SoundTouchJS usa 'pitchSemitones' (setter) e recalcula internamente o 'pitch'
-            soundTouchEngine.pitchSemitones = semitonsAtual;
-            // Garante que o tempo do engine fique neutro (1.0) — quem controla
-            // velocidade é o playbackRate do <audio>, NÃO o engine.
-            soundTouchEngine.tempo = 1.0;
-        } catch (err) {
-            ultimoErro = String(err && err.message || err);
-        }
-    };
+    const criarGrafo = () => {
+        pararScript();
+        const c = getCtx();
+        soundTouchEngine = new window.soundtouch.SoundTouch(c.sampleRate);
+        soundTouchEngine.tempo = 1.0;
+        soundTouchEngine.pitchSemitones = semitonsAtual;
 
-    const prepararGrafoAudio = async (st) => {
-        if (inicializado) return true;
-        if (bloqueado) return false;
-        if (inicializando) return false;
-        if (!st || typeof st.SoundTouch !== 'function') {
-            bloqueado = true;
-            setAviso('Biblioteca SoundTouchJS não carregou. Verifique a rede/CDN.');
-            return false;
-        }
+        const bufSize = 4096;
+        scriptNode = c.createScriptProcessor(bufSize, 2, 2);
+        gainNode = c.createGain();
+        gainNode.gain.value = 1.0;
 
-        inicializando = true;
-        try {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) { bloqueado = true; setAviso('Web Audio API indisponível neste navegador.'); return false; }
+        const interleavedIn = new Float32Array(bufSize * 2);
+        const interleavedOut = new Float32Array(bufSize * 2);
 
-            if (!ctx) ctx = new AudioCtx();
-            if (ctx.state === 'suspended') await ctx.resume();
+        scriptNode.onaudioprocess = (e) => {
+            const inL = e.inputBuffer.getChannelData(0);
+            const inR = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : inL;
+            const outL = e.outputBuffer.getChannelData(0);
+            const outR = e.outputBuffer.numberOfChannels > 1 ? e.outputBuffer.getChannelData(1) : outL;
 
-            // Só cria o MediaElementSource UMA vez
-            if (!sourceNode) {
-                try {
-                    sourceNode = ctx.createMediaElementSource(audioEl);
-                } catch (err) {
-                    // Se já foi criado antes em outro contexto, cai aqui
-                    bloqueado = true;
-                    setAviso('Não foi possível conectar o áudio ao grafo (possível CORS ou fonte já conectada). O controle de velocidade continua funcionando.');
-                    return false;
+            if (!soundTouchEngine) { outL.set(inL); outR.set(inR); return; }
+
+            try {
+                soundTouchEngine.pitchSemitones = semitonsAtual;
+                for (let i = 0; i < bufSize; i++) {
+                    interleavedIn[i * 2] = inL[i];
+                    interleavedIn[i * 2 + 1] = inR[i];
                 }
+                soundTouchEngine.inputBuffer.putSamples(interleavedIn, 0, bufSize);
+                soundTouchEngine.process();
+                const got = soundTouchEngine.outputBuffer.receiveSamples(interleavedOut, bufSize);
+                for (let i = 0; i < bufSize; i++) {
+                    if (i < got) {
+                        outL[i] = interleavedOut[i * 2];
+                        outR[i] = interleavedOut[i * 2 + 1];
+                    } else { outL[i] = 0; outR[i] = 0; }
+                }
+            } catch (_) {
+                outL.set(inL); outR.set(inR);
             }
+        };
 
-            const bufferSize = 4096;
-            soundTouchEngine = new st.SoundTouch(ctx.sampleRate);
-            soundTouchEngine.tempo = 1.0;
-            aplicarPitchNoEngine();
+        scriptNode.connect(gainNode);
+        gainNode.connect(c.destination);
+    };
 
-            scriptNode = ctx.createScriptProcessor(bufferSize, 2, 2);
-            const interleavedIn = new Float32Array(bufferSize * 2);
-            const interleavedOut = new Float32Array(bufferSize * 2);
+    const tocarEm = async (offset) => {
+        const c = getCtx();
+        if (c.state === 'suspended') await c.resume();
+        pararSource();
 
-            scriptNode.onaudioprocess = (event) => {
-                const inL = event.inputBuffer.getChannelData(0);
-                const inR = event.inputBuffer.numberOfChannels > 1
-                    ? event.inputBuffer.getChannelData(1)
-                    : inL;
-                const outL = event.outputBuffer.getChannelData(0);
-                const outR = event.outputBuffer.numberOfChannels > 1
-                    ? event.outputBuffer.getChannelData(1)
-                    : outL;
+        sourceNode = c.createBufferSource();
+        sourceNode.buffer = audioBuffer;
+        sourceNode.playbackRate.value = taxaAtual;
 
-                // Sem transposição: passa direto (mas só se o áudio estiver tocando)
-                if (semitonsAtual === 0 || !soundTouchEngine || audioEl.paused || audioEl.ended) {
-                    outL.set(inL);
-                    outR.set(inR);
-                    return;
-                }
+        if (!scriptNode) criarGrafo();
 
-                try {
-                    // Atualiza pitch a cada bloco (barato e evita drift)
-                    soundTouchEngine.pitchSemitones = semitonsAtual;
+        sourceNode.connect(scriptNode);
+        iniciadoEm = c.currentTime;
+        offsetAtual = offset;
+        sourceNode.start(0, offset);
+        tocando = true;
 
-                    for (let i = 0; i < bufferSize; i++) {
-                        interleavedIn[i * 2] = inL[i];
-                        interleavedIn[i * 2 + 1] = inR[i];
-                    }
+        sourceNode.onended = () => {
+            if (tocando) { tocando = false; audioEl.dispatchEvent(new Event('ended')); }
+        };
+    };
 
-                    soundTouchEngine.inputBuffer.putSamples(interleavedIn, 0, bufferSize);
-                    soundTouchEngine.process();
-
-                    // receiveSamples retorna quantas amostras estéreo (frames) vieram
-                    const receivedFrames = soundTouchEngine.outputBuffer.receiveSamples(interleavedOut, bufferSize);
-
-                    if (receivedFrames > 0) {
-                        for (let i = 0; i < bufferSize; i++) {
-                            if (i < receivedFrames) {
-                                outL[i] = interleavedOut[i * 2];
-                                outR[i] = interleavedOut[i * 2 + 1];
-                            } else {
-                                outL[i] = 0;
-                                outR[i] = 0;
-                            }
-                        }
-                    } else {
-                        // Engine ainda enchendo buffer inicial — silencia para não vazar áudio cru
-                        outL.fill(0);
-                        outR.fill(0);
-                    }
-                } catch (err) {
-                    ultimoErro = String(err && err.message || err);
-                    outL.set(inL);
-                    outR.set(inR);
-                }
-            };
-
-            sourceNode.connect(scriptNode);
-            scriptNode.connect(ctx.destination);
-            inicializado = true;
+    const carregarBuffer = async () => {
+        if (carregado) return true;
+        if (carregando) return false;
+        if (bloqueado) return false;
+        carregando = true;
+        try {
+            const c = getCtx();
+            if (c.state === 'suspended') await c.resume();
+            const url = audioEl.currentSrc || audioEl.src;
+            const resp = await fetch(url, { mode: 'cors', credentials: 'omit' });
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const arr = await resp.arrayBuffer();
+            audioBuffer = await c.decodeAudioData(arr.slice(0));
+            carregado = true;
             setAviso('');
             return true;
         } catch (err) {
-            ultimoErro = String(err && err.message || err);
             bloqueado = true;
-            desconectarNos();
-            try { if (sourceNode && ctx) sourceNode.connect(ctx.destination); } catch (__) {}
+            setAviso(`Falha ao carregar áudio para transposição: ${err.message}. Verifique CORS do servidor.`);
             return false;
         } finally {
-            inicializando = false;
+            carregando = false;
         }
     };
+
+    // Sincroniza botões de play/pause nativos com o AudioBufferSource
+    const onPlay = async () => {
+        if (tocando) return;
+        // Se ainda não carregou o buffer, toca pelo elemento nativo (sem transposição)
+        if (!carregado && semitonsAtual === 0) return;
+        const ok = await carregarBuffer();
+        if (!ok) return;
+        const offset = audioEl.currentTime || 0;
+        await tocarEm(offset);
+        // "Pausa" o elemento nativo para não tocar em duplicidade
+        try { audioEl.pause(); } catch (_) {}
+    };
+
+    const onPause = () => {
+        if (!tocando) return;
+        try { audioEl.currentTime = offsetAtual + (getCtx().currentTime - iniciadoEm) * taxaAtual; } catch (_) {}
+        pararSource();
+    };
+
+    const onSeeked = () => {
+        if (!tocando) return;
+        tocarEm(audioEl.currentTime || 0);
+    };
+
+    audioEl.addEventListener('play', onPlay);
+    audioEl.addEventListener('pause', onPause);
+    audioEl.addEventListener('seeked', onSeeked);
 
     return {
         async aplicar(semitons, tempoTaxa) {
             semitonsAtual = Number.isFinite(semitons) ? semitons : 0;
             taxaAtual = Number.isFinite(tempoTaxa) ? tempoTaxa : 1.0;
 
-            // A velocidade SEMPRE pode ser aplicada direto no elemento (mesmo sem SoundTouch)
-            try { audioEl.playbackRate = taxaAtual; } catch (_) {}
-
-            // Tonalidade = 0 e grafo ainda não inicializado? Nada a fazer.
-            if (semitonsAtual === 0 && !inicializado) {
+            // Quando não há transposição e buffer ainda não foi carregado, usa o player nativo
+            if (semitonsAtual === 0 && !carregado) {
+                try { audioEl.playbackRate = taxaAtual; } catch (_) {}
                 setAviso('');
                 return;
             }
 
-            // Se é a primeira vez que se pede transposição, inicializa o grafo.
-            if (!inicializado) {
-                const st = obterSoundTouch();
-                const ok = await prepararGrafoAudio(st);
-                if (!ok) {
-                    if (semitonsAtual !== 0) {
-                        setAviso(ultimoErro
-                            ? `Falha ao iniciar transposição: ${ultimoErro}`
-                            : 'Não foi possível alterar a tonalidade neste áudio. O controle de velocidade continua funcionando.');
-                    }
-                    return;
-                }
+            // Precisa do buffer para transpor
+            const ok = await carregarBuffer();
+            if (!ok) return;
+
+            if (tocando) {
+                try {
+                    if (sourceNode) sourceNode.playbackRate.value = taxaAtual;
+                    if (soundTouchEngine) soundTouchEngine.pitchSemitones = semitonsAtual;
+                } catch (_) {}
             }
 
-            // Já inicializado: só atualiza o pitch (rápido, sem reprocessar)
-            aplicarPitchNoEngine();
             setAviso('');
         },
         limpar() {
-            desconectarNos();
-            try { if (ctx && typeof ctx.close === 'function') ctx.close().catch(() => {}); } catch (_) {}
-            ctx = null;
-            bloqueado = false;
-            ultimoErro = '';
+            pararSource();
+            pararScript();
+            try { if (ctx) ctx.close(); } catch (_) {}
+            ctx = null; audioBuffer = null; carregado = false; bloqueado = false;
+            audioEl.removeEventListener('play', onPlay);
+            audioEl.removeEventListener('pause', onPause);
+            audioEl.removeEventListener('seeked', onSeeked);
         }
     };
 }
@@ -642,136 +652,88 @@ function renderAudioBlock(innerContent) {
 
     const box = document.createElement('div');
     box.className = 'lesson-audio-box player-box';
-    box.style.cssText = [
-        'font-family: Arial, sans-serif',
-        'max-width: 560px',
-        'width: 100%',
-        'box-sizing: border-box',
-        'margin: 12px 0',
-        'padding: 12px',
-        'border: 1px solid #cbd5e1',
-        'border-radius: 8px',
-        'background: #ffffff',
-        'color: #0f172a'
-    ].join('; ');
+    box.style.cssText = 'font-family:Arial,sans-serif;max-width:560px;width:100%;box-sizing:border-box;margin:12px 0;padding:12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#0f172a';
 
     const montarIframeFallback = (urlEmbed, mensagem) => {
         box.replaceChildren();
         const iframe = document.createElement('iframe');
         iframe.src = urlEmbed;
-        iframe.width = '100%';
-        iframe.height = '60';
-        iframe.frameBorder = '0';
-        iframe.allow = 'autoplay';
-        iframe.allowFullscreen = true;
-        iframe.style.cssText = 'display: block; border: 0; border-radius: 4px;';
+        iframe.width = '100%'; iframe.height = '60';
+        iframe.frameBorder = '0'; iframe.allow = 'autoplay'; iframe.allowFullscreen = true;
+        iframe.style.cssText = 'display:block;border:0;border-radius:4px;';
         const aviso = document.createElement('div');
-        aviso.style.cssText = 'margin-top: 6px; font-size: 11px; color: #64748b;';
+        aviso.style.cssText = 'margin-top:6px;font-size:11px;color:#64748b;';
         aviso.textContent = mensagem;
         box.append(iframe, aviso);
     };
 
     if (srcIframe) {
-        montarIframeFallback(srcIframe, 'Player externo (iframe): use URL direta do áudio entre [AUDIO] e [/AUDIO] para controlar andamento e tonalidade.');
+        montarIframeFallback(srcIframe, 'Player externo (iframe): use URL direta do áudio entre [AUDIO] e [/AUDIO] para controle de tom e velocidade.');
         return box;
     }
 
     const urlFinal = driveInfo ? driveInfo.directUrl : limpo;
-    const isMesmaOrigem = (() => {
-        try { return new URL(urlFinal, window.location.href).origin === window.location.origin; }
-        catch (_) { return false; }
-    })();
 
     const audio = document.createElement('audio');
     audio.controls = true;
-    audio.preload = 'metadata';
+    audio.preload = 'auto';
     audio.style.width = '100%';
-    // IMPORTANTE: crossOrigin precisa ser DEFINIDO ANTES de src para funcionar
-    if (isMesmaOrigem || /archive\.org/i.test(urlFinal)) {
-        audio.crossOrigin = 'anonymous';
-    }
+    if (/archive\.org/i.test(urlFinal)) audio.crossOrigin = 'anonymous';
     audio.src = urlFinal;
 
-    const estiloGrupo = 'margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;';
-    const estiloBtn = 'padding: 6px 10px; cursor: pointer; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a; font-size: 12px;';
+    const estiloGrupo = 'margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+    const estiloBtn = 'padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:12px';
 
-    // Controles de velocidade
     const linhaAndamento = document.createElement('div');
-    linhaAndamento.className = 'controles-velocidade';
     linhaAndamento.style.cssText = estiloGrupo;
-
-    const btnLento = document.createElement('button');
-    btnLento.type = 'button'; btnLento.textContent = '- Velocidade'; btnLento.style.cssText = estiloBtn;
-    const btnNormalVel = document.createElement('button');
-    btnNormalVel.type = 'button'; btnNormalVel.textContent = '1.0x (Normal)'; btnNormalVel.style.cssText = estiloBtn;
-    const btnRapido = document.createElement('button');
-    btnRapido.type = 'button'; btnRapido.textContent = '+ Velocidade'; btnRapido.style.cssText = estiloBtn;
-    const spanVel = document.createElement('span');
-    spanVel.style.fontSize = '13px';
+    const btnLento = document.createElement('button'); btnLento.type='button'; btnLento.textContent='- Velocidade'; btnLento.style.cssText = estiloBtn;
+    const btnNormalVel = document.createElement('button'); btnNormalVel.type='button'; btnNormalVel.textContent='1.0x (Normal)'; btnNormalVel.style.cssText = estiloBtn;
+    const btnRapido = document.createElement('button'); btnRapido.type='button'; btnRapido.textContent='+ Velocidade'; btnRapido.style.cssText = estiloBtn;
+    const spanVel = document.createElement('span'); spanVel.style.fontSize='13px';
     spanVel.appendChild(document.createTextNode('Andamento: '));
-    const indicadorVel = document.createElement('strong');
-    indicadorVel.textContent = '1.00x';
+    const indicadorVel = document.createElement('strong'); indicadorVel.textContent='1.00x';
     spanVel.appendChild(indicadorVel);
-
     linhaAndamento.append(btnLento, btnNormalVel, btnRapido, spanVel);
 
-    // Controles de tonalidade
     const linhaTom = document.createElement('div');
-    linhaTom.className = 'controles-tonalidade';
     linhaTom.style.cssText = estiloGrupo;
-
-    const btnTomMenos = document.createElement('button');
-    btnTomMenos.type = 'button'; btnTomMenos.textContent = '-1 Tom'; btnTomMenos.style.cssText = estiloBtn;
-    const btnTomZero = document.createElement('button');
-    btnTomZero.type = 'button'; btnTomZero.textContent = 'Original (0)'; btnTomZero.style.cssText = estiloBtn;
-    const btnTomMais = document.createElement('button');
-    btnTomMais.type = 'button'; btnTomMais.textContent = '+1 Tom'; btnTomMais.style.cssText = estiloBtn;
-    const spanTom = document.createElement('span');
-    spanTom.style.fontSize = '13px';
+    const btnTomMenos = document.createElement('button'); btnTomMenos.type='button'; btnTomMenos.textContent='-1 Tom'; btnTomMenos.style.cssText = estiloBtn;
+    const btnTomZero = document.createElement('button'); btnTomZero.type='button'; btnTomZero.textContent='Original (0)'; btnTomZero.style.cssText = estiloBtn;
+    const btnTomMais = document.createElement('button'); btnTomMais.type='button'; btnTomMais.textContent='+1 Tom'; btnTomMais.style.cssText = estiloBtn;
+    const spanTom = document.createElement('span'); spanTom.style.fontSize='13px';
     spanTom.appendChild(document.createTextNode('Tonalidade: '));
-    const indicadorTom = document.createElement('strong');
-    indicadorTom.textContent = '0 st';
+    const indicadorTom = document.createElement('strong'); indicadorTom.textContent='0 st';
     spanTom.appendChild(indicadorTom);
-
     linhaTom.append(btnTomMenos, btnTomZero, btnTomMais, spanTom);
 
     const avisoStatus = document.createElement('div');
-    avisoStatus.style.cssText = 'margin-top: 6px; font-size: 11px; color: #64748b;';
+    avisoStatus.style.cssText = 'margin-top:6px;font-size:11px;color:#64748b';
 
     const motorTom = criarMotorTonalidade(audio, avisoStatus);
 
-    let taxaAtual = 1.0;
-    let semitonsAtual = 0;
-    const passoVel = 0.05;
-    const minVel = 0.5, maxVel = 2.0;
-    const minTom = -12, maxTom = 12;
-    const formatarSemitons = (st) => (st > 0 ? `+${st} st` : `${st} st`);
+    let taxaAtual = 1.0, semitonsAtual = 0;
+    const passoVel = 0.05, minVel = 0.5, maxVel = 2.0, minTom = -12, maxTom = 12;
+    const fmt = (st) => (st > 0 ? `+${st} st` : `${st} st`);
 
     const aplicarParametros = () => {
-        taxaAtual = Math.min(maxVel, Math.max(minVel, Number(Number(taxaAtual).toFixed(2))));
+        taxaAtual = Math.min(maxVel, Math.max(minVel, Number(taxaAtual.toFixed(2))));
         semitonsAtual = Math.min(maxTom, Math.max(minTom, Math.round(semitonsAtual)));
         indicadorVel.textContent = `${taxaAtual.toFixed(2)}x`;
-        indicadorTom.textContent = formatarSemitons(semitonsAtual);
-        // Não usamos await aqui porque o aplicar() do motor trata init de forma assíncrona
+        indicadorTom.textContent = fmt(semitonsAtual);
         motorTom.aplicar(semitonsAtual, taxaAtual);
     };
 
-    btnLento.addEventListener('click', () => { taxaAtual -= passoVel; aplicarParametros(); });
-    btnRapido.addEventListener('click', () => { taxaAtual += passoVel; aplicarParametros(); });
-    btnNormalVel.addEventListener('click', () => { taxaAtual = 1.0; aplicarParametros(); });
-    btnTomMenos.addEventListener('click', () => { semitonsAtual -= 1; aplicarParametros(); });
-    btnTomMais.addEventListener('click', () => { semitonsAtual += 1; aplicarParametros(); });
-    btnTomZero.addEventListener('click', () => { semitonsAtual = 0; aplicarParametros(); });
-
-    // Reaplica quando o áudio começar a tocar (garante que o grafo já esteja pronto)
-    audio.addEventListener('play', () => {
-        motorTom.aplicar(semitonsAtual, taxaAtual);
-    });
+    btnLento.onclick = () => { taxaAtual -= passoVel; aplicarParametros(); };
+    btnRapido.onclick = () => { taxaAtual += passoVel; aplicarParametros(); };
+    btnNormalVel.onclick = () => { taxaAtual = 1.0; aplicarParametros(); };
+    btnTomMenos.onclick = () => { semitonsAtual -= 1; aplicarParametros(); };
+    btnTomMais.onclick = () => { semitonsAtual += 1; aplicarParametros(); };
+    btnTomZero.onclick = () => { semitonsAtual = 0; aplicarParametros(); };
 
     if (driveInfo) {
         audio.addEventListener('error', () => {
             motorTom.limpar();
-            montarIframeFallback(driveInfo.previewUrl, 'Reproduzindo via Google Drive (sem ajuste de velocidade/tom).');
+            montarIframeFallback(driveInfo.previewUrl, 'Reproduzindo via Google Drive (sem ajuste de tom/velocidade).');
         }, { once: true });
     }
 
