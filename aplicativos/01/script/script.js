@@ -445,24 +445,23 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const AC = window.AudioContext || window.webkitAudioContext;
     let ctx = null;
     let buffer = null;
-    let processor = null;
-    let engine = null;
-    let gainNode = null;
+    let sourceNode = null;
+    let shifter = null;
     let carregado = false;
     let carregando = false;
     let tocando = false;
     let semitons = 0;
     let taxa = 1.0;
-    let posicaoBuffer = 0;
-    let filaCount = 0;
+    let offsetInicio = 0;
+    let ctxInicio = 0;
     let rafId = null;
 
     const setAviso = (m) => { if (avisoEl) avisoEl.textContent = m || ''; };
     const getCtx = () => (ctx || (ctx = new AC()));
     const getDuracao = () => (buffer ? buffer.duration : (audioEl.duration || 0));
     const posicaoAtual = () => {
-        if (!buffer) return 0;
-        return Math.min(buffer.duration, posicaoBuffer / buffer.sampleRate);
+        if (!tocando) return offsetInicio;
+        return Math.min(getDuracao(), offsetInicio + (getCtx().currentTime - ctxInicio) * taxa);
     };
 
     const fmtTempo = (s) => {
@@ -476,7 +475,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         const dur = getDuracao(), pos = posicaoAtual();
         if (ui.seek && dur > 0) { ui.seek.max = String(dur); ui.seek.value = String(pos); }
         if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmtTempo(pos)} / ${fmtTempo(dur)}`;
-        if (pos >= dur - 0.1) { parar(); posicaoBuffer = 0; filaCount = 0; atualizarBotaoPlay(); return; }
+        if (pos >= dur - 0.1) { parar(); offsetInicio = 0; atualizarBotaoPlay(); return; }
         rafId = requestAnimationFrame(loopUI);
     };
 
@@ -485,15 +484,15 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     };
 
     const destruirGrafo = () => {
-        try { if (processor) { processor.disconnect(); processor.onaudioprocess = null; } } catch (_) {}
-        try { if (gainNode) gainNode.disconnect(); } catch (_) {}
-        processor = null;
-        gainNode = null;
-        engine = null;
+        try { if (shifter) { shifter.disconnect(); shifter.off && shifter.off(); } } catch (_) {}
+        try { if (sourceNode) { sourceNode.onended = null; sourceNode.stop(); sourceNode.disconnect(); } } catch (_) {}
+        shifter = null;
+        sourceNode = null;
     };
 
     const parar = () => {
         if (!tocando) return;
+        offsetInicio = posicaoAtual();
         destruirGrafo();
         tocando = false;
         if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
@@ -524,138 +523,42 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         }
     };
 
-    const aplicarEngineParams = () => {
-        if (!engine) return;
-        try {
-            engine.pitchSemitones = semitons;
-            engine.rate = 1.0;
-            engine.tempo = 1.0;
-        } catch (_) {}
-    };
-
     const iniciarGrafo = (offsetSegundos) => {
         const c = getCtx();
         destruirGrafo();
 
         if (!buffer) return;
 
-        posicaoBuffer = Math.max(0, Math.min(
-            Math.floor(offsetSegundos * buffer.sampleRate),
-            buffer.length - 1
-        ));
-        filaCount = 0;
-
-        gainNode = c.createGain();
-        gainNode.gain.value = 1.0;
-
         const ST = window.soundtouch;
-        if (!ST || typeof ST.SoundTouch !== 'function') {
-            setAviso('soundtouchjs não carregou. Verifique o console.');
+        if (!ST || typeof ST.PitchShifter !== 'function') {
+            setAviso('soundtouchjs (PitchShifter) não carregou. Verifique o console.');
             return;
         }
 
-        engine = new ST.SoundTouch(c.sampleRate);
-        aplicarEngineParams();
+        offsetInicio = Math.max(0, Math.min(offsetSegundos, buffer.duration));
+        ctxInicio = c.currentTime;
 
-        const bufferSize = 4096;
-        processor = c.createScriptProcessor(bufferSize, 2, 2);
+        sourceNode = c.createBufferSource();
+        sourceNode.buffer = buffer;
+        sourceNode.playbackRate.value = taxa;
 
-        const canais = buffer.numberOfChannels;
-        const canalL = buffer.getChannelData(0);
-        const canalR = canais > 1 ? buffer.getChannelData(1) : canalL;
+        shifter = new ST.PitchShifter(c, buffer, 4096, () => {});
+        shifter.tempo = 1.0;
+        shifter.rate = 1.0;
 
-        let filaOut = new Float32Array(bufferSize * 2 * 8);
+        const compensacao = 12 * Math.log2(taxa);
+        try {
+            shifter.pitchSemitones = semitons - compensacao;
+        } catch (_) {}
 
-        const garantirFila = (frames) => {
-            const precisa = frames * 2;
-            if (filaOut.length >= precisa) return;
-            const novo = new Float32Array(Math.max(precisa, filaOut.length * 2));
-            novo.set(filaOut.subarray(0, filaCount * 2));
-            filaOut = novo;
-        };
+        shifter.connect(c.destination);
 
-        const empurrarFila = (dados, frames) => {
-            garantirFila(filaCount + frames);
-            filaOut.set(dados.subarray(0, frames * 2), filaCount * 2);
-            filaCount += frames;
-        };
+        try {
+            const pct = (offsetInicio / buffer.duration) * 100;
+            shifter.percentagePlayed = pct;
+        } catch (_) {}
 
-        const puxarFila = (destL, destR, frames) => {
-            const n = Math.min(frames, filaCount);
-            for (let i = 0; i < n; i++) {
-                destL[i] = filaOut[i * 2];
-                destR[i] = filaOut[i * 2 + 1];
-            }
-            if (n < filaCount) {
-                filaOut.copyWithin(0, n * 2, filaCount * 2);
-            }
-            filaCount -= n;
-            for (let i = n; i < frames; i++) {
-                destL[i] = 0;
-                destR[i] = 0;
-            }
-        };
-
-        const inI = new Float32Array(bufferSize * 2);
-        const outI = new Float32Array(bufferSize * 2 * 8);
-
-        let ponteiroLeitura = posicaoBuffer;
-
-        processor.onaudioprocess = (e) => {
-            const outL = e.outputBuffer.getChannelData(0);
-            const outR = e.outputBuffer.numberOfChannels > 1 ? e.outputBuffer.getChannelData(1) : outL;
-
-            if (!engine || !buffer) { outL.fill(0); outR.fill(0); return; }
-
-            try {
-                aplicarEngineParams();
-
-                const passo = taxa;
-                for (let i = 0; i < bufferSize; i++) {
-                    const idx = Math.floor(ponteiroLeitura);
-                    const frac = ponteiroLeitura - idx;
-
-                    if (idx >= buffer.length - 1) {
-                        inI[i * 2] = 0;
-                        inI[i * 2 + 1] = 0;
-                    } else {
-                        const l0 = canalL[idx];
-                        const l1 = canalL[idx + 1];
-                        const r0 = canalR[idx];
-                        const r1 = canalR[idx + 1];
-                        inI[i * 2] = l0 + (l1 - l0) * frac;
-                        inI[i * 2 + 1] = r0 + (r1 - r0) * frac;
-                    }
-                    ponteiroLeitura += passo;
-                }
-                posicaoBuffer = Math.min(buffer.length, Math.floor(ponteiroLeitura));
-
-                engine.inputBuffer.putSamples(inI, 0, bufferSize);
-                engine.process();
-
-                while (engine.outputBuffer.frameCount > 0) {
-                    const disp = engine.outputBuffer.frameCount;
-                    const cap = Math.floor(outI.length / 2);
-                    const n = Math.min(disp, cap);
-                    const got = engine.outputBuffer.receiveSamples(outI, n);
-                    if (got <= 0) break;
-                    empurrarFila(outI, got);
-                }
-
-                puxarFila(outL, outR, bufferSize);
-
-                if (posicaoBuffer >= buffer.length - 1 && filaCount === 0) {
-                    parar();
-                }
-            } catch (_) {
-                outL.fill(0);
-                outR.fill(0);
-            }
-        };
-
-        processor.connect(gainNode);
-        gainNode.connect(c.destination);
-
+        sourceNode.playbackRate.value = taxa;
         tocando = true;
         atualizarBotaoPlay();
         if (rafId) cancelAnimationFrame(rafId);
@@ -668,13 +571,12 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
             if (!ok || tocando) return;
             const c = getCtx();
             if (c.state === 'suspended') await c.resume();
-            iniciarGrafo(posicaoAtual());
+            iniciarGrafo(offsetInicio);
         },
         pause: parar,
         stop() {
             parar();
-            posicaoBuffer = 0;
-            filaCount = 0;
+            offsetInicio = 0;
             if (ui.seek) ui.seek.value = '0';
             atualizarBotaoPlay();
         },
@@ -686,27 +588,31 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
             if (tocando) {
                 iniciarGrafo(alvo);
             } else {
-                posicaoBuffer = Math.floor(alvo * buffer.sampleRate);
-                filaCount = 0;
+                offsetInicio = alvo;
                 if (ui.seek) ui.seek.value = String(alvo);
             }
         },
         setTempo(t) {
             taxa = t;
-            if (engine) aplicarEngineParams();
+            if (tocando) {
+                const pos = posicaoAtual();
+                iniciarGrafo(pos);
+            }
         },
         setTom(s) {
             semitons = s;
-            if (engine) aplicarEngineParams();
+            if (tocando) {
+                const pos = posicaoAtual();
+                iniciarGrafo(pos);
+            }
         },
         async preload() { await carregar(); },
         getDuracao,
         getPosicao: () => posicaoAtual(),
         estaTocando: () => tocando,
-        limpar() { parar(); try { if (ctx) ctx.close(); } catch (_) {} ctx = null; buffer = null; carregado = false; filaCount = 0; }
+        limpar() { parar(); try { if (ctx) ctx.close(); } catch (_) {} ctx = null; buffer = null; carregado = false; }
     };
 }
-
 function renderAudioBlock(innerContent) {
     const limpo = String(innerContent || '').trim();
     if (!limpo) return document.createElement('div');
