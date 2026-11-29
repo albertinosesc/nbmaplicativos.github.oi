@@ -445,7 +445,6 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const AC = window.AudioContext || window.webkitAudioContext;
     let ctx = null;
     let buffer = null;
-    let sourceNode = null;
     let processor = null;
     let engine = null;
     let gainNode = null;
@@ -454,17 +453,17 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     let tocando = false;
     let semitons = 0;
     let taxa = 1.0;
-    let offsetInicio = 0;
-    let ctxInicio = 0;
+    let posicaoBuffer = 0;
+    let filaCount = 0;
     let rafId = null;
 
     const setAviso = (m) => { if (avisoEl) avisoEl.textContent = m || ''; };
     const getCtx = () => (ctx || (ctx = new AC()));
     const getDuracao = () => (buffer ? buffer.duration : (audioEl.duration || 0));
-
     const posicaoAtual = () => {
-        if (!tocando) return offsetInicio;
-        return Math.min(getDuracao(), offsetInicio + (getCtx().currentTime - ctxInicio) * taxa);
+        if (!buffer) return 0;
+        const ouvidas = Math.max(0, posicaoBuffer - filaCount);
+        return Math.min(buffer.duration, ouvidas / buffer.sampleRate);
     };
 
     const fmtTempo = (s) => {
@@ -478,7 +477,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         const dur = getDuracao(), pos = posicaoAtual();
         if (ui.seek && dur > 0) { ui.seek.max = String(dur); ui.seek.value = String(pos); }
         if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmtTempo(pos)} / ${fmtTempo(dur)}`;
-        if (pos >= dur - 0.1) { parar(); offsetInicio = 0; atualizarBotaoPlay(); return; }
+        if (pos >= dur - 0.1) { parar(); posicaoBuffer = 0; filaCount = 0; atualizarBotaoPlay(); return; }
         rafId = requestAnimationFrame(loopUI);
     };
 
@@ -489,16 +488,13 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const destruirGrafo = () => {
         try { if (processor) { processor.disconnect(); processor.onaudioprocess = null; } } catch (_) {}
         try { if (gainNode) gainNode.disconnect(); } catch (_) {}
-        try { if (sourceNode) { sourceNode.onended = null; sourceNode.stop(); sourceNode.disconnect(); } } catch (_) {}
         processor = null;
         gainNode = null;
-        sourceNode = null;
         engine = null;
     };
 
     const parar = () => {
         if (!tocando) return;
-        offsetInicio = posicaoAtual();
         destruirGrafo();
         tocando = false;
         if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
@@ -529,34 +525,26 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         }
     };
 
-    // Compensação: o playbackRate transposta o áudio em (12*log2(taxa)) semitons.
-    // Para que o tom final seja exatamente 'semitons', o SoundTouch precisa
-    // aplicar o inverso dessa transposição, somada ao tom desejado.
-    const calcularPitchEngine = () => {
-        const compensacaoPlaybackRate = 12 * Math.log2(taxa); // semitons causados pela velocidade
-        return semitons - compensacaoPlaybackRate;
-    };
-
     const aplicarEngineParams = () => {
         if (!engine) return;
         try {
-            engine.pitchSemitones = calcularPitchEngine();
-            engine.tempo = 1.0;   // engine não controla velocidade
+            engine.pitchSemitones = semitons;
+            engine.tempo = 1.0 / taxa;
             engine.rate = 1.0;
         } catch (_) {}
     };
 
-    const iniciarGrafo = (offset) => {
+    const iniciarGrafo = (offsetSegundos) => {
         const c = getCtx();
         destruirGrafo();
 
-        offsetInicio = Math.max(0, Math.min(offset, buffer.duration));
-        ctxInicio = c.currentTime;
+        if (!buffer) return;
 
-        sourceNode = c.createBufferSource();
-        sourceNode.buffer = buffer;
-        // Velocidade: aplicada aqui
-        sourceNode.playbackRate.value = taxa;
+        posicaoBuffer = Math.max(0, Math.min(
+            Math.floor(offsetSegundos * buffer.sampleRate),
+            buffer.length - 1
+        ));
+        filaCount = 0;
 
         gainNode = c.createGain();
         gainNode.gain.value = 1.0;
@@ -564,52 +552,110 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         const ST = window.soundtouch;
         if (!ST || typeof ST.SoundTouch !== 'function') {
             setAviso('soundtouchjs não carregou. Verifique o console.');
-            sourceNode.connect(gainNode);
-            gainNode.connect(c.destination);
-        } else {
-            engine = new ST.SoundTouch(c.sampleRate);
-            aplicarEngineParams();
-
-            const bufferSize = 4096;
-            processor = c.createScriptProcessor(bufferSize, 2, 2);
-            const inI = new Float32Array(bufferSize * 2);
-            const outI = new Float32Array(bufferSize * 2);
-
-            processor.onaudioprocess = (e) => {
-                const inL = e.inputBuffer.getChannelData(0);
-                const inR = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : inL;
-                const outL = e.outputBuffer.getChannelData(0);
-                const outR = e.outputBuffer.numberOfChannels > 1 ? e.outputBuffer.getChannelData(1) : outL;
-
-                if (!engine) { outL.set(inL); outR.set(inR); return; }
-
-                try {
-                    aplicarEngineParams();
-                    for (let i = 0; i < bufferSize; i++) {
-                        inI[i * 2] = inL[i];
-                        inI[i * 2 + 1] = inR[i];
-                    }
-                    engine.inputBuffer.putSamples(inI, 0, bufferSize);
-                    engine.process();
-                    const got = engine.outputBuffer.receiveSamples(outI, bufferSize);
-
-                    for (let i = 0; i < bufferSize; i++) {
-                        if (i < got) {
-                            outL[i] = outI[i * 2];
-                            outR[i] = outI[i * 2 + 1];
-                        } else { outL[i] = 0; outR[i] = 0; }
-                    }
-                } catch (_) {
-                    outL.set(inL); outR.set(inR);
-                }
-            };
-
-            sourceNode.connect(processor);
-            processor.connect(gainNode);
-            gainNode.connect(c.destination);
+            return;
         }
 
-        sourceNode.start(0, offsetInicio);
+        engine = new ST.SoundTouch(c.sampleRate);
+        aplicarEngineParams();
+
+        const bufferSize = 4096;
+        processor = c.createScriptProcessor(bufferSize, 2, 2);
+
+        const canais = buffer.numberOfChannels;
+        const canalL = buffer.getChannelData(0);
+        const canalR = canais > 1 ? buffer.getChannelData(1) : canalL;
+
+        let filaOut = new Float32Array(bufferSize * 2 * 4);
+
+        const garantirFila = (frames) => {
+            const precisa = frames * 2;
+            if (filaOut.length >= precisa) return;
+            const novo = new Float32Array(Math.max(precisa, filaOut.length * 2));
+            novo.set(filaOut.subarray(0, filaCount * 2));
+            filaOut = novo;
+        };
+
+        const empurrarFila = (dados, frames) => {
+            garantirFila(filaCount + frames);
+            filaOut.set(dados.subarray(0, frames * 2), filaCount * 2);
+            filaCount += frames;
+        };
+
+        const puxarFila = (destL, destR, frames) => {
+            const n = Math.min(frames, filaCount);
+            for (let i = 0; i < n; i++) {
+                destL[i] = filaOut[i * 2];
+                destR[i] = filaOut[i * 2 + 1];
+            }
+            if (n < filaCount) {
+                filaOut.copyWithin(0, n * 2, filaCount * 2);
+            }
+            filaCount -= n;
+            for (let i = n; i < frames; i++) {
+                destL[i] = 0;
+                destR[i] = 0;
+            }
+            return n;
+        };
+
+        const inI = new Float32Array(bufferSize * 2);
+        const outI = new Float32Array(bufferSize * 2 * 4);
+
+        processor.onaudioprocess = (e) => {
+            const outL = e.outputBuffer.getChannelData(0);
+            const outR = e.outputBuffer.numberOfChannels > 1 ? e.outputBuffer.getChannelData(1) : outL;
+
+            if (!engine || !buffer) { outL.fill(0); outR.fill(0); return; }
+
+            try {
+                aplicarEngineParams();
+
+                while (filaCount < bufferSize) {
+                    const disponivel = buffer.length - posicaoBuffer;
+                    if (disponivel <= 0) break;
+
+                    const faltaSaida = bufferSize - filaCount;
+                    const entradaNecessaria = Math.max(1, Math.ceil(faltaSaida / Math.max(taxa, 0.01)));
+                    const ler = Math.min(Math.min(entradaNecessaria, bufferSize), disponivel);
+
+                    for (let i = 0; i < ler; i++) {
+                        inI[i * 2] = canalL[posicaoBuffer + i];
+                        inI[i * 2 + 1] = canalR[posicaoBuffer + i];
+                    }
+                    if (ler < bufferSize) {
+                        for (let i = ler; i < bufferSize; i++) {
+                            inI[i * 2] = 0;
+                            inI[i * 2 + 1] = 0;
+                        }
+                    }
+                    posicaoBuffer += ler;
+
+                    engine.inputBuffer.putSamples(inI, 0, ler);
+                    engine.process();
+
+                    let got;
+                    do {
+                        got = engine.outputBuffer.receiveSamples(outI, outI.length / 2);
+                        if (got > 0) empurrarFila(outI, got);
+                    } while (got > 0);
+
+                    if (posicaoBuffer >= buffer.length) break;
+                }
+
+                puxarFila(outL, outR, bufferSize);
+
+                if (posicaoBuffer >= buffer.length && filaCount === 0) {
+                    parar();
+                }
+            } catch (_) {
+                outL.fill(0);
+                outR.fill(0);
+            }
+        };
+
+        processor.connect(gainNode);
+        gainNode.connect(c.destination);
+
         tocando = true;
         atualizarBotaoPlay();
         if (rafId) cancelAnimationFrame(rafId);
@@ -620,12 +666,13 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         async play() {
             const ok = await carregar();
             if (!ok || tocando) return;
-            iniciarGrafo(offsetInicio);
+            iniciarGrafo(posicaoAtual());
         },
         pause: parar,
         stop() {
             parar();
-            offsetInicio = 0;
+            posicaoBuffer = 0;
+            filaCount = 0;
             if (ui.seek) ui.seek.value = '0';
             atualizarBotaoPlay();
         },
@@ -637,33 +684,24 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
             if (tocando) {
                 iniciarGrafo(alvo);
             } else {
-                offsetInicio = alvo;
+                posicaoBuffer = Math.floor(alvo * buffer.sampleRate);
+                filaCount = 0;
                 if (ui.seek) ui.seek.value = String(alvo);
             }
         },
         setTempo(t) {
             taxa = t;
-            if (tocando && sourceNode) {
-                // 1) aplica velocidade real no sourceNode
-                try { sourceNode.playbackRate.value = t; } catch (_) {}
-                // 2) recompensa o tom via SoundTouch
-                aplicarEngineParams();
-                // 3) recalibra relógio para o seek não "pular"
-                offsetInicio = posicaoAtual();
-                ctxInicio = getCtx().currentTime;
-            }
+            if (engine) aplicarEngineParams();
         },
         setTom(s) {
             semitons = s;
-            if (tocando) {
-                aplicarEngineParams();
-            }
+            if (engine) aplicarEngineParams();
         },
         async preload() { await carregar(); },
         getDuracao,
         getPosicao: () => posicaoAtual(),
         estaTocando: () => tocando,
-        limpar() { parar(); try { if (ctx) ctx.close(); } catch (_) {} ctx = null; buffer = null; carregado = false; }
+        limpar() { parar(); try { if (ctx) ctx.close(); } catch (_) {} ctx = null; buffer = null; carregado = false; filaCount = 0; }
     };
 }
 
@@ -770,9 +808,9 @@ function renderAudioBlock(innerContent) {
     const pos = parseFloat(seek.value) || 0;
     if (!motor.estaTocando()) motor.seekTo(pos);
 };
-seek.onchange = () => {
+    seek.onchange = () => {
     motor.seekTo(parseFloat(seek.value) || 0);
-};
+    };
 
     // Velocidade e tom: chamadas SÍNCRONAS (não travam a UI)
     btnLento.onclick = () => {
