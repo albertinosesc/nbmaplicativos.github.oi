@@ -411,20 +411,108 @@ async function loadLesson(fileName) {
 }
 
 // ============================================================
-// MÓDULO DE ÁUDIO COM CONTROLE DE ANDAMENTO ([AUDIO]...[/AUDIO])
+// MÓDULO DE ÁUDIO: ANDAMENTO E TONALIDADE SEPARADOS
 // ============================================================
+function converterUrlGoogleDrive(url) {
+    const str = String(url || '').trim();
+    const match =
+        str.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+        str.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i) ||
+        str.match(/docs\.google\.com\/uc\?.*id=([a-zA-Z0-9_-]+)/i);
+
+    if (!match) return null;
+
+    const fileId = match[1];
+    return {
+        fileId,
+        directUrl: `https://docs.google.com/uc?export=open&id=${fileId}`,
+        previewUrl: `https://drive.google.com/file/d/${fileId}/preview`
+    };
+}
+
+function criarMotorTonalidade(audioEl, avisoEl) {
+    // Tenta integrar com SoundTouchJS se estiver carregado na página
+    const stGlobal = window.soundtouch || window.SoundTouchJS || null;
+    if (!stGlobal || !stGlobal.WebAudioPitchShifter) {
+        return {
+            suportaPitchReal: false,
+            aplicar(semitons, tempoTaxa) {
+                audioEl.playbackRate = tempoTaxa;
+                if (avisoEl && semitons !== 0) {
+                    avisoEl.textContent = 'Para alterar a tonalidade sem mudar o andamento, inclua a biblioteca SoundTouchJS e use áudio com CORS liberado.';
+                } else if (avisoEl) {
+                    avisoEl.textContent = '';
+                }
+            },
+            limpar() {}
+        };
+    }
+
+    let shifter = null;
+    let corsBloqueado = false;
+
+    const garantirShifter = () => {
+        if (shifter || corsBloqueado) return shifter;
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return null;
+            const ctx = new AudioCtx();
+            const node = stGlobal.WebAudioPitchShifter(ctx, audioEl, 1024);
+            node.connect(ctx.destination);
+            shifter = { ctx, node };
+            return shifter;
+        } catch (_) {
+            corsBloqueado = true;
+            return null;
+        }
+    };
+
+    return {
+        suportaPitchReal: true,
+        aplicar(semitons, tempoTaxa) {
+            audioEl.playbackRate = tempoTaxa;
+            const motor = garantirShifter();
+            if (!motor) {
+                if (avisoEl && semitons !== 0) {
+                    avisoEl.textContent = 'Tonalidade em tempo real indisponível para esta origem de áudio (verifique CORS).';
+                } else if (avisoEl) {
+                    avisoEl.textContent = '';
+                }
+                return;
+            }
+            if (motor.ctx && motor.ctx.state === 'suspended') {
+                motor.ctx.resume().catch(() => {});
+            }
+            const fatorPitch = Math.pow(2, semitons / 12);
+            if (typeof motor.node.pitchSemitones === 'number') {
+                motor.node.pitchSemitones = semitons;
+            } else if (typeof motor.node.pitch === 'number') {
+                motor.node.pitch = fatorPitch;
+            }
+            if (avisoEl) avisoEl.textContent = '';
+        },
+        limpar() {
+            if (shifter && shifter.ctx && typeof shifter.ctx.close === 'function') {
+                shifter.ctx.close().catch(() => {});
+            }
+            shifter = null;
+        }
+    };
+}
+
 function renderAudioBlock(innerContent) {
     const limpo = String(innerContent || '').trim();
     if (!limpo) return document.createElement('div');
 
     const iframeMatch = limpo.match(/<iframe[^>]*\ssrc=["']([^"']+)["'][^>]*>/i);
     const srcIframe = iframeMatch ? iframeMatch[1].trim() : '';
+    const driveInfo = !srcIframe ? converterUrlGoogleDrive(limpo) : null;
 
     const box = document.createElement('div');
     box.className = 'lesson-audio-box player-box';
     box.style.cssText = [
         'font-family: Arial, sans-serif',
-        'max-width: 520px',
+        'max-width: 560px',
         'width: 100%',
         'box-sizing: border-box',
         'margin: 12px 0',
@@ -435,48 +523,67 @@ function renderAudioBlock(innerContent) {
         'color: #0f172a'
     ].join('; ');
 
-    if (srcIframe) {
+    const montarIframeFallback = (urlEmbed, mensagem) => {
+        box.replaceChildren();
         const iframe = document.createElement('iframe');
-        iframe.src = srcIframe;
+        iframe.src = urlEmbed;
         iframe.width = '100%';
-        iframe.height = '34';
+        iframe.height = '60';
         iframe.frameBorder = '0';
+        iframe.allow = 'autoplay';
         iframe.allowFullscreen = true;
         iframe.style.cssText = 'display: block; border: 0; border-radius: 4px;';
 
         const aviso = document.createElement('div');
         aviso.style.cssText = 'margin-top: 6px; font-size: 11px; color: #64748b;';
-        aviso.textContent = 'Player externo (iframe): para ajustar o andamento em %, informe a URL direta do áudio (ex: .mp3) entre [AUDIO] e [/AUDIO].';
+        aviso.textContent = mensagem;
 
         box.append(iframe, aviso);
+    };
+
+    if (srcIframe) {
+        montarIframeFallback(
+            srcIframe,
+            'Player externo (iframe): para controlar andamento e tonalidade, use a URL direta do áudio entre [AUDIO] e [/AUDIO].'
+        );
         return box;
     }
+
+    const urlFinal = driveInfo ? driveInfo.directUrl : limpo;
+    const isMesmaOrigem = (() => {
+        try {
+            return new URL(urlFinal, window.location.href).origin === window.location.origin;
+        } catch (_) {
+            return false;
+        }
+    })();
 
     const audio = document.createElement('audio');
     audio.controls = true;
     audio.preload = 'metadata';
     audio.style.width = '100%';
+    if (isMesmaOrigem || /archive\.org/i.test(urlFinal)) {
+        audio.crossOrigin = 'anonymous';
+    }
+    audio.src = urlFinal;
 
-    const source = document.createElement('source');
-    source.src = limpo;
-    source.type = 'audio/mpeg';
-    audio.appendChild(source);
+    const estiloGrupo = 'margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;';
+    const estiloBtn = 'padding: 6px 10px; cursor: pointer; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a; font-size: 12px;';
 
-    const controles = document.createElement('div');
-    controles.className = 'controles-velocidade';
-    controles.style.cssText = 'margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;';
-
-    const estiloBtn = 'padding: 6px 12px; cursor: pointer; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a; font-size: 12px;';
+    // --- Controle 1: Andamento (velocidade) ---
+    const linhaAndamento = document.createElement('div');
+    linhaAndamento.className = 'controles-velocidade';
+    linhaAndamento.style.cssText = estiloGrupo;
 
     const btnLento = document.createElement('button');
     btnLento.type = 'button';
     btnLento.textContent = '- Velocidade';
     btnLento.style.cssText = estiloBtn;
 
-    const btnNormal = document.createElement('button');
-    btnNormal.type = 'button';
-    btnNormal.textContent = '1.0x (Normal)';
-    btnNormal.style.cssText = estiloBtn;
+    const btnNormalVel = document.createElement('button');
+    btnNormalVel.type = 'button';
+    btnNormalVel.textContent = '1.0x (Normal)';
+    btnNormalVel.style.cssText = estiloBtn;
 
     const btnRapido = document.createElement('button');
     btnRapido.type = 'button';
@@ -486,24 +593,111 @@ function renderAudioBlock(innerContent) {
     const spanVel = document.createElement('span');
     spanVel.style.fontSize = '13px';
     spanVel.appendChild(document.createTextNode('Andamento: '));
+    const indicadorVel = document.createElement('strong');
+    indicadorVel.textContent = '1.00x';
+    spanVel.appendChild(indicadorVel);
 
-    const indicador = document.createElement('strong');
-    indicador.textContent = '1.00x';
-    spanVel.appendChild(indicador);
+    linhaAndamento.append(btnLento, btnNormalVel, btnRapido, spanVel);
 
-    const passo = 0.05;
-    const atualizarVelocidade = (novaTaxa) => {
-        const taxaLimitada = Math.min(2.0, Math.max(0.5, Number(Number(novaTaxa).toFixed(2))));
-        audio.playbackRate = taxaLimitada;
-        indicador.textContent = `${taxaLimitada.toFixed(2)}x`;
+    // --- Controle 2: Tonalidade (semitons) ---
+    const linhaTom = document.createElement('div');
+    linhaTom.className = 'controles-tonalidade';
+    linhaTom.style.cssText = estiloGrupo;
+
+    const btnTomMenos = document.createElement('button');
+    btnTomMenos.type = 'button';
+    btnTomMenos.textContent = '-1 Tom';
+    btnTomMenos.style.cssText = estiloBtn;
+
+    const btnTomZero = document.createElement('button');
+    btnTomZero.type = 'button';
+    btnTomZero.textContent = 'Original (0)';
+    btnTomZero.style.cssText = estiloBtn;
+
+    const btnTomMais = document.createElement('button');
+    btnTomMais.type = 'button';
+    btnTomMais.textContent = '+1 Tom';
+    btnTomMais.style.cssText = estiloBtn;
+
+    const spanTom = document.createElement('span');
+    spanTom.style.fontSize = '13px';
+    spanTom.appendChild(document.createTextNode('Tonalidade: '));
+    const indicadorTom = document.createElement('strong');
+    indicadorTom.textContent = '0 st';
+    spanTom.appendChild(indicadorTom);
+
+    linhaTom.append(btnTomMenos, btnTomZero, btnTomMais, spanTom);
+
+    const avisoStatus = document.createElement('div');
+    avisoStatus.style.cssText = 'margin-top: 6px; font-size: 11px; color: #64748b;';
+
+    const motorTom = criarMotorTonalidade(audio, avisoStatus);
+
+    let taxaAtual = 1.0;
+    let semitonsAtual = 0;
+    const passoVel = 0.05;
+    const minVel = 0.5;
+    const maxVel = 2.0;
+    const minTom = -12;
+    const maxTom = 12;
+
+    const formatarSemitons = (st) => (st > 0 ? `+${st} st` : `${st} st`);
+
+    const aplicarParametros = () => {
+        taxaAtual = Math.min(maxVel, Math.max(minVel, Number(Number(taxaAtual).toFixed(2))));
+        semitonsAtual = Math.min(maxTom, Math.max(minTom, Math.round(semitonsAtual)));
+
+        indicadorVel.textContent = `${taxaAtual.toFixed(2)}x`;
+        indicadorTom.textContent = formatarSemitons(semitonsAtual);
+
+        motorTom.aplicar(semitonsAtual, taxaAtual);
     };
 
-    btnLento.addEventListener('click', () => atualizarVelocidade(audio.playbackRate - passo));
-    btnRapido.addEventListener('click', () => atualizarVelocidade(audio.playbackRate + passo));
-    btnNormal.addEventListener('click', () => atualizarVelocidade(1.0));
+    btnLento.addEventListener('click', () => {
+        taxaAtual -= passoVel;
+        aplicarParametros();
+    });
 
-    controles.append(btnLento, btnNormal, btnRapido, spanVel);
-    box.append(audio, controles);
+    btnRapido.addEventListener('click', () => {
+        taxaAtual += passoVel;
+        aplicarParametros();
+    });
+
+    btnNormalVel.addEventListener('click', () => {
+        taxaAtual = 1.0;
+        aplicarParametros();
+    });
+
+    btnTomMenos.addEventListener('click', () => {
+        semitonsAtual -= 1;
+        aplicarParametros();
+    });
+
+    btnTomMais.addEventListener('click', () => {
+        semitonsAtual += 1;
+        aplicarParametros();
+    });
+
+    btnTomZero.addEventListener('click', () => {
+        semitonsAtual = 0;
+        aplicarParametros();
+    });
+
+    audio.addEventListener('play', () => {
+        aplicarParametros();
+    });
+
+    if (driveInfo) {
+        audio.addEventListener('error', () => {
+            motorTom.limpar();
+            montarIframeFallback(
+                driveInfo.previewUrl,
+                'Reproduzindo via player do Google Drive (o Drive bloqueou o stream direto).'
+            );
+        }, { once: true });
+    }
+
+    box.append(audio, linhaAndamento, linhaTom, avisoStatus);
     return box;
 }
 
@@ -997,7 +1191,7 @@ const TAGS_EDITOR_ADMIN = [
     },
     {
         label: '🔊 Áudio',
-        title: 'Inserir bloco de áudio com controle de andamento',
+        title: 'Inserir bloco de áudio com controle de andamento e tonalidade',
         insert: '[AUDIO]\nhttps://archive.org/download/24105_202611/24105.mp3\n[/AUDIO]\n',
         wrapSelection: false
     },
