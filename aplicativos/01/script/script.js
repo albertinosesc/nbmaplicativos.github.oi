@@ -462,7 +462,6 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const getCtx = () => (ctx || (ctx = new AC()));
     const getDuracao = () => (buffer ? buffer.duration : (audioEl.duration || 0));
 
-    // A duração real tocada depende da velocidade (taxa)
     const posicaoAtual = () => {
         if (!tocando) return offsetInicio;
         return Math.min(getDuracao(), offsetInicio + (getCtx().currentTime - ctxInicio) * taxa);
@@ -530,16 +529,20 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         }
     };
 
-    // Aplica pitch e velocidade APENAS via SoundTouch (nunca via playbackRate)
+    // Compensação: o playbackRate transposta o áudio em (12*log2(taxa)) semitons.
+    // Para que o tom final seja exatamente 'semitons', o SoundTouch precisa
+    // aplicar o inverso dessa transposição, somada ao tom desejado.
+    const calcularPitchEngine = () => {
+        const compensacaoPlaybackRate = 12 * Math.log2(taxa); // semitons causados pela velocidade
+        return semitons - compensacaoPlaybackRate;
+    };
+
     const aplicarEngineParams = () => {
         if (!engine) return;
         try {
-            // pitchSemitones: tom (independente da velocidade)
-            engine.pitchSemitones = semitons;
-            // tempo: o SoundTouch processa na taxa 1/taxa para acelerar/desacelerar
-            // mantendo o pitch. Como o engine consome amostras na taxa 1.0 do buffer
-            // original, precisamos que ele "puxe" mais rápido quando taxa > 1.
-            engine.tempo = 1.0 / taxa;
+            engine.pitchSemitones = calcularPitchEngine();
+            engine.tempo = 1.0;   // engine não controla velocidade
+            engine.rate = 1.0;
         } catch (_) {}
     };
 
@@ -552,9 +555,8 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
 
         sourceNode = c.createBufferSource();
         sourceNode.buffer = buffer;
-        // IMPORTANTE: playbackRate fica SEMPRE 1.0
-        // A velocidade é controlada só pelo SoundTouch (engine.tempo)
-        sourceNode.playbackRate.value = 1.0;
+        // Velocidade: aplicada aqui
+        sourceNode.playbackRate.value = taxa;
 
         gainNode = c.createGain();
         gainNode.gain.value = 1.0;
@@ -582,9 +584,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
                 if (!engine) { outL.set(inL); outR.set(inR); return; }
 
                 try {
-                    // Atualiza params a cada bloco (aceita mudanças em runtime)
                     aplicarEngineParams();
-
                     for (let i = 0; i < bufferSize; i++) {
                         inI[i * 2] = inL[i];
                         inI[i * 2 + 1] = inR[i];
@@ -643,10 +643,12 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         },
         setTempo(t) {
             taxa = t;
-            if (tocando) {
-                // Só atualiza o engine — o playbackRate NÃO é tocado
+            if (tocando && sourceNode) {
+                // 1) aplica velocidade real no sourceNode
+                try { sourceNode.playbackRate.value = t; } catch (_) {}
+                // 2) recompensa o tom via SoundTouch
                 aplicarEngineParams();
-                // Recalibra o relógio para o seek continuar correto
+                // 3) recalibra relógio para o seek não "pular"
                 offsetInicio = posicaoAtual();
                 ctxInicio = getCtx().currentTime;
             }
