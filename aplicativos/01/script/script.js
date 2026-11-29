@@ -444,7 +444,8 @@ function obterSoundTouch() {
 function criarMotorTonalidade(audioEl, avisoEl) {
     let ctx = null;
     let sourceNode = null;
-    let scriptNode = null;
+    let processNode = null;
+    let pitchShifter = null;
     let soundTouchEngine = null;
     let semitonsAtual = 0;
     let tempoAtual = 1.0;
@@ -452,11 +453,31 @@ function criarMotorTonalidade(audioEl, avisoEl) {
     let inicializado = false;
     let inicializando = false;
 
+    // Fila simples de amostras estéreo processadas (L, R alternados)
+    let filaSaida = new Float32Array(0);
+
+    const empurrarSaida = (interleaved, frames) => {
+        if (!frames || frames <= 0) return;
+        const novoTamanho = filaSaida.length + frames * 2;
+        const temp = new Float32Array(novoTamanho);
+        temp.set(filaSaida, 0);
+        temp.set(interleaved.subarray(0, frames * 2), filaSaida.length);
+        filaSaida = temp;
+    };
+
     const desconectarNos = () => {
         try {
-            if (scriptNode) {
-                scriptNode.disconnect();
-                scriptNode.onaudioprocess = null;
+            if (processNode) {
+                processNode.disconnect();
+                processNode.onaudioprocess = null;
+            }
+        } catch (_) {}
+        try {
+            if (pitchShifter && typeof pitchShifter.disconnect === 'function') {
+                pitchShifter.disconnect();
+            }
+            if (pitchShifter && typeof pitchShifter.off === 'function') {
+                pitchShifter.off();
             }
         } catch (_) {}
         try {
@@ -464,34 +485,36 @@ function criarMotorTonalidade(audioEl, avisoEl) {
                 sourceNode.disconnect();
             }
         } catch (_) {}
-        scriptNode = null;
+        processNode = null;
+        pitchShifter = null;
         sourceNode = null;
         soundTouchEngine = null;
+        filaSaida = new Float32Array(0);
         inicializado = false;
     };
 
-    const configurarPitchSoundTouch = (stInstance, semitons) => {
-        if (!stInstance) return;
+    const aplicarPitchNoMotor = (semitons) => {
         const fator = Math.pow(2, semitons / 12);
-        try {
-            if (typeof stInstance.pitchSemitones === 'number') {
-                stInstance.pitchSemitones = semitons;
-            } else if (typeof stInstance.pitch === 'number') {
-                stInstance.pitch = fator;
-            }
-            if (typeof stInstance.tempo === 'number') {
-                stInstance.tempo = 1.0;
-            }
-            if (typeof stInstance.rate === 'number') {
-                stInstance.rate = 1.0;
-            }
-        } catch (_) {}
+        if (pitchShifter) {
+            try {
+                if ('pitchSemitones' in pitchShifter) pitchShifter.pitchSemitones = semitons;
+                if ('pitch' in pitchShifter) pitchShifter.pitch = fator;
+                if ('tempo' in pitchShifter) pitchShifter.tempo = 1.0;
+            } catch (_) {}
+        }
+        if (soundTouchEngine) {
+            try {
+                if ('pitchSemitones' in soundTouchEngine) soundTouchEngine.pitchSemitones = semitons;
+                if ('pitch' in soundTouchEngine) soundTouchEngine.pitch = fator;
+                if ('tempo' in soundTouchEngine) soundTouchEngine.tempo = 1.0;
+            } catch (_) {}
+        }
     };
 
     const prepararGrafoAudio = async (st) => {
         if (inicializado) return true;
         if (bloqueado || inicializando) return false;
-        if (!st || !st.SoundTouch) return false;
+        if (!st || (!st.SoundTouch && !st.PitchShifter)) return false;
 
         inicializando = true;
         try {
@@ -512,68 +535,109 @@ function criarMotorTonalidade(audioEl, avisoEl) {
                 sourceNode = ctx.createMediaElementSource(audioEl);
             }
 
-            soundTouchEngine = new st.SoundTouch(ctx.sampleRate);
-            configurarPitchSoundTouch(soundTouchEngine, semitonsAtual);
-
             const bufferSize = 2048;
-            scriptNode = ctx.createScriptProcessor(bufferSize, 2, 2);
 
-            const interleavedIn = new Float32Array(bufferSize * 2);
-            const interleavedOut = new Float32Array(bufferSize * 2);
-
-            scriptNode.onaudioprocess = (event) => {
-                const inL = event.inputBuffer.getChannelData(0);
-                const inR = event.inputBuffer.numberOfChannels > 1
-                    ? event.inputBuffer.getChannelData(1)
-                    : inL;
-                const outL = event.outputBuffer.getChannelData(0);
-                const outR = event.outputBuffer.numberOfChannels > 1
-                    ? event.outputBuffer.getChannelData(1)
-                    : outL;
-
-                // Se estiver em 0 semitons ou o áudio estiver pausado, passa direto sem processar
-                if (semitonsAtual === 0 || audioEl.paused || !soundTouchEngine) {
-                    outL.set(inL);
-                    outR.set(inR);
-                    return;
-                }
-
+            // Tenta PitchShifter se existir e funcionar
+            if (typeof st.PitchShifter === 'function') {
                 try {
-                    configurarPitchSoundTouch(soundTouchEngine, semitonsAtual);
+                    pitchShifter = new st.PitchShifter(ctx, sourceNode, bufferSize);
+                    if (typeof pitchShifter.connect === 'function') {
+                        pitchShifter.connect(ctx.destination);
+                        aplicarPitchNoMotor(semitonsAtual);
+                        inicializado = true;
+                        return true;
+                    }
+                } catch (_) {
+                    pitchShifter = null;
+                }
+            }
 
-                    for (let i = 0; i < bufferSize; i++) {
-                        interleavedIn[i * 2] = inL[i];
-                        interleavedIn[i * 2 + 1] = inR[i];
+            // Fallback com SoundTouch + ScriptProcessor com fila de saída
+            if (typeof st.SoundTouch === 'function') {
+                soundTouchEngine = new st.SoundTouch(ctx.sampleRate);
+                aplicarPitchNoMotor(semitonsAtual);
+
+                processNode = ctx.createScriptProcessor(bufferSize, 2, 2);
+                const interleavedIn = new Float32Array(bufferSize * 2);
+                const tempOut = new Float32Array(bufferSize * 4);
+
+                processNode.onaudioprocess = (event) => {
+                    const inL = event.inputBuffer.getChannelData(0);
+                    const inR = event.inputBuffer.numberOfChannels > 1
+                        ? event.inputBuffer.getChannelData(1)
+                        : inL;
+                    const outL = event.outputBuffer.getChannelData(0);
+                    const outR = event.outputBuffer.numberOfChannels > 1
+                        ? event.outputBuffer.getChannelData(1)
+                        : outL;
+
+                    if (audioEl.paused || audioEl.ended) {
+                        outL.fill(0);
+                        outR.fill(0);
+                        return;
                     }
 
-                    soundTouchEngine.inputBuffer.putSamples(interleavedIn, 0, bufferSize);
-                    soundTouchEngine.process();
+                    if (semitonsAtual === 0 && filaSaida.length === 0) {
+                        outL.set(inL);
+                        outR.set(inR);
+                        return;
+                    }
 
-                    const received = soundTouchEngine.outputBuffer.receiveSamples(interleavedOut, bufferSize);
+                    try {
+                        aplicarPitchNoMotor(semitonsAtual);
 
-                    for (let i = 0; i < bufferSize; i++) {
-                        if (i < received) {
-                            outL[i] = interleavedOut[i * 2];
-                            outR[i] = interleavedOut[i * 2 + 1];
-                        } else {
-                            // Evita silêncio/engasgo se o buffer ainda estiver preenchendo
+                        for (let i = 0; i < bufferSize; i++) {
+                            interleavedIn[i * 2] = inL[i];
+                            interleavedIn[i * 2 + 1] = inR[i];
+                        }
+
+                        soundTouchEngine.inputBuffer.putSamples(interleavedIn, 0, bufferSize);
+                        soundTouchEngine.process();
+
+                        let recebidos;
+                        do {
+                            recebidos = soundTouchEngine.outputBuffer.receiveSamples(tempOut, bufferSize);
+                            if (recebidos > 0) {
+                                empurrarSaida(tempOut, recebidos);
+                            }
+                        } while (recebidos > 0);
+
+                        const framesDisponiveis = Math.floor(filaSaida.length / 2);
+                        const framesParaCopiar = Math.min(bufferSize, framesDisponiveis);
+
+                        for (let i = 0; i < framesParaCopiar; i++) {
+                            outL[i] = filaSaida[i * 2];
+                            outR[i] = filaSaida[i * 2 + 1];
+                        }
+
+                        // Se ainda não acumulou frames suficientes, completa com entrada direta
+                        for (let i = framesParaCopiar; i < bufferSize; i++) {
                             outL[i] = inL[i];
                             outR[i] = inR[i];
                         }
-                    }
-                } catch (_) {
-                    outL.set(inL);
-                    outR.set(inR);
-                }
-            };
 
-            sourceNode.connect(scriptNode);
-            scriptNode.connect(ctx.destination);
-            inicializado = true;
-            return true;
+                        if (framesParaCopiar > 0) {
+                            filaSaida = filaSaida.subarray(framesParaCopiar * 2);
+                        }
+                    } catch (_) {
+                        outL.set(inL);
+                        outR.set(inR);
+                    }
+                };
+
+                sourceNode.connect(processNode);
+                processNode.connect(ctx.destination);
+                inicializado = true;
+                return true;
+            }
+
+            return false;
         } catch (_) {
             bloqueado = true;
             desconectarNos();
+            try {
+                if (sourceNode && ctx) sourceNode.connect(ctx.destination);
+            } catch (__) {}
             return false;
         } finally {
             inicializando = false;
@@ -586,26 +650,24 @@ function criarMotorTonalidade(audioEl, avisoEl) {
             tempoAtual = tempoTaxa;
             audioEl.playbackRate = tempoTaxa;
 
-            if (soundTouchEngine) {
-                configurarPitchSoundTouch(soundTouchEngine, semitonsAtual);
-            }
+            aplicarPitchNoMotor(semitonsAtual);
 
-            if (semitons === 0) {
+            if (semitons === 0 && !inicializado) {
                 if (avisoEl) avisoEl.textContent = '';
                 return;
             }
 
             const st = obterSoundTouch();
-            if (!st || !st.SoundTouch) {
-                if (avisoEl) {
+            if (!st || (!st.SoundTouch && !st.PitchShifter)) {
+                if (avisoEl && semitons !== 0) {
                     avisoEl.textContent = 'Ajuste de tonalidade indisponível nesta sessão; o controle de andamento segue ativo.';
                 }
                 return;
             }
 
             const ok = await prepararGrafoAudio(st);
-            if (!ok && avisoEl) {
-                avisoEl.textContent = 'Não foi possível aplicar a tonalidade em tempo real neste áudio (verifique CORS ou suporte do navegador). O andamento continua funcionando.';
+            if (!ok && semitons !== 0 && avisoEl) {
+                avisoEl.textContent = 'Não foi possível alterar a tonalidade em tempo real neste áudio (verifique CORS). O andamento continua funcionando.';
             } else if (avisoEl) {
                 avisoEl.textContent = '';
             }
