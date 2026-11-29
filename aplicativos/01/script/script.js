@@ -461,6 +461,8 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const setAviso = (m) => { if (avisoEl) avisoEl.textContent = m || ''; };
     const getCtx = () => (ctx || (ctx = new AC()));
     const getDuracao = () => (buffer ? buffer.duration : (audioEl.duration || 0));
+
+    // A duração real tocada depende da velocidade (taxa)
     const posicaoAtual = () => {
         if (!tocando) return offsetInicio;
         return Math.min(getDuracao(), offsetInicio + (getCtx().currentTime - ctxInicio) * taxa);
@@ -528,7 +530,19 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         }
     };
 
-    // Reconstrói source+processor sempre que precisa (play, seek, mudança de tom)
+    // Aplica pitch e velocidade APENAS via SoundTouch (nunca via playbackRate)
+    const aplicarEngineParams = () => {
+        if (!engine) return;
+        try {
+            // pitchSemitones: tom (independente da velocidade)
+            engine.pitchSemitones = semitons;
+            // tempo: o SoundTouch processa na taxa 1/taxa para acelerar/desacelerar
+            // mantendo o pitch. Como o engine consome amostras na taxa 1.0 do buffer
+            // original, precisamos que ele "puxe" mais rápido quando taxa > 1.
+            engine.tempo = 1.0 / taxa;
+        } catch (_) {}
+    };
+
     const iniciarGrafo = (offset) => {
         const c = getCtx();
         destruirGrafo();
@@ -538,64 +552,61 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
 
         sourceNode = c.createBufferSource();
         sourceNode.buffer = buffer;
-        sourceNode.playbackRate.value = taxa;
+        // IMPORTANTE: playbackRate fica SEMPRE 1.0
+        // A velocidade é controlada só pelo SoundTouch (engine.tempo)
+        sourceNode.playbackRate.value = 1.0;
 
         gainNode = c.createGain();
         gainNode.gain.value = 1.0;
 
-        // Se não há transposição, liga direto (sem processor, sem SoundTouch)
-        if (semitons === 0) {
+        const ST = window.soundtouch;
+        if (!ST || typeof ST.SoundTouch !== 'function') {
+            setAviso('soundtouchjs não carregou. Verifique o console.');
             sourceNode.connect(gainNode);
             gainNode.connect(c.destination);
         } else {
-            const ST = window.soundtouch;
-            if (!ST || typeof ST.SoundTouch !== 'function') {
-                setAviso('soundtouchjs não carregou. Verifique o console.');
-                sourceNode.connect(gainNode);
-                gainNode.connect(c.destination);
-            } else {
-                engine = new ST.SoundTouch(c.sampleRate);
-                // NÃO mexer em tempo nem rate — só pitch
-                engine.pitchSemitones = semitons;
+            engine = new ST.SoundTouch(c.sampleRate);
+            aplicarEngineParams();
 
-                const bufferSize = 4096;
-                processor = c.createScriptProcessor(bufferSize, 2, 2);
-                const inI = new Float32Array(bufferSize * 2);
-                const outI = new Float32Array(bufferSize * 2);
+            const bufferSize = 4096;
+            processor = c.createScriptProcessor(bufferSize, 2, 2);
+            const inI = new Float32Array(bufferSize * 2);
+            const outI = new Float32Array(bufferSize * 2);
 
-                processor.onaudioprocess = (e) => {
-                    const inL = e.inputBuffer.getChannelData(0);
-                    const inR = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : inL;
-                    const outL = e.outputBuffer.getChannelData(0);
-                    const outR = e.outputBuffer.numberOfChannels > 1 ? e.outputBuffer.getChannelData(1) : outL;
+            processor.onaudioprocess = (e) => {
+                const inL = e.inputBuffer.getChannelData(0);
+                const inR = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : inL;
+                const outL = e.outputBuffer.getChannelData(0);
+                const outR = e.outputBuffer.numberOfChannels > 1 ? e.outputBuffer.getChannelData(1) : outL;
 
-                    if (!engine || semitons === 0) { outL.set(inL); outR.set(inR); return; }
+                if (!engine) { outL.set(inL); outR.set(inR); return; }
 
-                    try {
-                        engine.pitchSemitones = semitons;
-                        for (let i = 0; i < bufferSize; i++) {
-                            inI[i * 2] = inL[i];
-                            inI[i * 2 + 1] = inR[i];
-                        }
-                        engine.inputBuffer.putSamples(inI, 0, bufferSize);
-                        engine.process();
-                        const got = engine.outputBuffer.receiveSamples(outI, bufferSize);
+                try {
+                    // Atualiza params a cada bloco (aceita mudanças em runtime)
+                    aplicarEngineParams();
 
-                        for (let i = 0; i < bufferSize; i++) {
-                            if (i < got) {
-                                outL[i] = outI[i * 2];
-                                outR[i] = outI[i * 2 + 1];
-                            } else { outL[i] = 0; outR[i] = 0; }
-                        }
-                    } catch (_) {
-                        outL.set(inL); outR.set(inR);
+                    for (let i = 0; i < bufferSize; i++) {
+                        inI[i * 2] = inL[i];
+                        inI[i * 2 + 1] = inR[i];
                     }
-                };
+                    engine.inputBuffer.putSamples(inI, 0, bufferSize);
+                    engine.process();
+                    const got = engine.outputBuffer.receiveSamples(outI, bufferSize);
 
-                sourceNode.connect(processor);
-                processor.connect(gainNode);
-                gainNode.connect(c.destination);
-            }
+                    for (let i = 0; i < bufferSize; i++) {
+                        if (i < got) {
+                            outL[i] = outI[i * 2];
+                            outR[i] = outI[i * 2 + 1];
+                        } else { outL[i] = 0; outR[i] = 0; }
+                    }
+                } catch (_) {
+                    outL.set(inL); outR.set(inR);
+                }
+            };
+
+            sourceNode.connect(processor);
+            processor.connect(gainNode);
+            gainNode.connect(c.destination);
         }
 
         sourceNode.start(0, offsetInicio);
@@ -632,17 +643,18 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         },
         setTempo(t) {
             taxa = t;
-            if (tocando && sourceNode) {
-                try { sourceNode.playbackRate.value = t; } catch (_) {}
+            if (tocando) {
+                // Só atualiza o engine — o playbackRate NÃO é tocado
+                aplicarEngineParams();
+                // Recalibra o relógio para o seek continuar correto
                 offsetInicio = posicaoAtual();
                 ctxInicio = getCtx().currentTime;
             }
         },
         setTom(s) {
             semitons = s;
-            // Se está tocando, recria o grafo no offset atual para aplicar o novo tom
             if (tocando) {
-                iniciarGrafo(posicaoAtual());
+                aplicarEngineParams();
             }
         },
         async preload() { await carregar(); },
@@ -652,7 +664,6 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         limpar() { parar(); try { if (ctx) ctx.close(); } catch (_) {} ctx = null; buffer = null; carregado = false; }
     };
 }
-
 
 function renderAudioBlock(innerContent) {
     const limpo = String(innerContent || '').trim();
