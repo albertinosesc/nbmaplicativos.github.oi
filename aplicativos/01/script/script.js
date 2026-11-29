@@ -430,10 +430,18 @@ function converterUrlGoogleDrive(url) {
     };
 }
 
-function criarMotorTonalidade(audioEl, avisoEl) {
-    const st = window.soundtouch || window.SoundTouchJS || window;
-    const temSoundTouch = Boolean(st && (st.SoundTouch || st.PitchShifter));
+function obterSoundTouch() {
+    const candidatos = [
+        window.soundtouch,
+        window.SoundTouchJS,
+        window.soundtouchjs,
+        window
+    ].filter(Boolean);
 
+    return candidatos.find((obj) => obj && (obj.SoundTouch || obj.PitchShifter)) || null;
+}
+
+function criarMotorTonalidade(audioEl, avisoEl) {
     let ctx = null;
     let sourceNode = null;
     let scriptNode = null;
@@ -463,9 +471,9 @@ function criarMotorTonalidade(audioEl, avisoEl) {
         } catch (_) {}
     };
 
-    const inicializarAudioGraph = () => {
+    const inicializarAudioGraph = (st) => {
         if (conectado || corsBloqueado) return conectado;
-        if (!temSoundTouch) return false;
+        if (!st || !(st.SoundTouch || st.PitchShifter)) return false;
 
         try {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -542,7 +550,7 @@ function criarMotorTonalidade(audioEl, avisoEl) {
         } catch (_) {
             corsBloqueado = true;
             try {
-                if (sourceNode) sourceNode.connect(ctx.destination);
+                if (sourceNode && ctx) sourceNode.connect(ctx.destination);
             } catch (__) {}
             return false;
         }
@@ -552,6 +560,9 @@ function criarMotorTonalidade(audioEl, avisoEl) {
         aplicar(semitons, tempoTaxa) {
             atualizarParametrosInternos(semitons, tempoTaxa);
 
+            const st = obterSoundTouch();
+            const temSoundTouch = Boolean(st && (st.SoundTouch || st.PitchShifter));
+
             if (semitons === 0 && !conectado) {
                 if (avisoEl) avisoEl.textContent = '';
                 return;
@@ -559,12 +570,14 @@ function criarMotorTonalidade(audioEl, avisoEl) {
 
             if (!temSoundTouch) {
                 if (avisoEl && semitons !== 0) {
-                    avisoEl.textContent = 'Biblioteca de tonalidade não detectada nesta página.';
+                    avisoEl.textContent = 'Ajuste de tom em tempo real indisponível (motor DSP não carregado); o controle de andamento segue ativo.';
+                } else if (avisoEl) {
+                    avisoEl.textContent = '';
                 }
                 return;
             }
 
-            const ok = inicializarAudioGraph();
+            const ok = inicializarAudioGraph(st);
             if (!ok && semitons !== 0 && avisoEl) {
                 avisoEl.textContent = 'Este áudio não permite alterar a tonalidade em tempo real (restrição de CORS/origem). O andamento continua funcionando.';
             }
