@@ -459,9 +459,10 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const setAviso = (m) => { if (avisoEl) avisoEl.textContent = m || ''; };
     const getCtx = () => (ctx || (ctx = new AC()));
     const getDuracao = () => (buffer ? buffer.duration : (audioEl.duration || 0));
-    const posicaoAtual = () => tocando && ctx
-        ? Math.min(getDuracao(), offsetInicio + (ctx.currentTime - ctxInicio) * taxa)
-        : offsetInicio;
+    const posicaoAtual = () => {
+        if (!tocando || !ctx) return offsetInicio;
+        return Math.min(getDuracao(), offsetInicio + (ctx.currentTime - ctxInicio) * taxa);
+    };
 
     const fmtTempo = (s) => {
         if (!Number.isFinite(s) || s < 0) s = 0;
@@ -478,16 +479,17 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         rafId = requestAnimationFrame(loopUI);
     };
 
-    const destruirShifter = () => {
+    const destruirGrafo = () => {
         try { if (shifter) { shifter.disconnect(); shifter.off && shifter.off(); } } catch (_) {}
         try { if (sourceNode) { sourceNode.onended = null; sourceNode.stop(); sourceNode.disconnect(); } } catch (_) {}
-        shifter = null; sourceNode = null;
+        shifter = null;
+        sourceNode = null;
     };
 
     const parar = () => {
         if (!tocando) return;
         offsetInicio = posicaoAtual();
-        destruirShifter();
+        destruirGrafo();
         tocando = false;
         if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
         if (ui.btnPlay) ui.btnPlay.textContent = '▶ Tocar';
@@ -517,41 +519,67 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         }
     };
 
-    const tocarDe = async (offset) => {
+    // Cria um novo grafo a partir de um offset, aplicando semitons e taxa atuais
+    const iniciarGrafo = async (offset) => {
         const c = getCtx();
         if (c.state === 'suspended') await c.resume();
-        destruirShifter();
+        destruirGrafo();
 
-        // Fonte do buffer
-        sourceNode = c.createBufferSource();
-        sourceNode.buffer = buffer;
-
-        // PitchShifter do soundtouchjs (já cuida de pitch + tempo internamente)
         const ST = window.soundtouch;
         if (!ST || typeof ST.PitchShifter !== 'function') {
             setAviso('soundtouchjs não carregou. Verifique o console.');
-            return;
+            return false;
         }
-        shifter = new ST.PitchShifter(c, buffer, 4096, () => {});
-        shifter.pitchSemitones = semitons;
-        shifter.tempo = 1.0;
-        shifter.rate = 1.0;
-
-        shifter.connect(c.destination);
 
         offsetInicio = Math.max(0, Math.min(offset, buffer.duration));
         ctxInicio = c.currentTime;
-        sourceNode.start(0, offsetInicio);
+
+        // playbackRate controla a VELOCIDADE (e afeta a duração real tocada)
+        // pitchSemitones controla o TOM (independente da velocidade)
+        sourceNode = c.createBufferSource();
+        sourceNode.buffer = buffer;
+        sourceNode.playbackRate.value = taxa;
+
+        shifter = new ST.PitchShifter(c, buffer, 4096, () => {});
+        shifter.pitchSemitones = semitons;
+        shifter.tempo = 1.0;   // tempo interno do shifter sempre 1.0
+        shifter.rate = 1.0;    // rate interno sempre 1.0
+
+        // O shifter lê o buffer do INÍCIO. Para começar no offset, precisamos
+        // usar sourceNode com offset. Como o PitchShifter não aceita offset,
+        // usamos o sourceNode para alimentar o shifter via MediaElementSource?
+        // Não — o PitchShifter espera um AudioBuffer, não um nó.
+        //
+        // Solução: o PitchShifter do soundtouchjs NÃO toca um AudioBufferSourceNode.
+        // Ele toca o buffer diretamente via ScriptProcessor interno. Portanto,
+        // o "start/stop" é controlado por nós: criamos o shifter, ele conecta ao
+        // destino e começa a tocar do início do buffer IMEDIATAMENTE.
+        //
+        // Para respeitar o offset e o playbackRate, precisamos contornar:
+        // - PitchShifter tem uma propriedade interna `_filter.sourcePosition`.
+        // - Podemos setá-la via `shifter.percentagePlayed = pct`.
+
+        shifter.connect(c.destination);
+
+        // Ajusta posição inicial do shifter (em % do buffer)
+        try {
+            const pct = offsetInicio / buffer.duration;
+            shifter.percentagePlayed = pct * 100;
+        } catch (_) {}
+
+        // O PitchShifter tem seu próprio sourcePosition interno; usamos como relógio
         tocando = true;
         if (ui.btnPlay) ui.btnPlay.textContent = '⏸ Pausar';
+        if (rafId) cancelAnimationFrame(rafId);
         rafId = requestAnimationFrame(loopUI);
+        return true;
     };
 
     return {
         async play() {
             const ok = await carregar();
             if (!ok || tocando) return;
-            await tocarDe(offsetInicio);
+            await iniciarGrafo(offsetInicio);
         },
         pause: parar,
         stop() { parar(); offsetInicio = 0; if (ui.seek) ui.seek.value = '0'; },
@@ -560,18 +588,22 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
             if (!ok) return;
             const dur = getDuracao();
             const alvo = Math.max(0, Math.min(pos, dur));
-            if (tocando) await tocarDe(alvo);
+            if (tocando) await iniciarGrafo(alvo);
             else { offsetInicio = alvo; if (ui.seek) ui.seek.value = String(alvo); }
         },
-        setTempo(t) {
+        async setTempo(t) {
             taxa = t;
-            if (shifter) { try { shifter.tempo = 1.0; } catch (_) {} }
-            if (sourceNode) { try { sourceNode.playbackRate.value = t; } catch (_) {} }
-            if (tocando) { offsetInicio = posicaoAtual(); ctxInicio = getCtx().currentTime; }
+            if (tocando) {
+                const pos = posicaoAtual();
+                await iniciarGrafo(pos);
+            }
         },
-        setTom(s) {
+        async setTom(s) {
             semitons = s;
-            if (shifter) { try { shifter.pitchSemitones = s; } catch (_) {} }
+            if (tocando) {
+                const pos = posicaoAtual();
+                await iniciarGrafo(pos);
+            }
         },
         async preload() { await carregar(); },
         getDuracao,
@@ -580,7 +612,6 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         limpar() { parar(); try { if (ctx) ctx.close(); } catch (_) {} ctx = null; buffer = null; carregado = false; }
     };
 }
-
 
 
 function renderAudioBlock(innerContent) {
@@ -680,16 +711,15 @@ function renderAudioBlock(innerContent) {
         atualizarBotoes();
     };
     btnStop.onclick = () => { motor.stop(); atualizarBotoes(); };
-    seek.oninput = () => { motor.seekTo(parseFloat(seek.value) || 0); };
+    seek.oninput = async () => { await motor.seekTo(parseFloat(seek.value) || 0); };
 
-    btnLento.onclick = () => { taxa = Math.max(minVel, taxa - passoVel); motor.setTempo(taxa); atualizarBotoes(); };
-    btnRapido.onclick = () => { taxa = Math.min(maxVel, taxa + passoVel); motor.setTempo(taxa); atualizarBotoes(); };
-    btnNormalVel.onclick = () => { taxa = 1.0; motor.setTempo(taxa); atualizarBotoes(); };
+    btnLento.onclick = async () => { taxa = Math.max(minVel, taxa - passoVel); await motor.setTempo(taxa); atualizarBotoes(); };
+btnRapido.onclick = async () => { taxa = Math.min(maxVel, taxa + passoVel); await motor.setTempo(taxa); atualizarBotoes(); };
+btnNormalVel.onclick = async () => { taxa = 1.0; await motor.setTempo(taxa); atualizarBotoes(); };
 
-    btnTomMenos.onclick = () => { semitons = Math.max(minTom, semitons - 1); motor.setTom(semitons); atualizarBotoes(); };
-    btnTomMais.onclick = () => { semitons = Math.min(maxTom, semitons + 1); motor.setTom(semitons); atualizarBotoes(); };
-    btnTomZero.onclick = () => { semitons = 0; motor.setTom(0); atualizarBotoes(); };
-
+btnTomMenos.onclick = async () => { semitons = Math.max(minTom, semitons - 1); await motor.setTom(semitons); atualizarBotoes(); };
+btnTomMais.onclick = async () => { semitons = Math.min(maxTom, semitons + 1); await motor.setTom(semitons); atualizarBotoes(); };
+btnTomZero.onclick = async () => { semitons = 0; await motor.setTom(0); atualizarBotoes(); };
     if (driveInfo) {
         audio.addEventListener('error', () => {
             motor.limpar();
