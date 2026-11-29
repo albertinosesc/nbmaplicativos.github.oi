@@ -198,6 +198,7 @@ function exportarLicaoAtualPdf() {
     `);
     janelaPdf.document.close();
 
+    // Clona o nó diretamente no contexto da janela de impressão para preservar os <canvas>
     const cloneArticle = janelaPdf.document.importNode(article, true);
     janelaPdf.document.body.appendChild(cloneArticle);
 
@@ -444,25 +445,24 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const AC = window.AudioContext || window.webkitAudioContext;
     let ctx = null;
     let buffer = null;
-    let processor = null;
-    let engine = null;
+    let sourceNode = null;
+    let shifter = null;
     let gainNode = null;
     let carregado = false;
     let carregando = false;
     let tocando = false;
     let semitons = 0;
     let taxa = 1.0;
-    let posicaoBuffer = 0;
-    let filaCount = 0;
+    let offsetInicio = 0;
+    let ctxInicio = 0;
     let rafId = null;
 
     const setAviso = (m) => { if (avisoEl) avisoEl.textContent = m || ''; };
     const getCtx = () => (ctx || (ctx = new AC()));
     const getDuracao = () => (buffer ? buffer.duration : (audioEl.duration || 0));
     const posicaoAtual = () => {
-        if (!buffer) return 0;
-        const ouvidas = Math.max(0, posicaoBuffer - filaCount);
-        return Math.min(buffer.duration, ouvidas / buffer.sampleRate);
+        if (!tocando) return offsetInicio;
+        return Math.min(getDuracao(), offsetInicio + (getCtx().currentTime - ctxInicio) * taxa);
     };
 
     const fmtTempo = (s) => {
@@ -476,7 +476,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         const dur = getDuracao(), pos = posicaoAtual();
         if (ui.seek && dur > 0) { ui.seek.max = String(dur); ui.seek.value = String(pos); }
         if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmtTempo(pos)} / ${fmtTempo(dur)}`;
-        if (pos >= dur - 0.1) { parar(); posicaoBuffer = 0; filaCount = 0; atualizarBotaoPlay(); return; }
+        if (pos >= dur - 0.1) { parar(); offsetInicio = 0; atualizarBotaoPlay(); return; }
         rafId = requestAnimationFrame(loopUI);
     };
 
@@ -485,15 +485,17 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     };
 
     const destruirGrafo = () => {
-        try { if (processor) { processor.disconnect(); processor.onaudioprocess = null; } } catch (_) {}
+        try { if (shifter) { shifter.disconnect(); shifter.off && shifter.off(); } } catch (_) {}
+        try { if (sourceNode) { sourceNode.onended = null; sourceNode.stop(); sourceNode.disconnect(); } } catch (_) {}
         try { if (gainNode) gainNode.disconnect(); } catch (_) {}
-        processor = null;
+        shifter = null;
+        sourceNode = null;
         gainNode = null;
-        engine = null;
     };
 
     const parar = () => {
         if (!tocando) return;
+        offsetInicio = posicaoAtual();
         destruirGrafo();
         tocando = false;
         if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
@@ -524,15 +526,9 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         }
     };
 
-    const aplicarEngineParams = () => {
-        if (!engine) return;
-        try {
-            const fatorPitch = Math.pow(2, semitons / 12);
-            if ('pitchSemitones' in engine) engine.pitchSemitones = semitons;
-            if ('pitch' in engine) engine.pitch = fatorPitch;
-            if ('tempo' in engine) engine.tempo = 1.0 / Math.max(taxa, 0.05);
-            if ('rate' in engine) engine.rate = 1.0;
-        } catch (_) {}
+    const calcularPitchEngine = () => {
+        const compensacao = 12 * Math.log2(taxa);
+        return semitons - compensacao;
     };
 
     const iniciarGrafo = (offsetSegundos) => {
@@ -541,130 +537,36 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
 
         if (!buffer) return;
 
-        posicaoBuffer = Math.max(0, Math.min(
-            Math.floor(offsetSegundos * buffer.sampleRate),
-            buffer.length - 1
-        ));
-        filaCount = 0;
+        const ST = window.soundtouch;
+        if (!ST || typeof ST.PitchShifter !== 'function') {
+            setAviso('soundtouchjs (PitchShifter) não carregou. Verifique o console.');
+            return;
+        }
+
+        offsetInicio = Math.max(0, Math.min(offsetSegundos, buffer.duration));
+        ctxInicio = c.currentTime;
+
+        sourceNode = c.createBufferSource();
+        sourceNode.buffer = buffer;
+        sourceNode.playbackRate.value = taxa;
+
+        shifter = new ST.PitchShifter(c, buffer, 4096, () => {});
+        try {
+            shifter.pitchSemitones = calcularPitchEngine();
+            shifter.tempo = 1.0;
+            shifter.rate = 1.0;
+        } catch (_) {}
 
         gainNode = c.createGain();
         gainNode.gain.value = 1.0;
 
-        const st = obterSoundTouch();
-        if (!st || typeof st.SoundTouch !== 'function') {
-            setAviso('soundtouchjs não carregou. Verifique o console.');
-            return;
-        }
-
-        engine = new st.SoundTouch(c.sampleRate);
-        aplicarEngineParams();
-
-        const bufferSize = 4096;
-        processor = c.createScriptProcessor(bufferSize, 2, 2);
-
-        const canais = buffer.numberOfChannels;
-        const canalL = buffer.getChannelData(0);
-        const canalR = canais > 1 ? buffer.getChannelData(1) : canalL;
-
-        let filaOut = new Float32Array(bufferSize * 2 * 8);
-
-        const garantirFila = (frames) => {
-            const precisa = frames * 2;
-            if (filaOut.length >= precisa) return;
-            const novo = new Float32Array(Math.max(precisa, filaOut.length * 2));
-            novo.set(filaOut.subarray(0, filaCount * 2));
-            filaOut = novo;
-        };
-
-        const empurrarFila = (dados, frames) => {
-            if (!frames || frames <= 0) return;
-            garantirFila(filaCount + frames);
-            filaOut.set(dados.subarray(0, frames * 2), filaCount * 2);
-            filaCount += frames;
-        };
-
-        const puxarFila = (destL, destR, frames) => {
-            const n = Math.min(frames, filaCount);
-            for (let i = 0; i < n; i++) {
-                destL[i] = filaOut[i * 2];
-                destR[i] = filaOut[i * 2 + 1];
-            }
-            if (n < filaCount) {
-                filaOut.copyWithin(0, n * 2, filaCount * 2);
-            }
-            filaCount -= n;
-            for (let i = n; i < frames; i++) {
-                destL[i] = 0;
-                destR[i] = 0;
-            }
-            return n;
-        };
-
-        const inI = new Float32Array(bufferSize * 2);
-        const outI = new Float32Array(bufferSize * 2 * 8);
-
-        processor.onaudioprocess = (e) => {
-            const outL = e.outputBuffer.getChannelData(0);
-            const outR = e.outputBuffer.numberOfChannels > 1 ? e.outputBuffer.getChannelData(1) : outL;
-
-            if (!engine || !buffer) {
-                outL.fill(0);
-                outR.fill(0);
-                return;
-            }
-
-            try {
-                aplicarEngineParams();
-
-                let iteracoes = 0;
-                while (filaCount < bufferSize && iteracoes < 32) {
-                    iteracoes++;
-                    const disponivel = buffer.length - posicaoBuffer;
-                    if (disponivel <= 0) break;
-
-                    const faltaSaida = bufferSize - filaCount;
-                    const entradaNecessaria = Math.max(1, Math.ceil(faltaSaida * Math.max(taxa, 0.05)));
-                    const ler = Math.min(Math.min(entradaNecessaria, bufferSize), disponivel);
-
-                    for (let i = 0; i < ler; i++) {
-                        inI[i * 2] = canalL[posicaoBuffer + i];
-                        inI[i * 2 + 1] = canalR[posicaoBuffer + i];
-                    }
-                    if (ler < bufferSize) {
-                        for (let i = ler; i < bufferSize; i++) {
-                            inI[i * 2] = 0;
-                            inI[i * 2 + 1] = 0;
-                        }
-                    }
-                    posicaoBuffer += ler;
-
-                    engine.inputBuffer.putSamples(inI, 0, ler);
-                    engine.process();
-
-                    let got;
-                    let loopsSaida = 0;
-                    do {
-                        got = engine.outputBuffer.receiveSamples(outI, Math.floor(outI.length / 2));
-                        if (got > 0) empurrarFila(outI, got);
-                        loopsSaida++;
-                    } while (got > 0 && loopsSaida < 16);
-
-                    if (posicaoBuffer >= buffer.length) break;
-                }
-
-                puxarFila(outL, outR, bufferSize);
-
-                if (posicaoBuffer >= buffer.length && filaCount === 0) {
-                    parar();
-                }
-            } catch (_) {
-                outL.fill(0);
-                outR.fill(0);
-            }
-        };
-
-        processor.connect(gainNode);
+        shifter.connect(gainNode);
         gainNode.connect(c.destination);
+
+        try {
+            const pct = (offsetInicio / buffer.duration) * 100;
+            shifter.percentagePlayed = pct;
+        } catch (_) {}
 
         tocando = true;
         atualizarBotaoPlay();
@@ -676,13 +578,14 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         async play() {
             const ok = await carregar();
             if (!ok || tocando) return;
-            iniciarGrafo(posicaoAtual());
+            const c = getCtx();
+            if (c.state === 'suspended') await c.resume();
+            iniciarGrafo(offsetInicio);
         },
         pause: parar,
         stop() {
             parar();
-            posicaoBuffer = 0;
-            filaCount = 0;
+            offsetInicio = 0;
             if (ui.seek) ui.seek.value = '0';
             atualizarBotaoPlay();
         },
@@ -694,18 +597,23 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
             if (tocando) {
                 iniciarGrafo(alvo);
             } else {
-                posicaoBuffer = Math.floor(alvo * buffer.sampleRate);
-                filaCount = 0;
+                offsetInicio = alvo;
                 if (ui.seek) ui.seek.value = String(alvo);
             }
         },
         setTempo(t) {
             taxa = t;
-            if (engine) aplicarEngineParams();
+            if (tocando) {
+                const pos = posicaoAtual();
+                iniciarGrafo(pos);
+            }
         },
         setTom(s) {
             semitons = s;
-            if (engine) aplicarEngineParams();
+            if (tocando) {
+                const pos = posicaoAtual();
+                iniciarGrafo(pos);
+            }
         },
         async preload() { await carregar(); },
         getDuracao,
@@ -717,10 +625,11 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
             ctx = null;
             buffer = null;
             carregado = false;
-            filaCount = 0;
         }
     };
 }
+
+
 
 function renderAudioBlock(innerContent) {
     const limpo = String(innerContent || '').trim();
@@ -822,20 +731,21 @@ function renderAudioBlock(innerContent) {
     btnStop.onclick = () => { motor.stop(); atualizarBotoes(); };
 
     seek.oninput = () => {
-        const pos = parseFloat(seek.value) || 0;
-        if (!motor.estaTocando()) motor.seekTo(pos);
-    };
+    const pos = parseFloat(seek.value) || 0;
+    if (!motor.estaTocando()) motor.seekTo(pos);
+};
     seek.onchange = () => {
-        motor.seekTo(parseFloat(seek.value) || 0);
+    motor.seekTo(parseFloat(seek.value) || 0);
     };
 
+    // Velocidade e tom: chamadas SÍNCRONAS (não travam a UI)
     btnLento.onclick = () => {
-        taxa = Math.max(minVel, Number((taxa - passoVel).toFixed(2)));
+        taxa = Math.max(minVel, taxa - passoVel);
         motor.setTempo(taxa);
         atualizarBotoes();
     };
     btnRapido.onclick = () => {
-        taxa = Math.min(maxVel, Number((taxa + passoVel).toFixed(2)));
+        taxa = Math.min(maxVel, taxa + passoVel);
         motor.setTempo(taxa);
         atualizarBotoes();
     };
@@ -873,6 +783,9 @@ function renderAudioBlock(innerContent) {
     box.append(linhaTransporte, linhaAndamento, linhaTom, avisoStatus, audio);
     return box;
 }
+
+
+
 
 // ============================================================
 // ORQUESTRADOR DE RENDERIZAÇÃO DE BLOCOS
