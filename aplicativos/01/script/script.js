@@ -17,7 +17,7 @@ const CONFIG = {
 // ============================================================
 let lessons = [];
 let currentFile = null;
-let openCategories = new Set(); // Guarda quais pastas "Pai" estão abertas
+let openCategories = new Set();
 let searchTerm = '';
 let isAdminOpen = false;
 
@@ -45,25 +45,21 @@ function setupSidebarControls() {
     if (toggleBtn && sidebar) {
         toggleBtn.onclick = () => sidebar.classList.toggle('collapsed');
     }
-
     if (adminBtn) {
         adminBtn.onclick = () => toggleAdmin(!isAdminOpen);
     }
-
     if (searchInput) {
         searchInput.addEventListener('input', (e) => {
             searchTerm = e.target.value.trim().toLowerCase();
             renderNavigation();
         });
     }
-
     if (expandAllBtn) {
         expandAllBtn.onclick = () => {
             getAllCategories().forEach(cat => openCategories.add(cat));
             renderNavigation();
         };
     }
-
     if (collapseAllBtn) {
         collapseAllBtn.onclick = () => {
             openCategories.clear();
@@ -76,13 +72,8 @@ function setupLessonActionButtons() {
     const copyBtn = document.getElementById('btn-copy-txt');
     const pdfBtn = document.getElementById('btn-export-pdf');
 
-    if (copyBtn) {
-        copyBtn.onclick = () => copiarLicaoTxtOriginal(copyBtn);
-    }
-
-    if (pdfBtn) {
-        pdfBtn.onclick = () => exportarLicaoAtualPdf();
-    }
+    if (copyBtn) copyBtn.onclick = () => copiarLicaoTxtOriginal(copyBtn);
+    if (pdfBtn) pdfBtn.onclick = () => exportarLicaoAtualPdf();
 }
 
 async function copiarLicaoTxtOriginal(btnEl) {
@@ -152,45 +143,13 @@ function exportarLicaoAtualPdf() {
             <title>${escapeHtml(titulo)}</title>
             ${estilosAtuais}
             <style>
-                body {
-                    background: #ffffff !important;
-                    color: #000000 !important;
-                    margin: 0 !important;
-                    padding: 20px !important;
-                    -webkit-print-color-adjust: exact !important;
-                    print-color-adjust: exact !important;
-                }
-                .lesson-actions,
-                #lesson-actions-bar,
-                .sidebar,
-                header,
-                footer,
-                #admin-panel {
-                    display: none !important;
-                }
-                #lesson-content {
-                    display: block !important;
-                    width: 100% !important;
-                    max-width: 100% !important;
-                }
-                .violao-grid {
-                    display: flex !important;
-                    flex-wrap: wrap !important;
-                    gap: 12px !important;
-                }
-                .violao-card {
-                    break-inside: avoid !important;
-                    page-break-inside: avoid !important;
-                }
-                canvas.violao-canvas {
-                    display: block !important;
-                    visibility: visible !important;
-                }
-                @media print {
-                    body {
-                        padding: 0 !important;
-                    }
-                }
+                body { background: #ffffff !important; color: #000000 !important; margin: 0 !important; padding: 20px !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+                .lesson-actions, #lesson-actions-bar, .sidebar, header, footer, #admin-panel { display: none !important; }
+                #lesson-content { display: block !important; width: 100% !important; max-width: 100% !important; }
+                .violao-grid { display: flex !important; flex-wrap: wrap !important; gap: 12px !important; }
+                .violao-card { break-inside: avoid !important; page-break-inside: avoid !important; }
+                canvas.violao-canvas { display: block !important; visibility: visible !important; }
+                @media print { body { padding: 0 !important; } }
             </style>
         </head>
         <body></body>
@@ -198,7 +157,6 @@ function exportarLicaoAtualPdf() {
     `);
     janelaPdf.document.close();
 
-    // Clona o nó diretamente no contexto da janela de impressão para preservar os <canvas>
     const cloneArticle = janelaPdf.document.importNode(article, true);
     janelaPdf.document.body.appendChild(cloneArticle);
 
@@ -208,14 +166,11 @@ function exportarLicaoAtualPdf() {
     origCanvases.forEach((origCanvas, idx) => {
         const destCanvas = clonedCanvases[idx];
         if (!destCanvas || origCanvas.width === 0 || origCanvas.height === 0) return;
-
         destCanvas.width = origCanvas.width;
         destCanvas.height = origCanvas.height;
-
         const rect = origCanvas.getBoundingClientRect();
         if (rect.width > 0) destCanvas.style.width = `${Math.round(rect.width)}px`;
         if (rect.height > 0) destCanvas.style.height = `${Math.round(rect.height)}px`;
-
         const ctx = destCanvas.getContext('2d');
         if (ctx) {
             ctx.clearRect(0, 0, destCanvas.width, destCanvas.height);
@@ -229,7 +184,6 @@ function exportarLicaoAtualPdf() {
                 await janelaPdf.document.fonts.ready;
             }
         } catch (_) {}
-
         setTimeout(() => {
             janelaPdf.focus();
             janelaPdf.print();
@@ -279,7 +233,6 @@ async function loadLessonIndex() {
 function renderNavigation() {
     const nav = document.getElementById('lesson-nav');
     nav.innerHTML = '';
-
     const groupsMap = new Map();
 
     lessons.forEach((lesson) => {
@@ -291,9 +244,7 @@ function renderNavigation() {
 
         if (!matchesSearch) return;
 
-        if (!groupsMap.has(category)) {
-            groupsMap.set(category, []);
-        }
+        if (!groupsMap.has(category)) groupsMap.set(category, []);
         groupsMap.get(category).push(lesson);
     });
 
@@ -306,7 +257,6 @@ function renderNavigation() {
 
     groupsMap.forEach((items, categoryName) => {
         const isOpen = Boolean(searchTerm) || openCategories.has(categoryName);
-
         const groupDiv = document.createElement('div');
         groupDiv.className = `tree-group${isOpen ? ' open' : ''}`;
 
@@ -322,11 +272,8 @@ function renderNavigation() {
         `;
 
         parentBtn.onclick = () => {
-            if (openCategories.has(categoryName)) {
-                openCategories.delete(categoryName);
-            } else {
-                openCategories.add(categoryName);
-            }
+            if (openCategories.has(categoryName)) openCategories.delete(categoryName);
+            else openCategories.add(categoryName);
             renderNavigation();
         };
 
@@ -361,11 +308,7 @@ function renderNavigation() {
 }
 
 function escapeHtml(str) {
-    return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function toggleAdmin(show) {
@@ -380,9 +323,7 @@ function toggleAdmin(show) {
     if (actionsBar) actionsBar.style.display = show ? 'none' : 'flex';
     if (adminBtn) adminBtn.classList.toggle('active', show);
 
-    if (show) {
-        sincronizarBarraTagsAdmin();
-    }
+    if (show) sincronizarBarraTagsAdmin();
 }
 
 async function loadLesson(fileName) {
@@ -393,9 +334,7 @@ async function loadLesson(fileName) {
     const lessonMeta = lessons.find(l => l.file === fileName);
     window.currentLessonTitle = lessonMeta?.title || fileName.replace(/\.txt$/i, '');
 
-    if (lessonMeta) {
-        openCategories.add(getLessonCategory(lessonMeta));
-    }
+    if (lessonMeta) openCategories.add(getLessonCategory(lessonMeta));
     renderNavigation();
 
     try {
@@ -410,65 +349,15 @@ async function loadLesson(fileName) {
     }
 }
 
-
 // ============================================================
-// MÓDULO DE ÁUDIO — SOUND­TOUCHJS 0.1.30
-// Reprodução, andamento e tonalidade independentes
+// MÓDULO DE ÁUDIO — SOUNDTOUCHJS 0.1.30
 // ============================================================
-
-// ------------------------------------------------------------
-// 1. CONVERTER URL DO GOOGLE DRIVE
-// ------------------------------------------------------------
-function converterUrlGoogleDrive(url) {
-    const str = String(url || '').trim();
-
-    const match =
-        str.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
-        str.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i) ||
-        str.match(/docs\.google\.com\/uc\?.*id=([a-zA-Z0-9_-]+)/i);
-
-    if (!match) return null;
-
-    const fileId = match[1];
-
-    return {
-        fileId,
-        directUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
-        previewUrl: `https://drive.google.com/file/d/${fileId}/preview`
-    };
-}
-
-
-// ------------------------------------------------------------
-// 2. LOCALIZAR A BIBLIOTECA SOUNDTOUCH
-// ------------------------------------------------------------
-function obterSoundTouch() {
-    const candidatos = [
-        window.soundtouch,
-        window.SoundTouchJS,
-        window.soundtouchjs,
-        window
-    ].filter(Boolean);
-
-    for (const obj of candidatos) {
-        if (typeof obj.PitchShifter === 'function') {
-            return obj;
-        }
-    }
-
-    if (typeof window.PitchShifter === 'function') {
-        return { PitchShifter: window.PitchShifter };
-    }
-
-    return null;
-}
-
 
 function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const AC = window.AudioContext || window.webkitAudioContext;
     let ctx = null;
     let buffer = null;
-    let shifter = null; // O PitchShifter já atua como fonte de áudio, sem need de sourceNode
+    let shifter = null;
     let carregado = false;
     let carregando = false;
     let tocando = false;
@@ -556,15 +445,12 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
             return;
         }
 
-        // O PitchShifter já cria e gerencia a fonte de áudio internamente a partir do 'buffer'
         shifter = new ST.PitchShifter(c, buffer, 4096, () => {});
         
-        // CORREÇÃO CRÍTICA: Aplicar os valores reais de tom e andamento
         shifter.pitchSemitones = semitons;
-        shifter.tempo = taxa;      // <-- Usa a variável 'taxa', não 1.0 fixo!
-        shifter.rate = 1.0;        // Mantém 1.0 para evitar que o motor duplique o efeito de velocidade
+        shifter.tempo = taxa;
+        shifter.rate = 1.0;
 
-        // Define a posição inicial de reprodução (seek)
         const pct = (offset / buffer.duration) * 100;
         shifter.percentagePlayed = pct;
 
@@ -605,22 +491,15 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         },
         setTempo(t) {
             taxa = t;
-            if (shifter) {
-                // Atualiza o andamento em tempo real no processador
-                shifter.tempo = taxa;
-            }
+            if (shifter) shifter.tempo = taxa;
             if (tocando) {
-                // Recalcula o ponto de partida para o cálculo de posicaoAtual() continuar preciso
                 offsetInicio = posicaoAtual();
                 ctxInicio = getCtx().currentTime;
             }
         },
         setTom(s) {
             semitons = s;
-            if (shifter) {
-                // Atualiza a tonalidade em tempo real no processador
-                shifter.pitchSemitones = semitons;
-            }
+            if (shifter) shifter.pitchSemitones = semitons;
         },
         async preload() { await carregar(); },
         getDuracao,
@@ -636,6 +515,114 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     };
 }
 
+// ============================================================
+// RENDERIZAÇÃO DE ÁUDIO (SISTEMA CORRIGIDO EM 2 ETAPAS)
+// ============================================================
+
+// ETAPA 1: Gera uma string HTML segura (não quebra o loop de renderização)
+function gerarHtmlPlayerAudio(url) {
+    const idUnico = 'player-' + Math.random().toString(36).substring(2, 9);
+    const urlLimpa = url.trim();
+    
+    return `
+    <div class="lesson-audio-box" data-id="${idUnico}" data-url="${urlLimpa}" style="font-family:Arial,sans-serif;max-width:600px;width:100%;box-sizing:border-box;margin:12px 0;padding:14px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a">
+        <div class="audio-ui" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button class="btn-play" style="padding:8px 14px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#2563eb;color:#fff;font-size:13px;font-weight:500">▶ Tocar</button>
+                <button class="btn-stop" style="padding:8px 14px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13px;">⏹ Parar</button>
+                <input type="range" class="seek-bar" min="0" max="100" value="0" step="0.1" style="flex:1;min-width:150px;accent-color:#2563eb">
+                <span class="tempo-label" style="font-size:12px;color:#475569;min-width:90px;text-align:right">0:00 / 0:00</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button class="btn-lento" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">−</button>
+                <strong class="indicador-vel" style="font-size:14px;min-width:60px;text-align:center;">1.00x</strong>
+                <button class="btn-rapido" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">+</button>
+                <button class="btn-normal-vel" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">Reset</button>
+                <span style="font-size:13px;color:#475569;margin-left:auto;">Andamento: <strong class="indicador-vel-texto">1.00x</strong></span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button class="btn-tom-menos" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">− Tom</button>
+                <strong class="indicador-tom" style="font-size:14px;min-width:60px;text-align:center;">0 st</strong>
+                <button class="btn-tom-mais" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">+ Tom</button>
+                <button class="btn-tom-zero" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">Reset</button>
+                <span style="font-size:13px;color:#475569;margin-left:auto;">Tonalidade: <strong class="indicador-tom-texto">0 st</strong></span>
+            </div>
+            <div class="aviso-status" style="font-size:11px;color:#dc2626;min-height:14px;"></div>
+        </div>
+    </div>`;
+}
+
+// ETAPA 2: Ativa os motores de áudio nos elementos HTML já inseridos na tela
+function ativarPlayersDeAudio(container) {
+    const boxes = container.querySelectorAll('.lesson-audio-box[data-id]');
+    
+    boxes.forEach(box => {
+        const url = box.getAttribute('data-url');
+        const btnPlay = box.querySelector('.btn-play');
+        const btnStop = box.querySelector('.btn-stop');
+        const seek = box.querySelector('.seek-bar');
+        const tempoLabel = box.querySelector('.tempo-label');
+        const btnLento = box.querySelector('.btn-lento');
+        const btnRapido = box.querySelector('.btn-rapido');
+        const btnNormalVel = box.querySelector('.btn-normal-vel');
+        const indicadorVel = box.querySelector('.indicador-vel');
+        const indicadorVelTexto = box.querySelector('.indicador-vel-texto');
+        const btnTomMenos = box.querySelector('.btn-tom-menos');
+        const btnTomMais = box.querySelector('.btn-tom-mais');
+        const btnTomZero = box.querySelector('.btn-tom-zero');
+        const indicadorTom = box.querySelector('.indicador-tom');
+        const indicadorTomTexto = box.querySelector('.indicador-tom-texto');
+        const avisoStatus = box.querySelector('.aviso-status');
+
+        const audio = document.createElement('audio');
+        audio.preload = 'auto';
+        audio.src = url;
+        if (/archive\.org/i.test(url)) audio.crossOrigin = 'anonymous';
+        box.appendChild(audio);
+
+        const ui = { btnPlay, btnStop, seek, tempoLabel };
+        const motor = criarMotorTonalidade(audio, avisoStatus, ui);
+
+        let taxa = 1.0, semitons = 0;
+        const fmtSemitons = (s) => (s > 0 ? `+${s} st` : `${s} st`);
+        const passoVel = 0.05, minVel = 0.5, maxVel = 2.0, minTom = -12, maxTom = 12;
+
+        const atualizarBotoes = () => {
+            indicadorVel.textContent = `${taxa.toFixed(2)}x`;
+            indicadorVelTexto.textContent = `${taxa.toFixed(2)}x`;
+            indicadorTom.textContent = fmtSemitons(semitons);
+            indicadorTomTexto.textContent = fmtSemitons(semitons);
+            btnPlay.textContent = motor.estaTocando() ? '⏸ Pausar' : '▶ Tocar';
+        };
+
+        btnPlay.onclick = async () => {
+            if (motor.estaTocando()) { motor.pause(); atualizarBotoes(); return; }
+            btnPlay.textContent = '⏳...';
+            await motor.play();
+            atualizarBotoes();
+        };
+
+        btnStop.onclick = () => { motor.stop(); atualizarBotoes(); };
+
+        seek.oninput = () => {
+            const pos = parseFloat(seek.value) || 0;
+            if (!motor.estaTocando()) motor.seekTo(pos);
+        };
+        seek.onchange = () => {
+            motor.seekTo(parseFloat(seek.value) || 0);
+        };
+
+        btnLento.onclick = () => { taxa = Math.max(minVel, taxa - passoVel); motor.setTempo(taxa); atualizarBotoes(); };
+        btnRapido.onclick = () => { taxa = Math.min(maxVel, taxa + passoVel); motor.setTempo(taxa); atualizarBotoes(); };
+        btnNormalVel.onclick = () => { taxa = 1.0; motor.setTempo(taxa); atualizarBotoes(); };
+
+        btnTomMenos.onclick = () => { semitons = Math.max(minTom, semitons - 1); motor.setTom(semitons); atualizarBotoes(); };
+        btnTomMais.onclick = () => { semitons = Math.min(maxTom, semitons + 1); motor.setTom(semitons); atualizarBotoes(); };
+        btnTomZero.onclick = () => { semitons = 0; motor.setTom(0); atualizarBotoes(); };
+
+        setTimeout(() => { motor.preload(); }, 300);
+    });
+}
 
 // ============================================================
 // ORQUESTRADOR DE RENDERIZAÇÃO DE BLOCOS
@@ -651,6 +638,9 @@ function renderLesson(text) {
 
     const content = document.getElementById('lesson-content');
     renderLessonIntoContainer(text, content, 'lesson-abc');
+    
+    // CORREÇÃO: Ativa os players DEPOIS que o HTML foi inserido no DOM
+    ativarPlayersDeAudio(content);
 }
 
 function renderLessonIntoContainer(text, container, idPrefix = 'abc') {
@@ -658,7 +648,6 @@ function renderLessonIntoContainer(text, container, idPrefix = 'abc') {
     container.innerHTML = '';
 
     const codeBlocks = [];
-    // 1. Protege qualquer trecho dentro de <code>...</code> ou <pre>...</pre>
     const protectedText = String(text || '').replace(
         /<(code|pre)(\b[^>]*)>([\s\S]*?)<\/\1>/gi,
         (fullMatch) => {
@@ -695,7 +684,8 @@ function renderLessonIntoContainer(text, container, idPrefix = 'abc') {
         } else if (tagType === 'LINK' && window.LinksModule) {
             container.appendChild(window.LinksModule.render(innerContent));
         } else if (tagType === 'AUDIO') {
-            container.appendChild(renderAudioBlock(innerContent));
+            // CORREÇÃO: Usa a geração de HTML seguro em vez de uma função inexistente/quebrada
+            container.appendChild(parseText(gerarHtmlPlayerAudio(innerContent)));
         } else if (tagType === 'IMAGEM' && window.ImagemModule) {
             container.appendChild(window.ImagemModule.render(innerContent, match[0]));
         } else if (tagType === 'PDF' && window.PdfModule) {
@@ -730,17 +720,12 @@ function parseText(text) {
 const TOKEN_STORAGE_KEY = 'abc_github_pat';
 
 function normalizeTxtFilename(rawInput) {
-    const cleaned = String(rawInput || '')
-        .trim()
-        .replace(/^\/+|\/+$/g, '')
-        .replace(/\.txt$/i, '');
+    const cleaned = String(rawInput || '').trim().replace(/^\/+|\/+$/g, '').replace(/\.txt$/i, '');
     return cleaned ? `${cleaned}.txt` : '';
 }
 
 function formatIndexJson(entries) {
-    if (!Array.isArray(entries) || entries.length === 0) {
-        return '[\n]\n';
-    }
+    if (!Array.isArray(entries) || entries.length === 0) return '[\n]\n';
     const lines = entries.map((item) => {
         const obj = {
             category: String(item.category || item.parent || 'Geral'),
@@ -772,76 +757,40 @@ function renderAdminPanel() {
     panel.innerHTML = `
         <h2>🛠️ Painel Admin — Lições no GitHub</h2>
         <p>Salva arquivos <code>.txt</code> diretamente em <code>${CONFIG.github.tutorialsFolder}/</code> e atualiza o <code>index.json</code>.</p>
-
         <div class="admin-grid">
-            <div class="admin-field">
-                <label for="gh-owner">Usuário / Organização GitHub</label>
-                <input id="gh-owner" type="text" value="${CONFIG.github.owner}" />
-            </div>
-            <div class="admin-field">
-                <label for="gh-repo">Nome do Repositório</label>
-                <input id="gh-repo" type="text" value="${CONFIG.github.repo}" />
-            </div>
-            <div class="admin-field">
-                <label for="gh-branch">Branch</label>
-                <input id="gh-branch" type="text" value="${CONFIG.github.branch}" />
-            </div>
+            <div class="admin-field"><label for="gh-owner">Usuário / Organização GitHub</label><input id="gh-owner" type="text" value="${CONFIG.github.owner}" /></div>
+            <div class="admin-field"><label for="gh-repo">Nome do Repositório</label><input id="gh-repo" type="text" value="${CONFIG.github.repo}" /></div>
+            <div class="admin-field"><label for="gh-branch">Branch</label><input id="gh-branch" type="text" value="${CONFIG.github.branch}" /></div>
         </div>
-
-        <div class="admin-field">
-            <label for="gh-token">GitHub Personal Access Token (permissão Contents: Read & Write)</label>
-            <input id="gh-token" type="password" placeholder="ghp_... ou github_pat_..." value="${savedToken}" />
-        </div>
-
+        <div class="admin-field"><label for="gh-token">GitHub Personal Access Token</label><input id="gh-token" type="password" placeholder="ghp_... ou github_pat_..." value="${savedToken}" /></div>
         <div class="admin-grid">
-            <div class="admin-field">
-                <label for="lesson-category">Categoria</label>
-                <input id="lesson-category" list="category-suggestions" type="text" placeholder="Ex: Dinâmica ou Propriedades do Som" />
-                <datalist id="category-suggestions"></datalist>
-            </div>
-            <div class="admin-field">
-                <label for="lesson-title">Título do Tópico </label>
-                <input id="lesson-title" type="text" placeholder="Ex: Intensidade (p, mf, f)" />
-            </div>
-            <div class="admin-field">
-                <label for="lesson-filename">Nome do arquivo </label>
-                <div class="filename-input-wrap">
-                    <input id="lesson-filename" type="text" placeholder="Ex: 04-dinamica" />
-                    <span class="filename-ext-badge">.txt</span>
-                </div>
-            </div>
+            <div class="admin-field"><label for="lesson-category">Categoria</label><input id="lesson-category" list="category-suggestions" type="text" placeholder="Ex: Dinâmica" /><datalist id="category-suggestions"></datalist></div>
+            <div class="admin-field"><label for="lesson-title">Título do Tópico</label><input id="lesson-title" type="text" placeholder="Ex: Intensidade" /></div>
+            <div class="admin-field"><label for="lesson-filename">Nome do arquivo</label><div class="filename-input-wrap"><input id="lesson-filename" type="text" placeholder="Ex: 04-dinamica" /><span class="filename-ext-badge">.txt</span></div></div>
         </div>
-
         <div class="admin-workspace">
             <div class="admin-editor-col">
                 <div class="admin-field">
                     <label for="lesson-body">Conteúdo da Lição (.txt)</label>
                     <div id="admin-tag-toolbar" class="admin-tag-toolbar"></div>
-                    <textarea id="lesson-body" placeholder="<h2>Nova Lição</h2>\n<p>Texto explicativo...</p>\n\n[ABC]\nX:1\nT:Exemplo\nM:4/4\nL:1/4\nK:C\nCDEF|GABC|\n%%play\n[/ABC]\n\n[CIFRA]\n[C]Exemplo de [G]cifra\n[/CIFRA]"></textarea>
+                    <textarea id="lesson-body" placeholder="<h2>Nova Lição</h2>\n\n[AUDIO]\nhttps://archive.org/download/24105_202611/24105.mp3\n[/AUDIO]"></textarea>
                 </div>
             </div>
-
             <div class="admin-preview-col">
                 <div class="admin-preview-header">
-                    <span>👁️ Pré-visualização em Tempo Real</span>
-                    <button type="button" id="btn-refresh-preview" class="btn-mini-preview">↻ Atualizar agora</button>
+                    <span>👁️ Pré-visualização</span>
+                    <button type="button" id="btn-refresh-preview" class="btn-mini-preview">↻ Atualizar</button>
                 </div>
                 <div id="admin-live-preview" class="admin-live-preview">
-                    <p class="admin-preview-empty">Digite no editor ao lado para visualizar todas as tags antes de salvar.</p>
+                    <p class="admin-preview-empty">Digite no editor ao lado para visualizar.</p>
                 </div>
             </div>
         </div>
-
-        <label class="admin-checkbox">
-            <input id="update-index-json" type="checkbox" checked />
-            Atualizar também o arquivo <code>tutorials/index.json</code>
-        </label>
-
+        <label class="admin-checkbox"><input id="update-index-json" type="checkbox" checked /> Atualizar também o arquivo <code>tutorials/index.json</code></label>
         <div class="admin-actions">
             <button type="button" id="btn-save-lesson">💾 Salvar no GitHub</button>
-            <button type="button" id="btn-load-existing">📂 Carregar lição existente para editar</button>
+            <button type="button" id="btn-load-existing">📂 Carregar lição existente</button>
         </div>
-
         <div id="admin-status"></div>
     `;
 
@@ -849,19 +798,14 @@ function renderAdminPanel() {
     const toolbarEl = document.getElementById('admin-tag-toolbar');
     const refreshBtn = document.getElementById('btn-refresh-preview');
 
-    if (bodyTextarea && toolbarEl) {
-        montarBarraTagsAdmin(bodyTextarea, toolbarEl);
-    }
+    if (bodyTextarea && toolbarEl) montarBarraTagsAdmin(bodyTextarea, toolbarEl);
 
     bodyTextarea.addEventListener('input', () => {
         window.currentLessonRawText = bodyTextarea.value;
         scheduleAdminPreview();
     });
 
-    if (refreshBtn) {
-        refreshBtn.onclick = () => renderAdminLivePreview();
-    }
-
+    if (refreshBtn) refreshBtn.onclick = () => renderAdminLivePreview();
     document.getElementById('btn-save-lesson').onclick = handleSaveToGithub;
     document.getElementById('btn-load-existing').onclick = handleLoadExistingLesson;
 
@@ -869,12 +813,8 @@ function renderAdminPanel() {
 }
 
 function scheduleAdminPreview() {
-    if (adminPreviewTimer) {
-        clearTimeout(adminPreviewTimer);
-    }
-    adminPreviewTimer = setTimeout(() => {
-        renderAdminLivePreview();
-    }, 150);
+    if (adminPreviewTimer) clearTimeout(adminPreviewTimer);
+    adminPreviewTimer = setTimeout(() => renderAdminLivePreview(), 150);
 }
 
 function renderAdminLivePreview() {
@@ -884,11 +824,13 @@ function renderAdminLivePreview() {
 
     const text = textarea.value || '';
     if (!text.trim()) {
-        previewEl.innerHTML = '<p class="admin-preview-empty">Digite no editor ao lado para visualizar todas as tags antes de salvar.</p>';
+        previewEl.innerHTML = '<p class="admin-preview-empty">Digite no editor ao lado para visualizar.</p>';
         return;
     }
 
     renderLessonIntoContainer(text, previewEl, 'admin-abc');
+    // CORREÇÃO: Também ativa os players na pré-visualização do admin
+    ativarPlayersDeAudio(previewEl);
 }
 
 function setAdminStatus(message, isError = false) {
@@ -900,9 +842,7 @@ function setAdminStatus(message, isError = false) {
 function utf8ToBase64(str) {
     const bytes = new TextEncoder().encode(str);
     let binary = '';
-    for (let i = 0; i < bytes.length; i++) {
-        binary += String.fromCharCode(bytes[i]);
-    }
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
     return btoa(binary);
 }
 
@@ -910,9 +850,7 @@ function base64ToUtf8(base64) {
     const clean = base64.replace(/\n/g, '');
     const binary = atob(clean);
     const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-        bytes[i] = binary.charCodeAt(i);
-    }
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     return new TextDecoder().decode(bytes);
 }
 
@@ -926,55 +864,30 @@ async function ghRequest(endpoint, token, method = 'GET', body = null) {
             'X-GitHub-Api-Version': '2022-11-28'
         }
     };
-
     if (body) {
         options.headers['Content-Type'] = 'application/json';
         options.body = JSON.stringify(body);
     }
-
     const res = await fetch(url, options);
     const data = await res.json().catch(() => ({}));
-
-    if (!res.ok) {
-        throw new Error(data.message || `Erro HTTP ${res.status} na API do GitHub`);
-    }
-
+    if (!res.ok) throw new Error(data.message || `Erro HTTP ${res.status} na API do GitHub`);
     return data;
 }
 
 async function getFileIfExists(owner, repo, path, branch, token) {
     try {
-        return await ghRequest(
-            `/repos/${owner}/${repo}/contents/${path}?ref=${encodeURIComponent(branch)}`,
-            token,
-            'GET'
-        );
+        return await ghRequest(`/repos/${owner}/${repo}/contents/${path}?ref=${encodeURIComponent(branch)}`, token, 'GET');
     } catch (err) {
-        if (err.message.includes('404') || err.message.toLowerCase().includes('not found')) {
-            return null;
-        }
+        if (err.message.includes('404') || err.message.toLowerCase().includes('not found')) return null;
         throw err;
     }
 }
 
 async function upsertFile(owner, repo, path, contentStr, commitMessage, branch, token) {
     const existing = await getFileIfExists(owner, repo, path, branch, token);
-    const payload = {
-        message: commitMessage,
-        content: utf8ToBase64(contentStr),
-        branch
-    };
-
-    if (existing && existing.sha) {
-        payload.sha = existing.sha;
-    }
-
-    return await ghRequest(
-        `/repos/${owner}/${repo}/contents/${path}`,
-        token,
-        'PUT',
-        payload
-    );
+    const payload = { message: commitMessage, content: utf8ToBase64(contentStr), branch };
+    if (existing && existing.sha) payload.sha = existing.sha;
+    return await ghRequest(`/repos/${owner}/${repo}/contents/${path}`, token, 'PUT', payload);
 }
 
 async function handleLoadExistingLesson() {
@@ -984,19 +897,13 @@ async function handleLoadExistingLesson() {
         setAdminStatus('Digite o nome do arquivo (ex: 01-introducao) para carregar.', true);
         return;
     }
-
     const foundMeta = lessons.find(item => item.file === fileName);
-
     try {
         const res = await fetch(`${CONFIG.baseUrl}${fileName}?t=${Date.now()}`);
         if (!res.ok) throw new Error('Arquivo não encontrado em tutorials/');
         const text = await res.text();
-
         window.currentLessonRawText = text;
-        if (foundMeta) {
-            window.currentLessonTitle = foundMeta.title;
-        }
-
+        if (foundMeta) window.currentLessonTitle = foundMeta.title;
         document.getElementById('lesson-filename').value = fileName.replace(/\.txt$/i, '');
         if (foundMeta) {
             document.getElementById('lesson-category').value = getLessonCategory(foundMeta);
@@ -1022,87 +929,42 @@ async function handleSaveToGithub() {
     const bodyText = document.getElementById('lesson-body').value;
     const shouldUpdateIndex = document.getElementById('update-index-json').checked;
 
-    if (!owner || !repo) {
-        setAdminStatus('Preencha corretamente o usuário e o nome do repositório do GitHub.', true);
-        return;
-    }
-    if (!token) {
-        setAdminStatus('Informe um Personal Access Token do GitHub para salvar.', true);
-        return;
-    }
-    if (!fileName) {
-        setAdminStatus('Informe o nome do arquivo (ex: 04-dinamica).', true);
-        return;
-    }
-    if (shouldUpdateIndex && !title) {
-        setAdminStatus('Informe o título do tópico para atualizar o index.json.', true);
-        return;
-    }
+    if (!owner || !repo) { setAdminStatus('Preencha usuário e repositório do GitHub.', true); return; }
+    if (!token) { setAdminStatus('Informe o Personal Access Token do GitHub.', true); return; }
+    if (!fileName) { setAdminStatus('Informe o nome do arquivo.', true); return; }
+    if (shouldUpdateIndex && !title) { setAdminStatus('Informe o título para atualizar o index.json.', true); return; }
 
     sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
-
     const folder = CONFIG.github.tutorialsFolder.replace(/^\/|\/$/g, '');
     const txtPath = `${folder}/${fileName}`;
     const indexPath = `${folder}/${CONFIG.indexFile}`;
 
     try {
         setAdminStatus('Enviando arquivo .txt para o GitHub...');
-
-        await upsertFile(
-            owner,
-            repo,
-            txtPath,
-            bodyText,
-            `feat(tutorials): salva lição ${fileName}`,
-            branch,
-            token
-        );
+        await upsertFile(owner, repo, txtPath, bodyText, `feat(tutorials): salva lição ${fileName}`, branch, token);
 
         if (shouldUpdateIndex) {
             setAdminStatus(`Arquivo ${fileName} salvo! Atualizando ${CONFIG.indexFile}...`);
-
             const existingIndexFile = await getFileIfExists(owner, repo, indexPath, branch, token);
             let currentIndex = [];
-
             if (existingIndexFile && existingIndexFile.content) {
                 currentIndex = JSON.parse(base64ToUtf8(existingIndexFile.content));
             } else if (Array.isArray(lessons)) {
                 currentIndex = [...lessons];
             }
-
             const existingIdx = currentIndex.findIndex(item => item.file === fileName);
             const newEntry = { category, title, file: fileName };
+            if (existingIdx >= 0) currentIndex[existingIdx] = newEntry;
+            else currentIndex.push(newEntry);
 
-            if (existingIdx >= 0) {
-                currentIndex[existingIdx] = newEntry;
-            } else {
-                currentIndex.push(newEntry);
-            }
-
-            const formattedJson = formatIndexJson(currentIndex);
-
-            await upsertFile(
-                owner,
-                repo,
-                indexPath,
-                formattedJson,
-                `chore(tutorials): atualiza index.json com ${fileName}`,
-                branch,
-                token
-            );
+            await upsertFile(owner, repo, indexPath, formatIndexJson(currentIndex), `chore(tutorials): atualiza index.json com ${fileName}`, branch, token);
         }
 
         window.currentLessonRawText = bodyText;
-        if (title) {
-            window.currentLessonTitle = title;
-        }
-
+        if (title) window.currentLessonTitle = title;
         openCategories.add(category);
         await loadLessonIndex();
-        setAdminStatus(
-            `Sucesso! "${txtPath}" salvo na categoria "${category}"` +
-            (shouldUpdateIndex ? ` e "${indexPath}" atualizado.` : '.')
-        );
+        setAdminStatus(`Sucesso! "${txtPath}" salvo.` + (shouldUpdateIndex ? ` e "${CONFIG.indexFile}" atualizado.` : '.'));
     } catch (err) {
         console.error(err);
         setAdminStatus(`Falha ao salvar no GitHub: ${err.message}`, true);
@@ -1113,84 +975,32 @@ async function handleSaveToGithub() {
 // BARRA DE ATALHOS DE TAGS NO EDITOR DO ADMIN
 // ============================================================
 const TAGS_EDITOR_ADMIN = [
-    {
-        label: '📝 MD',
-        title: 'Inserir bloco Markdown',
-        insert: '[MD]\n### Título da seção\n\nTexto em **negrito** ou *itálico*.\n[/MD]\n',
-        wrapSelection: true
-    },
-    {
-        label: '🎬 Vídeo',
-        title: 'Inserir bloco de vídeo',
-        insert: '[VIDEO]\nhttps://www.youtube.com/watch?v=\n[/VIDEO]\n',
-        wrapSelection: false
-    },
-    {
-        label: '🔊 Áudio',
-        title: 'Inserir bloco de áudio com controle de andamento e tonalidade',
-        insert: '[AUDIO]\nhttps://archive.org/download/24105_202611/24105.mp3\n[/AUDIO]\n',
-        wrapSelection: false
-    },
-    {
-        label: '🎼 ABC',
-        title: 'Inserir partitura ABC',
-        insert: '[ABC]\nX:1\nT:Título\nM:4/4\nL:1/4\nK:C\nC D E F |\n[/ABC]\n',
-        wrapSelection: true
-    },
-    {
-        label: '🎸 Cifra',
-        title: 'Inserir cifra com acordes entre colchetes',
-        insert: '[CIFRA]\n[TITULO]Nome da Música[/TITULO]\n[C]Exemplo de letra com [G]acorde\n[/CIFRA]\n',
-        wrapSelection: true
-    },
-    {
-        label: '🪕 Violão',
-        title: 'Inserir diagramas de violão',
-        insert: '[VIOLAO]\nC, Am, F, G7\n[/VIOLAO]\n',
-        wrapSelection: true
-    },
-    {
-        label: '🖼️ Imagem',
-        title: 'Inserir bloco de imagem',
-        insert: '[IMAGEM]\nminha-foto.jpg\nLegenda da imagem\n[/IMAGEM]\n',
-        wrapSelection: true
-    },
-    {
-        label: '📄 PDF',
-        title: 'Inserir bloco de PDF',
-        insert: '[PDF]\n1.pdf\nMaterial em PDF\n[/PDF]\n',
-        wrapSelection: true
-    },
-    {
-        label: '📑 Índice',
-        title: 'Inserir índice com âncoras',
-        insert: '<div class="info-box" id="indice-licao">\n    <strong>Índice:</strong>\n    <ul>\n        <li><a href="#secao-1">Seção 1</a></li>\n        <li><a href="#secao-2">Seção 2</a></li>\n    </ul>\n</div>\n\n<h3 id="secao-1">Seção 1</h3>\n',
-        wrapSelection: false
-    }
+    { label: '📝 MD', title: 'Inserir bloco Markdown', insert: '[MD]\n### Título\n\nTexto.\n[/MD]\n', wrapSelection: true },
+    { label: '🎬 Vídeo', title: 'Inserir bloco de vídeo', insert: '[VIDEO]\nhttps://www.youtube.com/watch?v=\n[/VIDEO]\n', wrapSelection: false },
+    { label: '🔊 Áudio', title: 'Inserir bloco de áudio', insert: '[AUDIO]\nhttps://archive.org/download/24105_202611/24105.mp3\n[/AUDIO]\n', wrapSelection: false },
+    { label: '🎼 ABC', title: 'Inserir partitura ABC', insert: '[ABC]\nX:1\nT:Título\nM:4/4\nL:1/4\nK:C\nC D E F |\n[/ABC]\n', wrapSelection: true },
+    { label: '🎸 Cifra', title: 'Inserir cifra', insert: '[CIFRA]\n[C]Exemplo de [G]acorde\n[/CIFRA]\n', wrapSelection: true },
+    { label: '🪕 Violão', title: 'Inserir diagramas', insert: '[VIOLAO]\nC, Am, F, G7\n[/VIOLAO]\n', wrapSelection: true },
+    { label: '🖼️ Imagem', title: 'Inserir imagem', insert: '[IMAGEM]\nminha-foto.jpg\nLegenda\n[/IMAGEM]\n', wrapSelection: true },
+    { label: '📄 PDF', title: 'Inserir PDF', insert: '[PDF]\n1.pdf\nMaterial\n[/PDF]\n', wrapSelection: true }
 ];
 
 function inserirTagNoTextarea(textarea, tagConfig) {
     if (!textarea) return;
-
     const start = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : textarea.value.length;
     const end = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : textarea.value.length;
     const textoAtual = textarea.value;
     const selecionado = textoAtual.slice(start, end);
-
     let textoInserido = tagConfig.insert;
 
     if (tagConfig.wrapSelection && selecionado.trim()) {
         const matchTags = tagConfig.insert.match(/^(\[[A-Z0-9_]+[^\]]*\])([\s\S]*?)(\[\/[A-Z0-9_]+\])(\n?)$/i);
         if (matchTags) {
-            const abre = matchTags[1];
-            const fecha = matchTags[3];
-            const quebraFinal = matchTags[4] || '';
-            textoInserido = `${abre}\n${selecionado}\n${fecha}${quebraFinal}`;
+            textoInserido = `${matchTags[1]}\n${selecionado}\n${matchTags[3]}${matchTags[4] || ''}`;
         }
     }
 
     textarea.value = textoAtual.slice(0, start) + textoInserido + textoAtual.slice(end);
-
     const novaPosicao = start + textoInserido.length;
     textarea.focus();
     textarea.setSelectionRange(novaPosicao, novaPosicao);
@@ -1198,11 +1008,8 @@ function inserirTagNoTextarea(textarea, tagConfig) {
 }
 
 function montarBarraTagsAdmin(textarea, toolbarContainer) {
-    if (!textarea || !toolbarContainer) return;
-    if (toolbarContainer.dataset.initialized === 'true') return;
-
+    if (!textarea || !toolbarContainer || toolbarContainer.dataset.initialized === 'true') return;
     toolbarContainer.innerHTML = '';
-
     TAGS_EDITOR_ADMIN.forEach((cfg) => {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -1212,31 +1019,20 @@ function montarBarraTagsAdmin(textarea, toolbarContainer) {
         btn.onclick = () => inserirTagNoTextarea(textarea, cfg);
         toolbarContainer.appendChild(btn);
     });
-
     toolbarContainer.dataset.initialized = 'true';
 }
 
 function encontrarTextareaEditorAdmin() {
-    const candidatos = [
-        '#lesson-body',
-        '#adminLessonContent',
-        '#lessonContent',
-        '#editorTextarea',
-        '#admin-editor-textarea'
-    ];
-
+    const candidatos = ['#lesson-body', '#adminLessonContent', '#lessonContent', '#editorTextarea', '#admin-editor-textarea'];
     for (const seletor of candidatos) {
         const el = document.querySelector(seletor);
-        if (el && el.tagName === 'TEXTAREA') {
-            return el;
-        }
+        if (el && el.tagName === 'TEXTAREA') return el;
     }
     return null;
 }
 
 function obterOuCriarContainerBarraAdmin(textarea) {
     if (!textarea) return null;
-
     let toolbar = document.getElementById('admin-tag-toolbar');
     if (!toolbar && textarea.parentElement) {
         toolbar = document.createElement('div');
@@ -1250,95 +1046,22 @@ function obterOuCriarContainerBarraAdmin(textarea) {
 function sincronizarBarraTagsAdmin() {
     const textarea = encontrarTextareaEditorAdmin();
     if (!textarea) return;
-
     const toolbar = obterOuCriarContainerBarraAdmin(textarea);
     if (!toolbar) return;
-
     montarBarraTagsAdmin(textarea, toolbar);
 }
 
 // ============================================================
-// RENDERIZADOR DE CONTEÚDO COM [IMAGEM] E [PDF]
+// SCROLL SUAVE PARA ÂNCORAS
 // ============================================================
-function renderizarConteudoComMidia(rawText, container, renderTextoFallbackFn) {
-    if (!container) return;
-    container.innerHTML = '';
-
-    const texto = String(rawText || '');
-    const regexBlocos = /\[(IMAGEM|PDF)([^\]]*)\]([\s\S]*?)\[\/\1\]/gi;
-
-    let ultimoIndice = 0;
-    let match;
-
-    const flushTexto = (trecho) => {
-        if (!trecho || !trecho.trim()) return;
-
-        if (typeof renderTextoFallbackFn === 'function') {
-            const resultado = renderTextoFallbackFn(trecho);
-            if (resultado instanceof Node) {
-                container.appendChild(resultado);
-            } else if (typeof resultado === 'string') {
-                const wrapper = document.createElement('div');
-                wrapper.className = 'lesson-text-block';
-                wrapper.innerHTML = resultado;
-                container.appendChild(wrapper);
-            }
-            return;
-        }
-
-        if (window.MarkdownModule && typeof window.MarkdownModule.render === 'function') {
-            const mdNode = window.MarkdownModule.render(trecho);
-            if (mdNode instanceof Node) {
-                container.appendChild(mdNode);
-                return;
-            }
-        }
-
-        const p = document.createElement('div');
-        p.className = 'lesson-text-block';
-        p.style.whiteSpace = 'pre-wrap';
-        p.textContent = trecho;
-        container.appendChild(p);
-    };
-
-    while ((match = regexBlocos.exec(texto)) !== null) {
-        if (match.index > ultimoIndice) {
-            flushTexto(texto.slice(ultimoIndice, match.index));
-        }
-
-        const tagNome = String(match[1] || '').toUpperCase();
-        const fullTag = match[0];
-        const innerContent = match[3] || '';
-
-        if (tagNome === 'IMAGEM' && window.ImagemModule && typeof window.ImagemModule.render === 'function') {
-            container.appendChild(window.ImagemModule.render(innerContent, fullTag));
-        } else if (tagNome === 'PDF' && window.PdfModule && typeof window.PdfModule.render === 'function') {
-            container.appendChild(window.PdfModule.render(innerContent, fullTag));
-        } else {
-            flushTexto(fullTag);
-        }
-
-        ultimoIndice = match.index + fullTag.length;
-    }
-
-    if (ultimoIndice < texto.length) {
-        flushTexto(texto.slice(ultimoIndice));
-    }
-}
-
 document.addEventListener('click', (e) => {
     const link = e.target.closest('a[href^="#"]');
     if (!link) return;
-
     const rawHash = link.getAttribute('href') || '';
     const targetId = rawHash.slice(1).trim();
     if (!targetId) return;
-
     const escopo = link.closest('#admin-live-preview, #lesson-content') || document;
-    const alvo =
-        escopo.querySelector(`[id="${CSS.escape(targetId)}"]`) ||
-        document.getElementById(targetId);
-
+    const alvo = escopo.querySelector(`[id="${CSS.escape(targetId)}"]`) || document.getElementById(targetId);
     if (alvo) {
         e.preventDefault();
         alvo.scrollIntoView({ behavior: 'smooth', block: 'start' });
