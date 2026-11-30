@@ -353,202 +353,6 @@ async function loadLesson(fileName) {
 // MÓDULO DE ÁUDIO — SOUNDTOUCHJS 0.1.30
 // ============================================================
 
-function criarMotorTonalidade(audioEl, avisoEl, ui) {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    let ctx = null;
-    let buffer = null;
-    let shifter = null;
-    let carregado = false;
-    let carregando = false;
-    let tocando = false;
-    let semitons = 0;
-    let taxa = 1.0;
-    let offsetInicio = 0;
-    let ctxInicio = 0;
-    let rafId = null;
-
-    // Variáveis de Loop
-    let loopInicio = null;
-    let loopFim = null;
-    let loopAtivo = false;
-
-    const setAviso = (m) => { if (avisoEl) avisoEl.textContent = m || ''; };
-    const getCtx = () => (ctx || (ctx = new AC()));
-    const getDuracao = () => (buffer ? buffer.duration : (audioEl.duration || 0));
-    
-    const posicaoAtual = () => tocando && ctx
-        ? Math.min(getDuracao(), offsetInicio + (ctx.currentTime - ctxInicio) * taxa)
-        : offsetInicio;
-
-    const fmtTempo = (s) => {
-        if (!Number.isFinite(s) || s < 0) s = 0;
-        const m = Math.floor(s / 60), r = Math.floor(s % 60);
-        return `${m}:${String(r).padStart(2, '0')}`;
-    };
-
-    const loopUI = () => {
-        if (!tocando) return;
-        const dur = getDuracao(), pos = posicaoAtual();
-
-        // LÓGICA DE LOOP: Se atingiu o fim do loop, volta para o início
-        if (loopAtivo && loopFim !== null && loopInicio !== null && pos >= loopFim - 0.15) {
-            seekTo(loopInicio); // seekTo reinicia o requestAnimationFrame automaticamente
-            return; 
-        }
-
-        if (ui.seek && dur > 0) { ui.seek.max = String(dur); ui.seek.value = String(pos); }
-        if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmtTempo(pos)} / ${fmtTempo(dur)}`;
-        if (pos >= dur - 0.05) { parar(); return; }
-        
-        rafId = requestAnimationFrame(loopUI);
-    };
-
-    const destruirShifter = () => {
-        try { 
-            if (shifter) { 
-                shifter.disconnect(); 
-                if (shifter.off) shifter.off(); 
-            } 
-        } catch (_) {}
-        shifter = null;
-    };
-
-    const parar = () => {
-        if (!tocando) return;
-        offsetInicio = posicaoAtual();
-        destruirShifter();
-        tocando = false;
-        if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
-        if (ui.btnPlay) ui.btnPlay.textContent = '▶ Tocar';
-    };
-
-    const carregar = async () => {
-        if (carregado) return true;
-        if (carregando) return false;
-        carregando = true;
-        setAviso('Carregando áudio...');
-        try {
-            const c = getCtx();
-            if (c.state === 'suspended') await c.resume();
-            const url = audioEl.currentSrc || audioEl.src;
-            const resp = await fetch(url, { mode: 'cors', credentials: 'omit' });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            const ab = await resp.arrayBuffer();
-            buffer = await c.decodeAudioData(ab);
-            carregado = true;
-            setAviso('');
-            return true;
-        } catch (err) {
-            setAviso(`Erro ao carregar áudio: ${err.message}`);
-            console.error("Erro no carregamento:", err);
-            return false;
-        } finally {
-            carregando = false;
-        }
-    };
-
-    const tocarDe = async (offset) => {
-        const c = getCtx();
-        if (c.state === 'suspended') await c.resume();
-        destruirShifter(); // Limpa o anterior apenas no play inicial ou mudança de tom/velocidade
-
-        const ST = window.soundtouch;
-        if (!ST || typeof ST.PitchShifter !== 'function') {
-            setAviso('soundtouchjs não carregou.');
-            return;
-        }
-
-        shifter = new ST.PitchShifter(c, buffer, 4096, () => {});
-        shifter.pitchSemitones = semitons;
-        shifter.tempo = taxa;
-        shifter.rate = 1.0;
-
-        const dur = getDuracao();
-        if (dur > 0) {
-            shifter.percentagePlayed = (offset / dur) * 100;
-        }
-
-        shifter.connect(c.destination);
-
-        offsetInicio = offset;
-        ctxInicio = c.currentTime;
-        tocando = true;
-        if (ui.btnPlay) ui.btnPlay.textContent = '⏸ Pausar';
-        
-        if (rafId) cancelAnimationFrame(rafId);
-        rafId = requestAnimationFrame(loopUI);
-    };
-
-    return {
-        async play() {
-            const ok = await carregar();
-            if (!ok || tocando) return;
-            await tocarDe(offsetInicio);
-        },
-        pause: parar,
-        stop() { 
-            parar(); 
-            offsetInicio = 0; 
-            if (ui.seek) ui.seek.value = '0'; 
-            if (ui.tempoLabel) ui.tempoLabel.textContent = `0:00 / ${fmtTempo(getDuracao())}`;
-        },
-        // SEEK ESTÁVEL: Atualiza a porcentagem sem destruir o processador
-        async seekTo(pos) {
-            const ok = await carregar();
-            if (!ok) return;
-            const dur = getDuracao();
-            const alvo = Math.max(0, Math.min(pos, dur));
-            
-            if (shifter && dur > 0) {
-                // Atualiza a posição interna do soundtouchjs instantaneamente
-                shifter.percentagePlayed = (alvo / dur) * 100;
-                offsetInicio = alvo;
-                ctxInicio = getCtx().currentTime;
-                
-                if (!tocando) {
-                    if (ui.seek) ui.seek.value = String(alvo);
-                    if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmtTempo(alvo)} / ${fmtTempo(dur)}`;
-                }
-            } else {
-                offsetInicio = alvo;
-                if (ui.seek) ui.seek.value = String(alvo);
-            }
-        },
-        setTempo(t) {
-            taxa = t;
-            if (shifter) shifter.tempo = taxa;
-            if (tocando) {
-                offsetInicio = posicaoAtual();
-                ctxInicio = getCtx().currentTime;
-            }
-        },
-        setTom(s) {
-            semitons = s;
-            if (shifter) shifter.pitchSemitones = semitons;
-        },
-        // NOVO: Configuração de Loop
-        configurarLoop(inicio, fim, ativo) {
-            loopInicio = inicio;
-            loopFim = fim;
-            loopAtivo = ativo;
-        },
-        async preload() { await carregar(); },
-        getDuracao,
-        getPosicao: () => posicaoAtual(),
-        estaTocando: () => tocando,
-        limpar() { 
-            parar(); 
-            try { if (ctx) ctx.close(); } catch (_) {} 
-            ctx = null; buffer = null; carregado = false; 
-        }
-    };
-}
-
-// ============================================================
-// RENDERIZAÇÃO DE ÁUDIO (SISTEMA CORRIGIDO EM 2 ETAPAS)
-// ============================================================
-
-// ETAPA 1: Gera uma string HTML segura (não quebra o loop de renderização)
 function gerarHtmlPlayerAudio(url) {
     const idUnico = 'player-' + Math.random().toString(36).substring(2, 9);
     const urlLimpa = url.trim();
@@ -556,14 +360,12 @@ function gerarHtmlPlayerAudio(url) {
     return `
     <div class="lesson-audio-box" data-id="${idUnico}" data-url="${urlLimpa}" style="font-family:Arial,sans-serif;max-width:600px;width:100%;box-sizing:border-box;margin:12px 0;padding:14px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a">
         <div class="audio-ui" style="display:flex;flex-direction:column;gap:10px;">
-            <!-- Linha 1: Transporte -->
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <button class="btn-play" style="padding:8px 14px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#2563eb;color:#fff;font-size:13px;font-weight:500">▶ Tocar</button>
                 <button class="btn-stop" style="padding:8px 14px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13px;">⏹ Parar</button>
                 <input type="range" class="seek-bar" min="0" max="100" value="0" step="0.1" style="flex:1;min-width:150px;accent-color:#2563eb">
                 <span class="tempo-label" style="font-size:12px;color:#475569;min-width:90px;text-align:right">0:00 / 0:00</span>
             </div>
-            <!-- Linha 2: Andamento -->
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <button class="btn-lento" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">−</button>
                 <strong class="indicador-vel" style="font-size:14px;min-width:60px;text-align:center;">1.00x</strong>
@@ -571,7 +373,6 @@ function gerarHtmlPlayerAudio(url) {
                 <button class="btn-normal-vel" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">Reset</button>
                 <span style="font-size:13px;color:#475569;margin-left:auto;">Andamento: <strong class="indicador-vel-texto">1.00x</strong></span>
             </div>
-            <!-- Linha 3: Tonalidade -->
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <button class="btn-tom-menos" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">− Tom</button>
                 <strong class="indicador-tom" style="font-size:14px;min-width:60px;text-align:center;">0 st</strong>
@@ -579,13 +380,14 @@ function gerarHtmlPlayerAudio(url) {
                 <button class="btn-tom-zero" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">Reset</button>
                 <span style="font-size:13px;color:#475569;margin-left:auto;">Tonalidade: <strong class="indicador-tom-texto">0 st</strong></span>
             </div>
-            <!-- Linha 4: LOOP (NOVO) -->
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:8px;border-top:1px solid #e2e8f0;">
-                <button class="btn-loop-a" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;font-size:12px;">🅰 Início</button>
-                <button class="btn-loop-b" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;font-size:12px;">🅱 Fim</button>
-                <button class="btn-loop-toggle" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;font-size:12px;">🔁 Loop: Off</button>
-                <button class="btn-loop-clear" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;font-size:12px;">🗑️ Limpar</button>
-                <span class="loop-status" style="font-size:12px;color:#059669;margin-left:auto;display:none;">Loop ativo</span>
+                <span style="font-size:12px;font-weight:bold;color:#475569;">Loop:</span>
+                <input type="number" class="loop-input-a" placeholder="Início (s)" step="0.1" min="0" style="width:75px;padding:5px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;">
+                <button class="btn-loop-set-a" style="padding:5px 8px;cursor:pointer;border-radius:4px;border:1px solid #cbd5e1;background:#f8fafc;font-size:11px;">Marcar A</button>
+                <span style="font-size:12px;color:#64748b;">até</span>
+                <input type="number" class="loop-input-b" placeholder="Fim (s)" step="0.1" min="0" style="width:75px;padding:5px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;">
+                <button class="btn-loop-set-b" style="padding:5px 8px;cursor:pointer;border-radius:4px;border:1px solid #cbd5e1;background:#f8fafc;font-size:11px;">Marcar B</button>
+                <button class="btn-loop-toggle" style="padding:5px 10px;cursor:pointer;border-radius:4px;border:1px solid #cbd5e1;background:#f8fafc;font-size:12px;margin-left:auto;">🔁 Off</button>
             </div>
             <div class="aviso-status" style="font-size:11px;color:#dc2626;min-height:14px;"></div>
         </div>
@@ -614,11 +416,11 @@ function ativarPlayersDeAudio(container) {
         const indicadorTomTexto = box.querySelector('.indicador-tom-texto');
         
         // Novos elementos de Loop
-        const btnLoopA = box.querySelector('.btn-loop-a');
-        const btnLoopB = box.querySelector('.btn-loop-b');
+        const loopInputA = box.querySelector('.loop-input-a');
+        const loopInputB = box.querySelector('.loop-input-b');
+        const btnLoopSetA = box.querySelector('.btn-loop-set-a');
+        const btnLoopSetB = box.querySelector('.btn-loop-set-b');
         const btnLoopToggle = box.querySelector('.btn-loop-toggle');
-        const btnLoopClear = box.querySelector('.btn-loop-clear');
-        const loopStatus = box.querySelector('.loop-status');
         
         const avisoStatus = box.querySelector('.aviso-status');
 
@@ -646,14 +448,13 @@ function ativarPlayersDeAudio(container) {
         };
 
         const atualizarUILoop = () => {
-            btnLoopA.textContent = loopA !== null ? `🅰 ${motor.fmtTempo ? motor.fmtTempo(loopA) : loopA.toFixed(1)}s` : '🅰 Início';
-            btnLoopB.textContent = loopB !== null ? `🅱 ${motor.fmtTempo ? motor.fmtTempo(loopB) : loopB.toFixed(1)}s` : '🅱 Fim';
-            btnLoopToggle.textContent = isLooping ? '🔁 Loop: ON' : '🔁 Loop: Off';
+            loopInputA.value = loopA !== null ? loopA.toFixed(1) : '';
+            loopInputB.value = loopB !== null ? loopB.toFixed(1) : '';
+            btnLoopToggle.textContent = isLooping ? '🔁 On' : '🔁 Off';
             btnLoopToggle.style.background = isLooping ? '#dcfce7' : '#f8fafc';
             btnLoopToggle.style.borderColor = isLooping ? '#059669' : '#cbd5e1';
-            loopStatus.style.display = (isLooping && loopA !== null && loopB !== null) ? 'block' : 'none';
+            btnLoopToggle.style.color = isLooping ? '#059669' : '#0f172a';
             
-            // Envia o estado atualizado para o motor
             motor.configurarLoop(loopA, loopB, isLooping);
         };
 
@@ -668,7 +469,6 @@ function ativarPlayersDeAudio(container) {
 
         // SEEK CORRIGIDO E ESTÁVEL
         seek.addEventListener('input', () => {
-            // Apenas atualiza o texto visualmente enquanto arrasta
             const pos = parseFloat(seek.value) || 0;
             const dur = motor.getDuracao();
             const fmt = (s) => {
@@ -680,7 +480,6 @@ function ativarPlayersDeAudio(container) {
         });
 
         seek.addEventListener('change', () => {
-            // Ao soltar, executa o seek real no motor (que agora é estável)
             const pos = parseFloat(seek.value) || 0;
             motor.seekTo(pos);
         });
@@ -694,35 +493,47 @@ function ativarPlayersDeAudio(container) {
         btnTomMais.onclick = () => { semitons = Math.min(maxTom, semitons + 1); motor.setTom(semitons); atualizarBotoes(); };
         btnTomZero.onclick = () => { semitons = 0; motor.setTom(0); atualizarBotoes(); };
 
-        // LÓGICA DE LOOP
-        btnLoopA.onclick = () => {
+        // LÓGICA DE LOOP COM DIGITAÇÃO MANUAL
+        loopInputA.addEventListener('change', () => {
+            let val = parseFloat(loopInputA.value);
+            const dur = motor.getDuracao();
+            if (!isNaN(val) && val >= 0) {
+                if (dur > 0 && val > dur) val = dur;
+                loopA = val;
+                if (loopB !== null && loopA >= loopB) loopB = null;
+                atualizarUILoop();
+            }
+        });
+
+        loopInputB.addEventListener('change', () => {
+            let val = parseFloat(loopInputB.value);
+            const dur = motor.getDuracao();
+            if (!isNaN(val) && val >= 0) {
+                if (dur > 0 && val > dur) val = dur;
+                loopB = val;
+                if (loopA !== null && loopB <= loopA) loopA = null;
+                atualizarUILoop();
+            }
+        });
+
+        btnLoopSetA.onclick = () => {
             loopA = motor.getPosicao();
-            if (loopB !== null && loopA >= loopB) loopB = null; // Reseta B se A passar B
             atualizarUILoop();
         };
 
-        btnLoopB.onclick = () => {
+        btnLoopSetB.onclick = () => {
             loopB = motor.getPosicao();
-            if (loopA !== null && loopB <= loopA) loopA = null; // Reseta A se B passar A
             atualizarUILoop();
         };
 
         btnLoopToggle.onclick = () => {
             if (loopA === null || loopB === null) {
-                avisoStatus.textContent = 'Defina os pontos A e B antes de ativar o loop.';
-                setTimeout(() => { avisoStatus.textContent = ''; }, 2000);
+                avisoStatus.textContent = 'Defina os pontos A e B (ou digite os segundos) antes de ativar.';
+                setTimeout(() => { avisoStatus.textContent = ''; }, 2500);
                 return;
             }
             isLooping = !isLooping;
             atualizarUILoop();
-        };
-
-        btnLoopClear.onclick = () => {
-            loopA = null;
-            loopB = null;
-            isLooping = false;
-            atualizarUILoop();
-            avisoStatus.textContent = '';
         };
 
         setTimeout(() => { motor.preload(); }, 300);
