@@ -698,37 +698,52 @@ function gerarHtmlPlayerAudio(url) {
     const urlLimpa = String(url || '').trim();
 
     return `
-    <div class="lesson-audio-box" data-id="${idUnico}" data-url="${urlLimpa}" style="font-family:Arial,sans-serif;max-width:600px;width:100%;box-sizing:border-box;margin:12px 0;padding:14px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a">
+    <div class="lesson-audio-box" data-id="${idUnico}" data-url="${urlLimpa}" style="font-family:Arial,sans-serif;max-width:600px;width:100%;box-sizing:border-box;margin:12px 0;padding:14px;border:1px solid #cbd5e1;border-radius:12px;background:#ffffff;color:#0f172a;box-shadow:0 2px 8px rgba(15,23,42,0.04);">
         <div class="audio-ui" style="display:flex;flex-direction:column;gap:10px;">
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <button type="button" class="btn-play" style="padding:8px 14px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#2563eb;color:#fff;font-size:13px;font-weight:500">▶ Tocar</button>
-                <button type="button" class="btn-stop" style="padding:8px 14px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13px;">⏹ Parar</button>
-                <input type="range" class="seek-bar" min="0" max="100" value="0" step="0.05" style="flex:1;min-width:150px;accent-color:#2563eb;cursor:pointer">
-                <span class="tempo-label" style="font-size:12px;color:#475569;min-width:90px;text-align:right">0:00 / 0:00</span>
+                <button type="button" class="btn-play" style="padding:8px 14px;cursor:pointer;border-radius:8px;border:1px solid #2563eb;background:#2563eb;color:#ffffff;font-size:13px;font-weight:600;transition:background 0.15s ease;">▶ Tocar</button>
+                <button type="button" class="btn-stop" style="padding:8px 14px;cursor:pointer;border-radius:8px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13px;font-weight:500;transition:background 0.15s ease;">⏹ Parar</button>
+                <input type="range" class="seek-bar" min="0" max="100" value="0" step="0.05" style="flex:1;min-width:150px;accent-color:#2563eb;cursor:pointer;">
+                <span class="tempo-label" style="font-size:12px;color:#475569;min-width:92px;text-align:right;font-variant-numeric:tabular-nums;">0:00 / 0:00</span>
             </div>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <button type="button" class="btn-lento" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">−</button>
-                <strong class="indicador-vel" style="font-size:14px;min-width:60px;text-align:center;">1.00x</strong>
-                <button type="button" class="btn-rapido" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">+</button>
-                <button type="button" class="btn-normal-vel" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">Reset</button>
-                <span style="font-size:13px;color:#475569;margin-left:auto;">Andamento: <strong class="indicador-vel-texto">1.00x</strong></span>
+
+            <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding-top:2px;">
+                <button type="button" class="btn-toggle-avancado" aria-expanded="false" style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;cursor:pointer;border-radius:999px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-size:12px;font-weight:500;transition:all 0.2s ease;">
+                    <span>🎛️ Ajustes (Tom, Andamento, Loop)</span>
+                    <span class="seta-avancado" style="font-size:10px;transition:transform 0.2s ease;">▾</span>
+                </button>
+                <div class="resumo-ajustes" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:11px;"></div>
             </div>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <button type="button" class="btn-tom-menos" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">− Tom</button>
-                <strong class="indicador-tom" style="font-size:14px;min-width:60px;text-align:center;">0 st</strong>
-                <button type="button" class="btn-tom-mais" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">+ Tom</button>
-                <button type="button" class="btn-tom-zero" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">Reset</button>
-                <span style="font-size:13px;color:#475569;margin-left:auto;">Tonalidade: <strong class="indicador-tom-texto">0 st</strong></span>
+
+            <div class="painel-avancado" style="max-height:0;opacity:0;overflow:hidden;transition:max-height 0.3s ease,opacity 0.22s ease;display:flex;flex-direction:column;gap:10px;">
+                <div style="padding-top:10px;border-top:1px solid #e2e8f0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <button type="button" class="btn-lento" title="Diminuir velocidade" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13px;">−</button>
+                    <strong class="indicador-vel" style="font-size:14px;min-width:60px;text-align:center;font-variant-numeric:tabular-nums;">1.00x</strong>
+                    <button type="button" class="btn-rapido" title="Aumentar velocidade" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13px;">+</button>
+                    <button type="button" class="btn-normal-vel" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:12px;">Reset</button>
+                    <span style="font-size:13px;color:#475569;margin-left:auto;">Andamento: <strong class="indicador-vel-texto">1.00x</strong></span>
+                </div>
+
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <button type="button" class="btn-tom-menos" title="Baixar 1 semitom" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:12px;">− Tom</button>
+                    <strong class="indicador-tom" style="font-size:14px;min-width:60px;text-align:center;font-variant-numeric:tabular-nums;">0 st</strong>
+                    <button type="button" class="btn-tom-mais" title="Subir 1 semitom" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:12px;">+ Tom</button>
+                    <button type="button" class="btn-tom-zero" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:12px;">Reset</button>
+                    <span style="font-size:13px;color:#475569;margin-left:auto;">Tonalidade: <strong class="indicador-tom-texto">0 st</strong></span>
+                </div>
+
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:8px;border-top:1px solid #e2e8f0;">
+                    <span style="font-size:12px;font-weight:bold;color:#475569;">Loop:</span>
+                    <input type="number" class="loop-input-a" placeholder="Início (s)" step="0.1" min="0" style="width:76px;padding:5px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;color:#0f172a;">
+                    <button type="button" class="btn-loop-set-a" style="padding:5px 8px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:11px;">Marcar A</button>
+                    <span style="font-size:12px;color:#64748b;">até</span>
+                    <input type="number" class="loop-input-b" placeholder="Fim (s)" step="0.1" min="0" style="width:76px;padding:5px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;color:#0f172a;">
+                    <button type="button" class="btn-loop-set-b" style="padding:5px 8px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:11px;">Marcar B</button>
+                    <button type="button" class="btn-loop-toggle" style="padding:5px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:12px;font-weight:500;">🔁 Off</button>
+                    <button type="button" class="btn-reset-tudo" title="Zerar andamento, tonalidade e loop" style="padding:5px 9px;cursor:pointer;border-radius:6px;border:1px solid #e2e8f0;background:#ffffff;color:#64748b;font-size:11px;margin-left:auto;">↺ Padrão</button>
+                </div>
             </div>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:8px;border-top:1px solid #e2e8f0;">
-                <span style="font-size:12px;font-weight:bold;color:#475569;">Loop:</span>
-                <input type="number" class="loop-input-a" placeholder="Início (s)" step="0.1" min="0" style="width:75px;padding:5px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;">
-                <button type="button" class="btn-loop-set-a" style="padding:5px 8px;cursor:pointer;border-radius:4px;border:1px solid #cbd5e1;background:#f8fafc;font-size:11px;">Marcar A</button>
-                <span style="font-size:12px;color:#64748b;">até</span>
-                <input type="number" class="loop-input-b" placeholder="Fim (s)" step="0.1" min="0" style="width:75px;padding:5px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;">
-                <button type="button" class="btn-loop-set-b" style="padding:5px 8px;cursor:pointer;border-radius:4px;border:1px solid #cbd5e1;background:#f8fafc;font-size:11px;">Marcar B</button>
-                <button type="button" class="btn-loop-toggle" style="padding:5px 10px;cursor:pointer;border-radius:4px;border:1px solid #cbd5e1;background:#f8fafc;font-size:12px;margin-left:auto;">🔁 Off</button>
-            </div>
+
             <div class="aviso-status" style="font-size:11px;color:#dc2626;min-height:14px;"></div>
         </div>
     </div>`;
@@ -743,21 +758,30 @@ function ativarPlayersDeAudio(container) {
         const btnStop = box.querySelector('.btn-stop');
         const seek = box.querySelector('.seek-bar');
         const tempoLabel = box.querySelector('.tempo-label');
+
+        const btnToggleAvancado = box.querySelector('.btn-toggle-avancado');
+        const painelAvancado = box.querySelector('.painel-avancado');
+        const setaAvancado = box.querySelector('.seta-avancado');
+        const resumoAjustes = box.querySelector('.resumo-ajustes');
+
         const btnLento = box.querySelector('.btn-lento');
         const btnRapido = box.querySelector('.btn-rapido');
         const btnNormalVel = box.querySelector('.btn-normal-vel');
         const indicadorVel = box.querySelector('.indicador-vel');
         const indicadorVelTexto = box.querySelector('.indicador-vel-texto');
+
         const btnTomMenos = box.querySelector('.btn-tom-menos');
         const btnTomMais = box.querySelector('.btn-tom-mais');
         const btnTomZero = box.querySelector('.btn-tom-zero');
         const indicadorTom = box.querySelector('.indicador-tom');
         const indicadorTomTexto = box.querySelector('.indicador-tom-texto');
+
         const loopInputA = box.querySelector('.loop-input-a');
         const loopInputB = box.querySelector('.loop-input-b');
         const btnLoopSetA = box.querySelector('.btn-loop-set-a');
         const btnLoopSetB = box.querySelector('.btn-loop-set-b');
         const btnLoopToggle = box.querySelector('.btn-loop-toggle');
+        const btnResetTudo = box.querySelector('.btn-reset-tudo');
         const avisoStatus = box.querySelector('.aviso-status');
 
         const audio = document.createElement('audio');
@@ -774,6 +798,7 @@ function ativarPlayersDeAudio(container) {
         let loopA = null;
         let loopB = null;
         let isLooping = false;
+        let painelAberto = false;
 
         const fmtSemitons = (s) => (s > 0 ? `+${s} st` : `${s} st`);
         const fmtTempo = (s) => {
@@ -782,7 +807,11 @@ function ativarPlayersDeAudio(container) {
             const r = Math.floor(s % 60);
             return `${m}:${String(r).padStart(2, '0')}`;
         };
-        const passoVel = 0.05, minVel = 0.5, maxVel = 2.0, minTom = -12, maxTom = 12;
+        const passoVel = 0.05;
+        const minVel = 0.5;
+        const maxVel = 2.0;
+        const minTom = -12;
+        const maxTom = 12;
 
         const mostrarAvisoCurto = (msg) => {
             if (!avisoStatus) return;
@@ -793,12 +822,35 @@ function ativarPlayersDeAudio(container) {
             }, 2500);
         };
 
+        const atualizarResumoChips = () => {
+            if (!resumoAjustes) return;
+            resumoAjustes.innerHTML = '';
+
+            const criarChip = (texto, bg, cor) => {
+                const chip = document.createElement('span');
+                chip.textContent = texto;
+                chip.style.cssText = `padding:2px 8px;border-radius:999px;background:${bg};color:${cor};font-weight:600;`;
+                resumoAjustes.appendChild(chip);
+            };
+
+            if (Math.abs(taxa - 1.0) >= 0.01) {
+                criarChip(`${taxa.toFixed(2)}x`, '#eff6ff', '#1d4ed8');
+            }
+            if (semitons !== 0) {
+                criarChip(fmtSemitons(semitons), '#faf5ff', '#7e22ce');
+            }
+            if (isLooping && loopA !== null && loopB !== null) {
+                criarChip(`Loop ${loopA.toFixed(1)}s–${loopB.toFixed(1)}s`, '#dcfce7', '#15803d');
+            }
+        };
+
         const atualizarBotoes = () => {
             indicadorVel.textContent = `${taxa.toFixed(2)}x`;
             indicadorVelTexto.textContent = `${taxa.toFixed(2)}x`;
             indicadorTom.textContent = fmtSemitons(semitons);
             indicadorTomTexto.textContent = fmtSemitons(semitons);
             btnPlay.textContent = motor.estaTocando() ? '⏸ Pausar' : '▶ Tocar';
+            atualizarResumoChips();
         };
 
         const atualizarUILoop = () => {
@@ -809,7 +861,23 @@ function ativarPlayersDeAudio(container) {
             btnLoopToggle.style.borderColor = isLooping ? '#059669' : '#cbd5e1';
             btnLoopToggle.style.color = isLooping ? '#059669' : '#0f172a';
             motor.configurarLoop(loopA, loopB, isLooping);
+            atualizarResumoChips();
         };
+
+        if (btnToggleAvancado && painelAvancado) {
+            btnToggleAvancado.onclick = () => {
+                painelAberto = !painelAberto;
+                btnToggleAvancado.setAttribute('aria-expanded', String(painelAberto));
+                painelAvancado.style.maxHeight = painelAberto ? '320px' : '0px';
+                painelAvancado.style.opacity = painelAberto ? '1' : '0';
+                if (setaAvancado) {
+                    setaAvancado.style.transform = painelAberto ? 'rotate(180deg)' : 'rotate(0deg)';
+                }
+                btnToggleAvancado.style.background = painelAberto ? '#eff6ff' : '#f8fafc';
+                btnToggleAvancado.style.borderColor = painelAberto ? '#93c5fd' : '#cbd5e1';
+                btnToggleAvancado.style.color = painelAberto ? '#1d4ed8' : '#334155';
+            };
+        }
 
         btnPlay.onclick = async () => {
             if (motor.estaTocando()) {
@@ -845,13 +913,37 @@ function ativarPlayersDeAudio(container) {
             atualizarBotoes();
         });
 
-        btnLento.onclick = () => { taxa = Math.max(minVel, Number((taxa - passoVel).toFixed(2))); motor.setTempo(taxa); atualizarBotoes(); };
-        btnRapido.onclick = () => { taxa = Math.min(maxVel, Number((taxa + passoVel).toFixed(2))); motor.setTempo(taxa); atualizarBotoes(); };
-        btnNormalVel.onclick = () => { taxa = 1.0; motor.setTempo(taxa); atualizarBotoes(); };
+        btnLento.onclick = () => {
+            taxa = Math.max(minVel, Number((taxa - passoVel).toFixed(2)));
+            motor.setTempo(taxa);
+            atualizarBotoes();
+        };
+        btnRapido.onclick = () => {
+            taxa = Math.min(maxVel, Number((taxa + passoVel).toFixed(2)));
+            motor.setTempo(taxa);
+            atualizarBotoes();
+        };
+        btnNormalVel.onclick = () => {
+            taxa = 1.0;
+            motor.setTempo(taxa);
+            atualizarBotoes();
+        };
 
-        btnTomMenos.onclick = () => { semitons = Math.max(minTom, semitons - 1); motor.setTom(semitons); atualizarBotoes(); };
-        btnTomMais.onclick = () => { semitons = Math.min(maxTom, semitons + 1); motor.setTom(semitons); atualizarBotoes(); };
-        btnTomZero.onclick = () => { semitons = 0; motor.setTom(0); atualizarBotoes(); };
+        btnTomMenos.onclick = () => {
+            semitons = Math.max(minTom, semitons - 1);
+            motor.setTom(semitons);
+            atualizarBotoes();
+        };
+        btnTomMais.onclick = () => {
+            semitons = Math.min(maxTom, semitons + 1);
+            motor.setTom(semitons);
+            atualizarBotoes();
+        };
+        btnTomZero.onclick = () => {
+            semitons = 0;
+            motor.setTom(0);
+            atualizarBotoes();
+        };
 
         loopInputA.addEventListener('change', () => {
             const raw = loopInputA.value.trim();
@@ -940,6 +1032,18 @@ function ativarPlayersDeAudio(container) {
                 }
             }
         };
+
+        if (btnResetTudo) {
+            btnResetTudo.onclick = () => {
+                taxa = 1.0;
+                semitons = 0;
+                isLooping = false;
+                motor.setTempo(taxa);
+                motor.setTom(semitons);
+                atualizarBotoes();
+                atualizarUILoop();
+            };
+        }
 
         atualizarUILoop();
         setTimeout(() => { motor.preload(); }, 300);
