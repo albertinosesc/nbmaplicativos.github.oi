@@ -1149,6 +1149,7 @@ function ativarPlayersDeAudio(container) {
         const btnLoopSetA = box.querySelector('.btn-loop-set-a');
         const btnLoopSetB = box.querySelector('.btn-loop-set-b');
         const btnLoopToggle = box.querySelector('.btn-loop-toggle');
+        const btnRepetirFaixa = box.querySelector('.btn-repetir-faixa');
         const btnDownloadAudio = box.querySelector('.btn-download-audio');
         const btnResetTudo = box.querySelector('.btn-reset-tudo');
         const avisoStatus = box.querySelector('.aviso-status');
@@ -1167,6 +1168,7 @@ function ativarPlayersDeAudio(container) {
         let loopA = null;
         let loopB = null;
         let isLooping = false;
+        let repetirFaixa = false;
         let painelAberto = false;
         let blobCache = null;
 
@@ -1223,6 +1225,9 @@ function ativarPlayersDeAudio(container) {
             if (isLooping && loopA !== null && loopB !== null) {
                 criarChip(`Loop ${loopA.toFixed(1)}s–${loopB.toFixed(1)}s`, '#dcfce7', '#15803d');
             }
+            if (repetirFaixa) {
+                criarChip('Repetir', '#e0f2fe', '#0369a1');
+            }
         };
 
         const atualizarBotoes = () => {
@@ -1242,6 +1247,18 @@ function ativarPlayersDeAudio(container) {
             btnLoopToggle.style.borderColor = isLooping ? '#059669' : '#cbd5e1';
             btnLoopToggle.style.color = isLooping ? '#059669' : '#0f172a';
             motor.configurarLoop(loopA, loopB, isLooping);
+            atualizarResumoChips();
+        };
+
+        const atualizarUIRepetir = () => {
+            if (!btnRepetirFaixa) return;
+            btnRepetirFaixa.textContent = repetirFaixa ? '🔂 On' : '🔂 Off';
+            btnRepetirFaixa.style.background = repetirFaixa ? '#eff6ff' : '#f8fafc';
+            btnRepetirFaixa.style.borderColor = repetirFaixa ? '#2563eb' : '#cbd5e1';
+            btnRepetirFaixa.style.color = repetirFaixa ? '#1d4ed8' : '#0f172a';
+            if (typeof motor.configurarRepetirTudo === 'function') {
+                motor.configurarRepetirTudo(repetirFaixa);
+            }
             atualizarResumoChips();
         };
 
@@ -1390,6 +1407,14 @@ function ativarPlayersDeAudio(container) {
             }
         };
 
+        if (btnRepetirFaixa) {
+            btnRepetirFaixa.onclick = () => {
+                repetirFaixa = !repetirFaixa;
+                atualizarUIRepetir();
+                mostrarAvisoCurto(repetirFaixa ? 'Repetição contínua da faixa ativada.' : 'Repetição contínua desativada.');
+            };
+        }
+
         if (btnDownloadAudio) {
             btnDownloadAudio.onclick = async () => {
                 if (!url) {
@@ -1440,34 +1465,19 @@ function ativarPlayersDeAudio(container) {
                 taxa = 1.0;
                 semitons = 0;
                 isLooping = false;
+                repetirFaixa = false;
                 motor.setTempo(taxa);
                 motor.setTom(semitons);
                 atualizarBotoes();
                 atualizarUILoop();
+                atualizarUIRepetir();
             };
         }
 
         atualizarUILoop();
+        atualizarUIRepetir();
         setTimeout(() => { motor.preload(); }, 300);
     });
-    const btnRepetirFaixa = box.querySelector('.btn-repetir-faixa');
-let repetirFaixa = false;
-
-const atualizarUIRepetir = () => {
-    if (!btnRepetirFaixa) return;
-    btnRepetirFaixa.textContent = repetirFaixa ? '🔂 On' : '🔂 Off';
-    btnRepetirFaixa.style.background = repetirFaixa ? '#eff6ff' : '#f8fafc';
-    btnRepetirFaixa.style.borderColor = repetirFaixa ? '#2563eb' : '#cbd5e1';
-    btnRepetirFaixa.style.color = repetirFaixa ? '#1d4ed8' : '#0f172a';
-};
-
-if (btnRepetirFaixa) {
-    btnRepetirFaixa.onclick = () => {
-        repetirFaixa = !repetirFaixa;
-        atualizarUIRepetir();
-        mostrarAvisoCurto(repetirFaixa ? 'Repetição contínua da faixa ativada.' : 'Repetição contínua desativada.');
-    };
-
 }
 
 // ============================================================
