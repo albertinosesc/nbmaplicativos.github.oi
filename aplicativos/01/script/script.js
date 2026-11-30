@@ -369,10 +369,13 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
     let seekEmAndamento = false;
     let geracaoReproducao = 0;
 
-    // Variáveis de Loop
+    // Variáveis de Loop A/B
     let loopInicio = null;
     let loopFim = null;
     let loopAtivo = false;
+
+    // Variável de Repetição Infinita da faixa inteira
+    let repetirFaixa = false;
 
     const setAviso = (m) => { if (avisoEl) avisoEl.textContent = m || ''; };
 
@@ -527,9 +530,12 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
 
         const dur = getDuracao();
         let alvo = clampTempo(segundos);
-        if (dur > 0 && alvo >= dur - 0.05) {
+        // Se não estiver repetindo faixa, evita começar no fim absoluto
+        if (!repetirFaixa && dur > 0 && alvo >= dur - 0.05) {
             alvo = 0;
         }
+        // Se estiver repetindo, garante alvo válido (>= 0)
+        if (alvo < 0) alvo = 0;
 
         const ST = window.soundtouch;
         if (!ST || typeof ST.PitchShifter !== 'function') {
@@ -545,10 +551,19 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
         shifter = new ST.PitchShifter(c, bufferTrecho, 4096, () => {
             if (minhaGeracao !== geracaoReproducao || !tocando) return;
             const posFim = posicaoAtual();
+
+            // Loop A/B tem prioridade
             if (loopAtivo && loopInicio !== null && loopFim !== null && loopFim > loopInicio && posFim >= loopFim - 0.1) {
                 iniciarReproducaoEm(loopInicio);
                 return;
             }
+
+            // Repetição infinita da faixa inteira
+            if (repetirFaixa) {
+                iniciarReproducaoEm(0);
+                return;
+            }
+
             pausarInterno();
             offsetBase = 0;
             atualizarUIProgresso(0);
@@ -568,6 +583,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
             const pos = posicaoAtual();
             const d = getDuracao();
 
+            // Loop A/B
             if (
                 loopAtivo &&
                 loopInicio !== null &&
@@ -581,7 +597,14 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
 
             atualizarUIProgresso(pos);
 
-            if (d > 0 && pos >= d - 0.02) {
+            // Repetição infinita: reinicia ao chegar ao fim
+            if (repetirFaixa && d > 0 && pos >= d - 0.05) {
+                iniciarReproducaoEm(0);
+                return;
+            }
+
+            // Fim normal (sem repetição e sem loop A/B ativo)
+            if (!repetirFaixa && d > 0 && pos >= d - 0.02) {
                 pausarInterno();
                 offsetBase = 0;
                 atualizarUIProgresso(0);
@@ -598,11 +621,20 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
         async play() {
             if (tocando) return;
             let inicio = offsetBase;
+
+            // Loop A/B tem prioridade
             if (loopAtivo && loopInicio !== null && loopFim !== null && loopFim > loopInicio) {
                 if (inicio < loopInicio || inicio >= loopFim) {
                     inicio = loopInicio;
                 }
+            } else if (repetirFaixa) {
+                // Se repetição ativa e posição estiver no fim, reinicia
+                const dur = getDuracao();
+                if (dur > 0 && inicio >= dur - 0.05) {
+                    inicio = 0;
+                }
             }
+
             await iniciarReproducaoEm(inicio);
         },
 
@@ -672,6 +704,20 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
             }
         },
 
+        setRepetirFaixa(ativo) {
+            repetirFaixa = Boolean(ativo);
+            // Se ativou enquanto a faixa já estava no fim, reinicia imediatamente
+            if (repetirFaixa && tocando) {
+                const pos = posicaoAtual();
+                const dur = getDuracao();
+                if (dur > 0 && pos >= dur - 0.05) {
+                    iniciarReproducaoEm(0);
+                }
+            }
+        },
+
+        estaRepetindo: () => repetirFaixa,
+
         async preload() {
             await carregar();
         },
@@ -703,6 +749,7 @@ function gerarHtmlPlayerAudio(url) {
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <button type="button" class="btn-play" style="padding:8px 14px;cursor:pointer;border-radius:8px;border:1px solid #2563eb;background:#2563eb;color:#ffffff;font-size:13px;font-weight:600;transition:background 0.15s ease;">▶ Tocar</button>
                 <button type="button" class="btn-stop" style="padding:8px 14px;cursor:pointer;border-radius:8px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13px;font-weight:500;transition:background 0.15s ease;">⏹ Parar</button>
+                <button type="button" class="btn-repeat" title="Repetir faixa infinitamente" style="padding:8px 12px;cursor:pointer;border-radius:8px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13px;font-weight:500;transition:background 0.15s ease;">🔂 Repetir</button>
                 <input type="range" class="seek-bar" min="0" max="100" value="0" step="0.05" style="flex:1;min-width:150px;accent-color:#2563eb;cursor:pointer;">
                 <span class="tempo-label" style="font-size:12px;color:#475569;min-width:92px;text-align:right;font-variant-numeric:tabular-nums;">0:00 / 0:00</span>
             </div>
@@ -752,7 +799,6 @@ function gerarHtmlPlayerAudio(url) {
         </div>
     </div>`;
 }
-
 function ativarPlayersDeAudio(container) {
     const boxes = container.querySelectorAll('.lesson-audio-box[data-id]');
 
@@ -760,6 +806,7 @@ function ativarPlayersDeAudio(container) {
         const url = box.getAttribute('data-url');
         const btnPlay = box.querySelector('.btn-play');
         const btnStop = box.querySelector('.btn-stop');
+        const btnRepeat = box.querySelector('.btn-repeat');
         const seek = box.querySelector('.seek-bar');
         const tempoLabel = box.querySelector('.tempo-label');
 
@@ -803,6 +850,7 @@ function ativarPlayersDeAudio(container) {
         let loopA = null;
         let loopB = null;
         let isLooping = false;
+        let repetirFaixaAtivo = false;
         let painelAberto = false;
         let blobCache = null;
 
@@ -859,6 +907,20 @@ function ativarPlayersDeAudio(container) {
             if (isLooping && loopA !== null && loopB !== null) {
                 criarChip(`Loop ${loopA.toFixed(1)}s–${loopB.toFixed(1)}s`, '#dcfce7', '#15803d');
             }
+            if (repetirFaixaAtivo) {
+                criarChip('🔂 Repeat', '#ecfeff', '#0e7490');
+            }
+        };
+
+        const atualizarBotaoRepeat = () => {
+            if (!btnRepeat) return;
+            btnRepeat.textContent = repetirFaixaAtivo ? '🔂 Repetindo' : '🔂 Repetir';
+            btnRepeat.style.background = repetirFaixaAtivo ? '#dcfce7' : '#f8fafc';
+            btnRepeat.style.borderColor = repetirFaixaAtivo ? '#059669' : '#cbd5e1';
+            btnRepeat.style.color = repetirFaixaAtivo ? '#059669' : '#0f172a';
+            btnRepeat.title = repetirFaixaAtivo
+                ? 'Repetição ativada — clique para desativar'
+                : 'Repetir faixa infinitamente';
         };
 
         const atualizarBotoes = () => {
@@ -885,7 +947,7 @@ function ativarPlayersDeAudio(container) {
             btnToggleAvancado.onclick = () => {
                 painelAberto = !painelAberto;
                 btnToggleAvancado.setAttribute('aria-expanded', String(painelAberto));
-                painelAvancado.style.maxHeight = painelAberto ? '360px' : '0px';
+                painelAvancado.style.maxHeight = painelAberto ? '380px' : '0px';
                 painelAvancado.style.opacity = painelAberto ? '1' : '0';
                 if (setaAvancado) {
                     setaAvancado.style.transform = painelAberto ? 'rotate(180deg)' : 'rotate(0deg)';
@@ -911,6 +973,15 @@ function ativarPlayersDeAudio(container) {
             motor.stop();
             atualizarBotoes();
         };
+
+        if (btnRepeat) {
+            btnRepeat.onclick = () => {
+                repetirFaixaAtivo = !repetirFaixaAtivo;
+                motor.setRepetirFaixa(repetirFaixaAtivo);
+                atualizarBotaoRepeat();
+                atualizarResumoChips();
+            };
+        }
 
         seek.addEventListener('pointerdown', () => {
             motor.setArrastando(true);
@@ -1076,14 +1147,18 @@ function ativarPlayersDeAudio(container) {
                 taxa = 1.0;
                 semitons = 0;
                 isLooping = false;
+                repetirFaixaAtivo = false;
                 motor.setTempo(taxa);
                 motor.setTom(semitons);
+                motor.setRepetirFaixa(false);
                 atualizarBotoes();
                 atualizarUILoop();
+                atualizarBotaoRepeat();
             };
         }
 
         atualizarUILoop();
+        atualizarBotaoRepeat();
         setTimeout(() => { motor.preload(); }, 300);
     });
 }
