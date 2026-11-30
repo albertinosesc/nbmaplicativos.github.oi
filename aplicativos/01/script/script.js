@@ -1435,14 +1435,66 @@ async function handleSaveToGithub() {
 // BARRA DE ATALHOS DE TAGS NO EDITOR DO ADMIN
 // ============================================================
 const TAGS_EDITOR_ADMIN = [
-    { label: '📝 MD', title: 'Inserir bloco Markdown', insert: '[MD]\n### Título\n\nTexto.\n[/MD]\n', wrapSelection: true },
-    { label: '🎬 Vídeo', title: 'Inserir bloco de vídeo', insert: '[VIDEO]\nhttps://www.youtube.com/watch?v=\n[/VIDEO]\n', wrapSelection: false },
-    { label: '🔊 Áudio', title: 'Inserir bloco de áudio', insert: '[AUDIO]\nhttps://archive.org/download/24105_202611/24105.mp3\n[/AUDIO]\n', wrapSelection: false },
-    { label: '🎼 ABC', title: 'Inserir partitura ABC', insert: '[ABC]\nX:1\nT:Título\nM:4/4\nL:1/4\nK:C\nC D E F |\n[/ABC]\n', wrapSelection: true },
-    { label: '🎸 Cifra', title: 'Inserir cifra', insert: '[CIFRA]\n[C]Exemplo de [G]acorde\n[/CIFRA]\n', wrapSelection: true },
-    { label: '🪕 Violão', title: 'Inserir diagramas', insert: '[VIOLAO]\nC, Am, F, G7\n[/VIOLAO]\n', wrapSelection: true },
-    { label: '🖼️ Imagem', title: 'Inserir imagem', insert: '[IMAGEM]\nminha-foto.jpg\nLegenda\n[/IMAGEM]\n', wrapSelection: true },
-    { label: '📄 PDF', title: 'Inserir PDF', insert: '[PDF]\n1.pdf\nMaterial\n[/PDF]\n', wrapSelection: true }
+    {
+        label: '📝 MD',
+        title: 'Inserir bloco Markdown',
+        insert: '[MD]\n### Título da seção\n\nTexto em **negrito** ou *itálico*.\n[/MD]\n',
+        wrapSelection: true
+    },
+    {
+        label: '🔗 Link',
+        title: 'Inserir bloco de link',
+        insert: '[LINK]\nhttps://exemplo.com | Texto do link\n[/LINK]\n',
+        wrapSelection: true
+    },
+    {
+        label: '🎬 Vídeo',
+        title: 'Inserir bloco de vídeo',
+        insert: '[VIDEO]\nhttps://www.youtube.com/watch?v=\n[/VIDEO]\n',
+        wrapSelection: false
+    },
+    {
+        label: '🔊 Áudio',
+        title: 'Inserir bloco de áudio com controle de andamento e tonalidade',
+        insert: '[AUDIO]\naudio/24107.mp3\n[/AUDIO]\n',
+        wrapSelection: false
+    },
+    {
+        label: '🎼 ABC',
+        title: 'Inserir partitura ABC',
+        insert: '[ABC]\nX:1\nT:Título\nM:4/4\nL:1/4\nK:C\nC D E F |\n[/ABC]\n',
+        wrapSelection: true
+    },
+    {
+        label: '🎸 Cifra',
+        title: 'Inserir cifra com acordes entre colchetes',
+        insert: '[CIFRA]\n[TITULO]Nome da Música[/TITULO]\n[C]Exemplo de letra com [G]acorde\n[/CIFRA]\n',
+        wrapSelection: true
+    },
+    {
+        label: '🪕 Violão',
+        title: 'Inserir diagramas de violão',
+        insert: '[VIOLAO]\nC, Am, F, G7\n[/VIOLAO]\n',
+        wrapSelection: true
+    },
+    {
+        label: '🖼️ Imagem',
+        title: 'Inserir bloco de imagem',
+        insert: '[IMAGEM]\nminha-foto.jpg\nLegenda da imagem\n[/IMAGEM]\n',
+        wrapSelection: true
+    },
+    {
+        label: '📄 PDF',
+        title: 'Inserir bloco de PDF',
+        insert: '[PDF]\n1.pdf\nMaterial em PDF\n[/PDF]\n',
+        wrapSelection: true
+    },
+    {
+        label: '📑 Índice',
+        title: 'Inserir índice com âncoras',
+        insert: '<div class="info-box" id="indice-licao">\n    <strong>Índice:</strong>\n    <ul>\n        <li><a href="#secao-1">Seção 1</a></li>\n        <li><a href="#secao-2">Seção 2</a></li>\n    </ul>\n</div>\n\n<h3 id="secao-1">Seção 1</h3>\n',
+        wrapSelection: false
+    }
 ];
 
 function inserirTagNoTextarea(textarea, tagConfig) {
