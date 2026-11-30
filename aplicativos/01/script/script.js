@@ -740,6 +740,10 @@ function gerarHtmlPlayerAudio(url) {
                     <input type="number" class="loop-input-b" placeholder="Fim (s)" step="0.1" min="0" style="width:76px;padding:5px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;color:#0f172a;">
                     <button type="button" class="btn-loop-set-b" style="padding:5px 8px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:11px;">Marcar B</button>
                     <button type="button" class="btn-loop-toggle" style="padding:5px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:12px;font-weight:500;">🔁 Off</button>
+                </div>
+
+                <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding-top:8px;border-top:1px solid #e2e8f0;">
+                    <button type="button" class="btn-download-audio" title="Baixar arquivo de áudio" style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:12px;font-weight:500;transition:background 0.15s ease;">⬇ Baixar áudio</button>
                     <button type="button" class="btn-reset-tudo" title="Zerar andamento, tonalidade e loop" style="padding:5px 9px;cursor:pointer;border-radius:6px;border:1px solid #e2e8f0;background:#ffffff;color:#64748b;font-size:11px;margin-left:auto;">↺ Padrão</button>
                 </div>
             </div>
@@ -781,6 +785,7 @@ function ativarPlayersDeAudio(container) {
         const btnLoopSetA = box.querySelector('.btn-loop-set-a');
         const btnLoopSetB = box.querySelector('.btn-loop-set-b');
         const btnLoopToggle = box.querySelector('.btn-loop-toggle');
+        const btnDownloadAudio = box.querySelector('.btn-download-audio');
         const btnResetTudo = box.querySelector('.btn-reset-tudo');
         const avisoStatus = box.querySelector('.aviso-status');
 
@@ -799,6 +804,7 @@ function ativarPlayersDeAudio(container) {
         let loopB = null;
         let isLooping = false;
         let painelAberto = false;
+        let blobCache = null;
 
         const fmtSemitons = (s) => (s > 0 ? `+${s} st` : `${s} st`);
         const fmtTempo = (s) => {
@@ -812,6 +818,17 @@ function ativarPlayersDeAudio(container) {
         const maxVel = 2.0;
         const minTom = -12;
         const maxTom = 12;
+
+        const obterNomeArquivoAudio = (urlOrigem) => {
+            try {
+                const parsed = new URL(urlOrigem, window.location.href);
+                const ultimoSegmento = parsed.pathname.split('/').filter(Boolean).pop() || 'audio.mp3';
+                const limpo = decodeURIComponent(ultimoSegmento).replace(/[\\/:*?"<>|]/g, '_');
+                return /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(limpo) ? limpo : `${limpo}.mp3`;
+            } catch (_) {
+                return 'audio.mp3';
+            }
+        };
 
         const mostrarAvisoCurto = (msg) => {
             if (!avisoStatus) return;
@@ -868,7 +885,7 @@ function ativarPlayersDeAudio(container) {
             btnToggleAvancado.onclick = () => {
                 painelAberto = !painelAberto;
                 btnToggleAvancado.setAttribute('aria-expanded', String(painelAberto));
-                painelAvancado.style.maxHeight = painelAberto ? '320px' : '0px';
+                painelAvancado.style.maxHeight = painelAberto ? '360px' : '0px';
                 painelAvancado.style.opacity = painelAberto ? '1' : '0';
                 if (setaAvancado) {
                     setaAvancado.style.transform = painelAberto ? 'rotate(180deg)' : 'rotate(0deg)';
@@ -913,37 +930,13 @@ function ativarPlayersDeAudio(container) {
             atualizarBotoes();
         });
 
-        btnLento.onclick = () => {
-            taxa = Math.max(minVel, Number((taxa - passoVel).toFixed(2)));
-            motor.setTempo(taxa);
-            atualizarBotoes();
-        };
-        btnRapido.onclick = () => {
-            taxa = Math.min(maxVel, Number((taxa + passoVel).toFixed(2)));
-            motor.setTempo(taxa);
-            atualizarBotoes();
-        };
-        btnNormalVel.onclick = () => {
-            taxa = 1.0;
-            motor.setTempo(taxa);
-            atualizarBotoes();
-        };
+        btnLento.onclick = () => { taxa = Math.max(minVel, Number((taxa - passoVel).toFixed(2))); motor.setTempo(taxa); atualizarBotoes(); };
+        btnRapido.onclick = () => { taxa = Math.min(maxVel, Number((taxa + passoVel).toFixed(2))); motor.setTempo(taxa); atualizarBotoes(); };
+        btnNormalVel.onclick = () => { taxa = 1.0; motor.setTempo(taxa); atualizarBotoes(); };
 
-        btnTomMenos.onclick = () => {
-            semitons = Math.max(minTom, semitons - 1);
-            motor.setTom(semitons);
-            atualizarBotoes();
-        };
-        btnTomMais.onclick = () => {
-            semitons = Math.min(maxTom, semitons + 1);
-            motor.setTom(semitons);
-            atualizarBotoes();
-        };
-        btnTomZero.onclick = () => {
-            semitons = 0;
-            motor.setTom(0);
-            atualizarBotoes();
-        };
+        btnTomMenos.onclick = () => { semitons = Math.max(minTom, semitons - 1); motor.setTom(semitons); atualizarBotoes(); };
+        btnTomMais.onclick = () => { semitons = Math.min(maxTom, semitons + 1); motor.setTom(semitons); atualizarBotoes(); };
+        btnTomZero.onclick = () => { semitons = 0; motor.setTom(0); atualizarBotoes(); };
 
         loopInputA.addEventListener('change', () => {
             const raw = loopInputA.value.trim();
@@ -1032,6 +1025,51 @@ function ativarPlayersDeAudio(container) {
                 }
             }
         };
+
+        if (btnDownloadAudio) {
+            btnDownloadAudio.onclick = async () => {
+                if (!url) {
+                    mostrarAvisoCurto('URL de áudio inválida para download.');
+                    return;
+                }
+
+                const nomeArquivo = obterNomeArquivoAudio(url);
+                const rotuloOriginal = btnDownloadAudio.textContent;
+                btnDownloadAudio.textContent = '⏳ Baixando...';
+                btnDownloadAudio.disabled = true;
+
+                try {
+                    if (!blobCache) {
+                        const resp = await fetch(url, { mode: 'cors', credentials: 'omit' });
+                        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                        blobCache = await resp.blob();
+                    }
+
+                    const blobUrl = URL.createObjectURL(blobCache);
+                    const link = document.createElement('a');
+                    link.href = blobUrl;
+                    link.download = nomeArquivo;
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+
+                    setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+                    mostrarAvisoCurto(`Download iniciado: ${nomeArquivo}`);
+                } catch (_) {
+                    const linkFallback = document.createElement('a');
+                    linkFallback.href = url;
+                    linkFallback.download = nomeArquivo;
+                    linkFallback.target = '_blank';
+                    linkFallback.rel = 'noopener noreferrer';
+                    document.body.appendChild(linkFallback);
+                    linkFallback.click();
+                    document.body.removeChild(linkFallback);
+                } finally {
+                    btnDownloadAudio.textContent = rotuloOriginal;
+                    btnDownloadAudio.disabled = false;
+                }
+            };
+        }
 
         if (btnResetTudo) {
             btnResetTudo.onclick = () => {
@@ -1397,14 +1435,66 @@ async function handleSaveToGithub() {
 // BARRA DE ATALHOS DE TAGS NO EDITOR DO ADMIN
 // ============================================================
 const TAGS_EDITOR_ADMIN = [
-    { label: '📝 MD', title: 'Inserir bloco Markdown', insert: '[MD]\n### Título\n\nTexto.\n[/MD]\n', wrapSelection: true },
-    { label: '🎬 Vídeo', title: 'Inserir bloco de vídeo', insert: '[VIDEO]\nhttps://www.youtube.com/watch?v=\n[/VIDEO]\n', wrapSelection: false },
-    { label: '🔊 Áudio', title: 'Inserir bloco de áudio', insert: '[AUDIO]\nhttps://archive.org/download/24105_202611/24105.mp3\n[/AUDIO]\n', wrapSelection: false },
-    { label: '🎼 ABC', title: 'Inserir partitura ABC', insert: '[ABC]\nX:1\nT:Título\nM:4/4\nL:1/4\nK:C\nC D E F |\n[/ABC]\n', wrapSelection: true },
-    { label: '🎸 Cifra', title: 'Inserir cifra', insert: '[CIFRA]\n[C]Exemplo de [G]acorde\n[/CIFRA]\n', wrapSelection: true },
-    { label: '🪕 Violão', title: 'Inserir diagramas', insert: '[VIOLAO]\nC, Am, F, G7\n[/VIOLAO]\n', wrapSelection: true },
-    { label: '🖼️ Imagem', title: 'Inserir imagem', insert: '[IMAGEM]\nminha-foto.jpg\nLegenda\n[/IMAGEM]\n', wrapSelection: true },
-    { label: '📄 PDF', title: 'Inserir PDF', insert: '[PDF]\n1.pdf\nMaterial\n[/PDF]\n', wrapSelection: true }
+    {
+        label: '📝 MD',
+        title: 'Inserir bloco Markdown',
+        insert: '[MD]\n### Título da seção\n\nTexto em **negrito** ou *itálico*.\n[/MD]\n',
+        wrapSelection: true
+    },
+    {
+        label: '🔗 Link',
+        title: 'Inserir bloco de link',
+        insert: '[LINK]\nhttps://exemplo.com | Texto do link\n[/LINK]\n',
+        wrapSelection: true
+    },
+    {
+        label: '🎬 Vídeo',
+        title: 'Inserir bloco de vídeo',
+        insert: '[VIDEO]\nhttps://www.youtube.com/watch?v=\n[/VIDEO]\n',
+        wrapSelection: false
+    },
+    {
+        label: '🔊 Áudio',
+        title: 'Inserir bloco de áudio com controle de andamento e tonalidade',
+        insert: '[AUDIO]\naudio/24107.mp3\n[/AUDIO]\n',
+        wrapSelection: false
+    },
+    {
+        label: '🎼 ABC',
+        title: 'Inserir partitura ABC',
+        insert: '[ABC]\nX:1\nT:Título\nM:4/4\nL:1/4\nK:C\nC D E F |\n[/ABC]\n',
+        wrapSelection: true
+    },
+    {
+        label: '🎸 Cifra',
+        title: 'Inserir cifra com acordes entre colchetes',
+        insert: '[CIFRA]\n[TITULO]Nome da Música[/TITULO]\n[C]Exemplo de letra com [G]acorde\n[/CIFRA]\n',
+        wrapSelection: true
+    },
+    {
+        label: '🪕 Violão',
+        title: 'Inserir diagramas de violão',
+        insert: '[VIOLAO]\nC, Am, F, G7\n[/VIOLAO]\n',
+        wrapSelection: true
+    },
+    {
+        label: '🖼️ Imagem',
+        title: 'Inserir bloco de imagem',
+        insert: '[IMAGEM]\nminha-foto.jpg\nLegenda da imagem\n[/IMAGEM]\n',
+        wrapSelection: true
+    },
+    {
+        label: '📄 PDF',
+        title: 'Inserir bloco de PDF',
+        insert: '[PDF]\n1.pdf\nMaterial em PDF\n[/PDF]\n',
+        wrapSelection: true
+    },
+    {
+        label: '📑 Índice',
+        title: 'Inserir índice com âncoras',
+        insert: '<div class="info-box" id="indice-licao">\n    <strong>Índice:</strong>\n    <ul>\n        <li><a href="#secao-1">Seção 1</a></li>\n        <li><a href="#secao-2">Seção 2</a></li>\n    </ul>\n</div>\n\n<h3 id="secao-1">Seção 1</h3>\n',
+        wrapSelection: false
+    }
 ];
 
 function inserirTagNoTextarea(textarea, tagConfig) {
