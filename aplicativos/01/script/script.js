@@ -608,13 +608,11 @@ function ativarPlayersDeAudio(container) {
         const btnTomZero = box.querySelector('.btn-tom-zero');
         const indicadorTom = box.querySelector('.indicador-tom');
         const indicadorTomTexto = box.querySelector('.indicador-tom-texto');
-        
         const loopInputA = box.querySelector('.loop-input-a');
         const loopInputB = box.querySelector('.loop-input-b');
         const btnLoopSetA = box.querySelector('.btn-loop-set-a');
         const btnLoopSetB = box.querySelector('.btn-loop-set-b');
         const btnLoopToggle = box.querySelector('.btn-loop-toggle');
-        
         const avisoStatus = box.querySelector('.aviso-status');
 
         const audio = document.createElement('audio');
@@ -628,6 +626,7 @@ function ativarPlayersDeAudio(container) {
 
         let taxa = 1.0, semitons = 0;
         let loopA = null, loopB = null, isLooping = false;
+        let arrastando = false;
 
         const fmtSemitons = (s) => (s > 0 ? `+${s} st` : `${s} st`);
         const passoVel = 0.05, minVel = 0.5, maxVel = 2.0, minTom = -12, maxTom = 12;
@@ -647,7 +646,6 @@ function ativarPlayersDeAudio(container) {
             btnLoopToggle.style.background = isLooping ? '#dcfce7' : '#f8fafc';
             btnLoopToggle.style.borderColor = isLooping ? '#059669' : '#cbd5e1';
             btnLoopToggle.style.color = isLooping ? '#059669' : '#0f172a';
-            
             motor.configurarLoop(loopA, loopB, isLooping);
         };
 
@@ -660,6 +658,9 @@ function ativarPlayersDeAudio(container) {
 
         btnStop.onclick = () => { motor.stop(); atualizarBotoes(); };
 
+        // SEEK: só atualiza o label durante o arrasto (sem reconstruir áudio)
+        seek.addEventListener('pointerdown', () => { arrastando = true; });
+        seek.addEventListener('pointerup', () => { arrastando = false; });
         seek.addEventListener('input', () => {
             const pos = parseFloat(seek.value) || 0;
             const dur = motor.getDuracao();
@@ -668,16 +669,17 @@ function ativarPlayersDeAudio(container) {
                 const m = Math.floor(s / 60), r = Math.floor(s % 60);
                 return `${m}:${String(r).padStart(2, '0')}`;
             };
-            if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmt(pos)} / ${fmt(dur)}`;
+            if (tempoLabel) tempoLabel.textContent = `${fmt(pos)} / ${fmt(dur)}`;
         });
-
+        // Ao soltar (change), posiciona de fato
         seek.addEventListener('change', () => {
+            arrastando = false;
             const pos = parseFloat(seek.value) || 0;
             motor.seekTo(pos);
         });
 
-        btnLento.onclick = () => { taxa = Math.max(minVel, taxa - passoVel); motor.setTempo(taxa); atualizarBotoes(); };
-        btnRapido.onclick = () => { taxa = Math.min(maxVel, taxa + passoVel); motor.setTempo(taxa); atualizarBotoes(); };
+        btnLento.onclick = () => { taxa = Math.max(minVel, Number((taxa - passoVel).toFixed(2))); motor.setTempo(taxa); atualizarBotoes(); };
+        btnRapido.onclick = () => { taxa = Math.min(maxVel, Number((taxa + passoVel).toFixed(2))); motor.setTempo(taxa); atualizarBotoes(); };
         btnNormalVel.onclick = () => { taxa = 1.0; motor.setTempo(taxa); atualizarBotoes(); };
 
         btnTomMenos.onclick = () => { semitons = Math.max(minTom, semitons - 1); motor.setTom(semitons); atualizarBotoes(); };
@@ -706,26 +708,28 @@ function ativarPlayersDeAudio(container) {
             }
         });
 
-        btnLoopSetA.onclick = () => {
-            loopA = motor.getPosicao();
-            atualizarUILoop();
-        };
-
-        btnLoopSetB.onclick = () => {
-            loopB = motor.getPosicao();
-            atualizarUILoop();
-        };
+        btnLoopSetA.onclick = () => { loopA = motor.getPosicao(); atualizarUILoop(); };
+        btnLoopSetB.onclick = () => { loopB = motor.getPosicao(); atualizarUILoop(); };
 
         btnLoopToggle.onclick = () => {
             if (loopA === null || loopB === null) {
-                avisoStatus.textContent = 'Defina os pontos A e B (ou digite os segundos) antes de ativar.';
+                avisoStatus.textContent = 'Defina os pontos A e B antes de ativar.';
+                setTimeout(() => { avisoStatus.textContent = ''; }, 2500);
+                return;
+            }
+            if (loopA >= loopB) {
+                avisoStatus.textContent = 'Ponto A deve ser menor que o ponto B.';
                 setTimeout(() => { avisoStatus.textContent = ''; }, 2500);
                 return;
             }
             isLooping = !isLooping;
+            if (isLooping && motor.getPosicao() < loopA) {
+                motor.seekTo(loopA);
+            }
             atualizarUILoop();
         };
 
+        atualizarUILoop();
         setTimeout(() => { motor.preload(); }, 300);
     });
 }
