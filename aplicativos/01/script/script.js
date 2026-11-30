@@ -367,6 +367,11 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     let ctxInicio = 0;
     let rafId = null;
 
+    // Variáveis de Loop
+    let loopInicio = null;
+    let loopFim = null;
+    let loopAtivo = false;
+
     const setAviso = (m) => { if (avisoEl) avisoEl.textContent = m || ''; };
     const getCtx = () => (ctx || (ctx = new AC()));
     const getDuracao = () => (buffer ? buffer.duration : (audioEl.duration || 0));
@@ -384,9 +389,17 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const loopUI = () => {
         if (!tocando) return;
         const dur = getDuracao(), pos = posicaoAtual();
+
+        // LÓGICA DE LOOP: Se atingiu o fim do loop, volta para o início
+        if (loopAtivo && loopFim !== null && loopInicio !== null && pos >= loopFim - 0.15) {
+            seekTo(loopInicio); // seekTo reinicia o requestAnimationFrame automaticamente
+            return; 
+        }
+
         if (ui.seek && dur > 0) { ui.seek.max = String(dur); ui.seek.value = String(pos); }
         if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmtTempo(pos)} / ${fmtTempo(dur)}`;
         if (pos >= dur - 0.05) { parar(); return; }
+        
         rafId = requestAnimationFrame(loopUI);
     };
 
@@ -437,25 +450,23 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
     const tocarDe = async (offset) => {
         const c = getCtx();
         if (c.state === 'suspended') await c.resume();
-        
-        // Limpa o shifter anterior completamente antes de criar um novo
-        destruirShifter();
+        destruirShifter(); // Limpa o anterior apenas no play inicial ou mudança de tom/velocidade
 
         const ST = window.soundtouch;
         if (!ST || typeof ST.PitchShifter !== 'function') {
-            setAviso('soundtouchjs não carregou. Verifique o console.');
+            setAviso('soundtouchjs não carregou.');
             return;
         }
 
         shifter = new ST.PitchShifter(c, buffer, 4096, () => {});
-        
         shifter.pitchSemitones = semitons;
         shifter.tempo = taxa;
         shifter.rate = 1.0;
 
-        // Define a posição de seek antes de conectar e iniciar
-        const pct = (offset / buffer.duration) * 100;
-        shifter.percentagePlayed = pct;
+        const dur = getDuracao();
+        if (dur > 0) {
+            shifter.percentagePlayed = (offset / dur) * 100;
+        }
 
         shifter.connect(c.destination);
 
@@ -481,27 +492,26 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
             if (ui.seek) ui.seek.value = '0'; 
             if (ui.tempoLabel) ui.tempoLabel.textContent = `0:00 / ${fmtTempo(getDuracao())}`;
         },
+        // SEEK ESTÁVEL: Atualiza a porcentagem sem destruir o processador
         async seekTo(pos) {
             const ok = await carregar();
             if (!ok) return;
             const dur = getDuracao();
             const alvo = Math.max(0, Math.min(pos, dur));
             
-            const estavaTocando = tocando;
-            
-            // 1. Pausa e destrói o processador atual para limpar o buffer
-            parar();
-            
-            // 2. Atualiza a posição base
-            offsetInicio = alvo;
-            
-            // 3. Se estava tocando, retoma imediatamente na nova posição
-            if (estavaTocando) {
-                await tocarDe(offsetInicio);
+            if (shifter && dur > 0) {
+                // Atualiza a posição interna do soundtouchjs instantaneamente
+                shifter.percentagePlayed = (alvo / dur) * 100;
+                offsetInicio = alvo;
+                ctxInicio = getCtx().currentTime;
+                
+                if (!tocando) {
+                    if (ui.seek) ui.seek.value = String(alvo);
+                    if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmtTempo(alvo)} / ${fmtTempo(dur)}`;
+                }
             } else {
-                // Se estava pausado, apenas atualiza a UI
+                offsetInicio = alvo;
                 if (ui.seek) ui.seek.value = String(alvo);
-                if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmtTempo(alvo)} / ${fmtTempo(dur)}`;
             }
         },
         setTempo(t) {
@@ -516,6 +526,12 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
             semitons = s;
             if (shifter) shifter.pitchSemitones = semitons;
         },
+        // NOVO: Configuração de Loop
+        configurarLoop(inicio, fim, ativo) {
+            loopInicio = inicio;
+            loopFim = fim;
+            loopAtivo = ativo;
+        },
         async preload() { await carregar(); },
         getDuracao,
         getPosicao: () => posicaoAtual(),
@@ -523,9 +539,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui) {
         limpar() { 
             parar(); 
             try { if (ctx) ctx.close(); } catch (_) {} 
-            ctx = null; 
-            buffer = null; 
-            carregado = false; 
+            ctx = null; buffer = null; carregado = false; 
         }
     };
 }
@@ -542,12 +556,14 @@ function gerarHtmlPlayerAudio(url) {
     return `
     <div class="lesson-audio-box" data-id="${idUnico}" data-url="${urlLimpa}" style="font-family:Arial,sans-serif;max-width:600px;width:100%;box-sizing:border-box;margin:12px 0;padding:14px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a">
         <div class="audio-ui" style="display:flex;flex-direction:column;gap:10px;">
+            <!-- Linha 1: Transporte -->
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <button class="btn-play" style="padding:8px 14px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#2563eb;color:#fff;font-size:13px;font-weight:500">▶ Tocar</button>
                 <button class="btn-stop" style="padding:8px 14px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13px;">⏹ Parar</button>
                 <input type="range" class="seek-bar" min="0" max="100" value="0" step="0.1" style="flex:1;min-width:150px;accent-color:#2563eb">
                 <span class="tempo-label" style="font-size:12px;color:#475569;min-width:90px;text-align:right">0:00 / 0:00</span>
             </div>
+            <!-- Linha 2: Andamento -->
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <button class="btn-lento" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">−</button>
                 <strong class="indicador-vel" style="font-size:14px;min-width:60px;text-align:center;">1.00x</strong>
@@ -555,12 +571,21 @@ function gerarHtmlPlayerAudio(url) {
                 <button class="btn-normal-vel" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">Reset</button>
                 <span style="font-size:13px;color:#475569;margin-left:auto;">Andamento: <strong class="indicador-vel-texto">1.00x</strong></span>
             </div>
+            <!-- Linha 3: Tonalidade -->
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <button class="btn-tom-menos" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">− Tom</button>
                 <strong class="indicador-tom" style="font-size:14px;min-width:60px;text-align:center;">0 st</strong>
                 <button class="btn-tom-mais" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">+ Tom</button>
                 <button class="btn-tom-zero" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;">Reset</button>
                 <span style="font-size:13px;color:#475569;margin-left:auto;">Tonalidade: <strong class="indicador-tom-texto">0 st</strong></span>
+            </div>
+            <!-- Linha 4: LOOP (NOVO) -->
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:8px;border-top:1px solid #e2e8f0;">
+                <button class="btn-loop-a" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;font-size:12px;">🅰 Início</button>
+                <button class="btn-loop-b" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;font-size:12px;">🅱 Fim</button>
+                <button class="btn-loop-toggle" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;font-size:12px;">🔁 Loop: Off</button>
+                <button class="btn-loop-clear" style="padding:6px 10px;cursor:pointer;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;font-size:12px;">🗑️ Limpar</button>
+                <span class="loop-status" style="font-size:12px;color:#059669;margin-left:auto;display:none;">Loop ativo</span>
             </div>
             <div class="aviso-status" style="font-size:11px;color:#dc2626;min-height:14px;"></div>
         </div>
@@ -587,6 +612,14 @@ function ativarPlayersDeAudio(container) {
         const btnTomZero = box.querySelector('.btn-tom-zero');
         const indicadorTom = box.querySelector('.indicador-tom');
         const indicadorTomTexto = box.querySelector('.indicador-tom-texto');
+        
+        // Novos elementos de Loop
+        const btnLoopA = box.querySelector('.btn-loop-a');
+        const btnLoopB = box.querySelector('.btn-loop-b');
+        const btnLoopToggle = box.querySelector('.btn-loop-toggle');
+        const btnLoopClear = box.querySelector('.btn-loop-clear');
+        const loopStatus = box.querySelector('.loop-status');
+        
         const avisoStatus = box.querySelector('.aviso-status');
 
         const audio = document.createElement('audio');
@@ -599,6 +632,8 @@ function ativarPlayersDeAudio(container) {
         const motor = criarMotorTonalidade(audio, avisoStatus, ui);
 
         let taxa = 1.0, semitons = 0;
+        let loopA = null, loopB = null, isLooping = false;
+
         const fmtSemitons = (s) => (s > 0 ? `+${s} st` : `${s} st`);
         const passoVel = 0.05, minVel = 0.5, maxVel = 2.0, minTom = -12, maxTom = 12;
 
@@ -610,6 +645,18 @@ function ativarPlayersDeAudio(container) {
             btnPlay.textContent = motor.estaTocando() ? '⏸ Pausar' : '▶ Tocar';
         };
 
+        const atualizarUILoop = () => {
+            btnLoopA.textContent = loopA !== null ? `🅰 ${motor.fmtTempo ? motor.fmtTempo(loopA) : loopA.toFixed(1)}s` : '🅰 Início';
+            btnLoopB.textContent = loopB !== null ? `🅱 ${motor.fmtTempo ? motor.fmtTempo(loopB) : loopB.toFixed(1)}s` : '🅱 Fim';
+            btnLoopToggle.textContent = isLooping ? '🔁 Loop: ON' : '🔁 Loop: Off';
+            btnLoopToggle.style.background = isLooping ? '#dcfce7' : '#f8fafc';
+            btnLoopToggle.style.borderColor = isLooping ? '#059669' : '#cbd5e1';
+            loopStatus.style.display = (isLooping && loopA !== null && loopB !== null) ? 'block' : 'none';
+            
+            // Envia o estado atualizado para o motor
+            motor.configurarLoop(loopA, loopB, isLooping);
+        };
+
         btnPlay.onclick = async () => {
             if (motor.estaTocando()) { motor.pause(); atualizarBotoes(); return; }
             btnPlay.textContent = '⏳...';
@@ -619,36 +666,26 @@ function ativarPlayersDeAudio(container) {
 
         btnStop.onclick = () => { motor.stop(); atualizarBotoes(); };
 
-                // Lógica de Seek corrigida: separa o arrasto visual da ação de pular o áudio
-        let isDragging = false;
-
-        seek.addEventListener('mousedown', () => { isDragging = true; });
-        seek.addEventListener('touchstart', () => { isDragging = true; });
-
+        // SEEK CORRIGIDO E ESTÁVEL
         seek.addEventListener('input', () => {
-            // Enquanto arrasta, apenas atualiza o texto do tempo visualmente, sem processar áudio
+            // Apenas atualiza o texto visualmente enquanto arrasta
             const pos = parseFloat(seek.value) || 0;
             const dur = motor.getDuracao();
-            
-            // Função auxiliar local para formatar o tempo na UI
             const fmt = (s) => {
                 if (!Number.isFinite(s) || s < 0) s = 0;
                 const m = Math.floor(s / 60), r = Math.floor(s % 60);
                 return `${m}:${String(r).padStart(2, '0')}`;
             };
-            
-            if (ui.tempoLabel) {
-                ui.tempoLabel.textContent = `${fmt(pos)} / ${fmt(dur)}`;
-            }
+            if (ui.tempoLabel) ui.tempoLabel.textContent = `${fmt(pos)} / ${fmt(dur)}`;
         });
 
         seek.addEventListener('change', () => {
-            // Quando solta o mouse/dedo, efetua o seek real
-            isDragging = false;
+            // Ao soltar, executa o seek real no motor (que agora é estável)
             const pos = parseFloat(seek.value) || 0;
             motor.seekTo(pos);
         });
 
+        // Controles de Andamento e Tom
         btnLento.onclick = () => { taxa = Math.max(minVel, taxa - passoVel); motor.setTempo(taxa); atualizarBotoes(); };
         btnRapido.onclick = () => { taxa = Math.min(maxVel, taxa + passoVel); motor.setTempo(taxa); atualizarBotoes(); };
         btnNormalVel.onclick = () => { taxa = 1.0; motor.setTempo(taxa); atualizarBotoes(); };
@@ -656,6 +693,37 @@ function ativarPlayersDeAudio(container) {
         btnTomMenos.onclick = () => { semitons = Math.max(minTom, semitons - 1); motor.setTom(semitons); atualizarBotoes(); };
         btnTomMais.onclick = () => { semitons = Math.min(maxTom, semitons + 1); motor.setTom(semitons); atualizarBotoes(); };
         btnTomZero.onclick = () => { semitons = 0; motor.setTom(0); atualizarBotoes(); };
+
+        // LÓGICA DE LOOP
+        btnLoopA.onclick = () => {
+            loopA = motor.getPosicao();
+            if (loopB !== null && loopA >= loopB) loopB = null; // Reseta B se A passar B
+            atualizarUILoop();
+        };
+
+        btnLoopB.onclick = () => {
+            loopB = motor.getPosicao();
+            if (loopA !== null && loopB <= loopA) loopA = null; // Reseta A se B passar A
+            atualizarUILoop();
+        };
+
+        btnLoopToggle.onclick = () => {
+            if (loopA === null || loopB === null) {
+                avisoStatus.textContent = 'Defina os pontos A e B antes de ativar o loop.';
+                setTimeout(() => { avisoStatus.textContent = ''; }, 2000);
+                return;
+            }
+            isLooping = !isLooping;
+            atualizarUILoop();
+        };
+
+        btnLoopClear.onclick = () => {
+            loopA = null;
+            loopB = null;
+            isLooping = false;
+            atualizarUILoop();
+            avisoStatus.textContent = '';
+        };
 
         setTimeout(() => { motor.preload(); }, 300);
     });
