@@ -350,10 +350,6 @@ async function loadLesson(fileName) {
 }
 
 // ============================================================
-// MÓDULO DE ÁUDIO — SOUNDTOUCHJS 0.1.30
-// ============================================================
-
-// ============================================================
 // MÓDULO DE ÁUDIO — SOUNDTOUCHJS 0.1.30 (SEEK E LOOP ESTÁVEIS)
 // ============================================================
 
@@ -371,6 +367,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
     let ctxTempoInicial = 0;
     let rafId = null;
     let seekEmAndamento = false;
+    let geracaoReproducao = 0;
 
     // Variáveis de Loop
     let loopInicio = null;
@@ -446,6 +443,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
     };
 
     const pausarInterno = () => {
+        geracaoReproducao++;
         if (tocando) {
             offsetBase = posicaoAtual();
         }
@@ -498,14 +496,31 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
         } catch (_) {}
     };
 
+    const criarSubBuffer = (c, origemBuffer, inicioSegundos) => {
+        if (!origemBuffer) return null;
+        const sr = origemBuffer.sampleRate;
+        const frameInicial = Math.max(0, Math.min(Math.floor(inicioSegundos * sr), origemBuffer.length - 1));
+        const totalFrames = origemBuffer.length - frameInicial;
+        if (totalFrames <= 0) return null;
+
+        const sub = c.createBuffer(origemBuffer.numberOfChannels, totalFrames, sr);
+        for (let ch = 0; ch < origemBuffer.numberOfChannels; ch++) {
+            const dadosOrig = origemBuffer.getChannelData(ch);
+            sub.getChannelData(ch).set(dadosOrig.subarray(frameInicial));
+        }
+        return sub;
+    };
+
     const iniciarReproducaoEm = async (segundos) => {
         const ok = await carregar();
         if (!ok || !buffer) return;
 
+        const minhaGeracao = ++geracaoReproducao;
         const c = getCtx();
         if (c.state === 'suspended') {
             await c.resume();
         }
+        if (minhaGeracao !== geracaoReproducao) return;
 
         pararLoopAnimacao();
         destruirShifter();
@@ -524,10 +539,13 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
             return;
         }
 
-        shifter = new ST.PitchShifter(c, buffer, 4096, () => {
-            if (!tocando) return;
+        const bufferTrecho = alvo > 0 ? criarSubBuffer(c, buffer, alvo) : buffer;
+        if (!bufferTrecho) return;
+
+        shifter = new ST.PitchShifter(c, bufferTrecho, 4096, () => {
+            if (minhaGeracao !== geracaoReproducao || !tocando) return;
             const posFim = posicaoAtual();
-            if (loopAtivo && loopInicio !== null && loopFim !== null && posFim >= loopFim - 0.05) {
+            if (loopAtivo && loopInicio !== null && loopFim !== null && loopFim > loopInicio && posFim >= loopFim - 0.1) {
                 iniciarReproducaoEm(loopInicio);
                 return;
             }
@@ -537,11 +555,6 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
         });
 
         aplicarParametrosShifter();
-
-        if (dur > 0) {
-            shifter.percentagePlayed = Math.max(0, Math.min(100, (alvo / dur) * 100));
-        }
-
         shifter.connect(c.destination);
 
         offsetBase = alvo;
@@ -551,7 +564,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
         atualizarUIProgresso(offsetBase);
 
         const tick = () => {
-            if (!tocando) return;
+            if (minhaGeracao !== geracaoReproducao || !tocando) return;
             const pos = posicaoAtual();
             const d = getDuracao();
 
@@ -598,6 +611,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
         },
 
         stop() {
+            geracaoReproducao++;
             pararLoopAnimacao();
             destruirShifter();
             tocando = false;
@@ -613,6 +627,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
             const alvo = clampTempo(pos);
             const estavaTocando = tocando;
 
+            geracaoReproducao++;
             pararLoopAnimacao();
             destruirShifter();
             tocando = false;
@@ -666,6 +681,7 @@ function criarMotorTonalidade(audioEl, avisoEl, ui = {}) {
         estaTocando: () => tocando,
 
         limpar() {
+            geracaoReproducao++;
             pararLoopAnimacao();
             destruirShifter();
             tocando = false;
