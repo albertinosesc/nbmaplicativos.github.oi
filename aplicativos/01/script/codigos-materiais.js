@@ -8,7 +8,12 @@ const CODIGOS_MATERIAIS = {
             "d2": {
                 categoria: "Geral",
                 titulo: "Arquivo de Teste",
-                arquivo: "teste.txt",
-                caminho: "textos/guia-aplicativo.txt"
+                arquivo: "guia-aplicativo.txt",
+                caminho: "tutorials/guia-aplicativo.txt"
+            },
+
+             "d3": {
+                arquivo: "cifra.txt",
+                caminho: "tutorials/cifra.txt"
             }
         };
