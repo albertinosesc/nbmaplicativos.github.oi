@@ -3,7 +3,7 @@ const CODIGOS_MATERIAIS = {
                 categoria: "Buga",
                 titulo: "Buga-Piano",
                 arquivo: "bugapiano.txt",
-                caminho: "tutorials/bugapiano.txt"
+                caminho: "tutorials/casa.txt"
             },
             "d2": {
                 categoria: "Geral",
