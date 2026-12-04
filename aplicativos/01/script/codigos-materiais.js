@@ -5,10 +5,10 @@ const CODIGOS_MATERIAIS = {
                 arquivo: "bugapiano.txt",
                 caminho: "tutorials/bugapiano.txt"
             },
-            "teste": {
+            "d2": {
                 categoria: "Geral",
                 titulo: "Arquivo de Teste",
                 arquivo: "teste.txt",
-                caminho: "textos/teste.txt"
+                caminho: "textos/guia-aplicativo.txt"
             }
         };
