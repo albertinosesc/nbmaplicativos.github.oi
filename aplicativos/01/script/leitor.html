@@ -91,22 +91,18 @@
                 return _fetch(input, init);
             };
 
-            function aguardarLoad() {
-                if (document.readyState === "complete") return Promise.resolve();
-                return new Promise((resolve) => {
-                    window.addEventListener("load", resolve, { once: true });
-                });
-            }
-
-            // Garante que cada caixa de áudio tenha um <audio> funcional e pausando os outros ao tocar
-            function garantirAudioDireto(container) {
-                const root = container || document;
+            function destravarPlayersDiretos(container = document) {
+                const root = container && typeof container.querySelectorAll === "function"
+                    ? container
+                    : document;
                 const boxes = root.querySelectorAll(".lesson-audio-box");
 
                 boxes.forEach((box) => {
                     const url = (box.getAttribute("data-url") || "").trim();
-                    let audio = box.querySelector("audio");
+                    const statusEl = box.querySelector(".aviso-status, .status-audio, [class*='status']");
+                    const btnPlay = box.querySelector(".btn-play");
 
+                    let audio = box.querySelector("audio");
                     if (!audio && url) {
                         audio = document.createElement("audio");
                         audio.src = url;
@@ -119,7 +115,7 @@
                     if (!audio.dataset.pausaExclusiva) {
                         audio.dataset.pausaExclusiva = "1";
                         audio.addEventListener("play", () => {
-                            root.querySelectorAll("audio").forEach((outro) => {
+                            document.querySelectorAll("audio").forEach((outro) => {
                                 if (outro !== audio && !outro.paused) {
                                     outro.pause();
                                 }
@@ -127,27 +123,69 @@
                         });
                     }
 
-                    const btnPlay = box.querySelector(".btn-play");
-                    if (btnPlay && !btnPlay.dataset.fallbackLigado) {
-                        btnPlay.dataset.fallbackLigado = "1";
-                        btnPlay.addEventListener("click", () => {
-                            setTimeout(() => {
-                                // Se o motor travou em "⏳..." ou não iniciou o áudio, toca direto pelo <audio>
-                                if (btnPlay.textContent.includes("⏳") || audio.paused) {
-                                    root.querySelectorAll("audio").forEach((outro) => {
-                                        if (outro !== audio && !outro.paused) outro.pause();
-                                    });
-                                    audio.muted = false;
-                                    audio.volume = 1;
-                                    audio.play().then(() => {
-                                        btnPlay.textContent = "⏸ Pausar";
-                                    }).catch((err) => {
-                                        console.warn("Erro ao tocar MP3 direto:", err);
-                                    });
-                                }
-                            }, 250);
+                    const ativarModoDireto = async (e) => {
+                        if (e) {
+                            e.preventDefault();
+                            e.stopImmediatePropagation();
+                        }
+
+                        document.querySelectorAll("audio").forEach((outro) => {
+                            if (outro !== audio && !outro.paused) {
+                                outro.pause();
+                            }
                         });
+
+                        if (!audio.src && url) audio.src = url;
+                        audio.muted = false;
+                        audio.volume = 1;
+
+                        if (!audio.paused) {
+                            audio.pause();
+                            if (btnPlay) btnPlay.textContent = "▶ Tocar";
+                            return;
+                        }
+
+                        try {
+                            await audio.play();
+                            if (btnPlay) btnPlay.textContent = "⏸ Pausar";
+                            if (statusEl) statusEl.textContent = "";
+                        } catch (err) {
+                            console.warn("Falha ao tocar áudio direto:", err);
+                            if (statusEl) statusEl.textContent = "Falha ao tocar MP3";
+                        }
+                    };
+
+                    if (btnPlay && !btnPlay.dataset.modoDiretoPronto) {
+                        btnPlay.dataset.modoDiretoPronto = "1";
+                        btnPlay.addEventListener("click", (e) => {
+                            // Se estiver preso em "Carregando áudio..." ou "⏳...", assume o controle direto
+                            const textoAtual = (statusEl ? statusEl.textContent : "") + " " + (btnPlay.textContent || "");
+                            if (/carregando|⏳/i.test(textoAtual)) {
+                                ativarModoDireto(e);
+                                return;
+                            }
+
+                            // Se mesmo após o clique do motor continuar travado, força o modo direto
+                            setTimeout(() => {
+                                const depois = (statusEl ? statusEl.textContent : "") + " " + (btnPlay.textContent || "");
+                                if (/carregando|⏳/i.test(depois) && audio.paused) {
+                                    ativarModoDireto(null);
+                                }
+                            }, 600);
+                        }, true);
                     }
+
+                    // Se logo após carregar já ficou travado em "Carregando áudio...", limpa o aviso
+                    if (statusEl && /carregando/i.test(statusEl.textContent)) {
+                        statusEl.textContent = "";
+                    }
+                });
+            }
+
+            function aguardarLoad() {
+                if (document.readyState === "complete") return Promise.resolve();
+                return new Promise((resolve) => {
+                    window.addEventListener("load", resolve, { once: true });
                 });
             }
 
@@ -186,8 +224,10 @@
                     if (typeof window.ativarPlayersDeAudio === "function") {
                         window.ativarPlayersDeAudio(destino);
                     }
-                    garantirAudioDireto(destino);
-                    setTimeout(() => garantirAudioDireto(destino), 500);
+
+                    destravarPlayersDiretos(destino);
+                    setTimeout(() => destravarPlayersDiretos(destino), 400);
+                    setTimeout(() => destravarPlayersDiretos(destino), 1200);
                 } catch (_) {
                     destino.innerHTML = "<p>Erro ao abrir o arquivo.</p>";
                 }
