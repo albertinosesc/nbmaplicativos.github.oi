@@ -78,78 +78,120 @@
     <script src="script.js?v=5"></script>
 
     <script>
-        const _fetch = window.fetch.bind(window);
-        window.fetch = (input, init) => {
-            const url = typeof input === "string" ? input : (input && input.url) || "";
-            if (url.includes("index.json")) {
-                return Promise.resolve(new Response("[]", {
-                    status: 200,
-                    headers: { "Content-Type": "application/json" }
-                }));
-            }
-            return _fetch(input, init);
-        };
+        (function () {
+            const _fetch = window.fetch.bind(window);
+            window.fetch = (input, init) => {
+                const url = typeof input === "string" ? input : (input && input.url) || "";
+                if (url.includes("index.json")) {
+                    return Promise.resolve(new Response("[]", {
+                        status: 200,
+                        headers: { "Content-Type": "application/json" }
+                    }));
+                }
+                return _fetch(input, init);
+            };
 
-        function configurarExclusividadeAudios(container = document) {
-            container.querySelectorAll("audio").forEach((audioEl) => {
-                if (audioEl.dataset.exclusivoPronto === "1") return;
-                audioEl.dataset.exclusivoPronto = "1";
-                audioEl.addEventListener("play", () => {
-                    document.querySelectorAll("audio").forEach((outro) => {
-                        if (outro !== audioEl && !outro.paused) {
-                            outro.pause();
-                        }
-                    });
+            function aguardarLoad() {
+                if (document.readyState === "complete") return Promise.resolve();
+                return new Promise((resolve) => {
+                    window.addEventListener("load", resolve, { once: true });
                 });
-            });
-        }
-
-        function ativarPlayersDeAudio(container = document) {
-            configurarExclusividadeAudios(container);
-        }
-
-        function aguardarLoad() {
-            if (document.readyState === "complete") return Promise.resolve();
-            return new Promise((resolve) => {
-                window.addEventListener("load", resolve, { once: true });
-            });
-        }
-
-        (async () => {
-            const params = new URLSearchParams(window.location.search);
-            const arquivo = (params.get("arquivo") || "").trim();
-            const destino = document.getElementById("lesson-content");
-
-            if (!arquivo) {
-                destino.innerHTML = "<p>Nenhum arquivo informado.</p>";
-                return;
             }
 
-            try {
-                const resp = await fetch(arquivo, { cache: "no-store" });
-                if (!resp.ok) {
-                    destino.innerHTML = "<p>Não foi possível carregar o arquivo.</p>";
+            // Garante que cada caixa de áudio tenha um <audio> funcional e pausando os outros ao tocar
+            function garantirAudioDireto(container) {
+                const root = container || document;
+                const boxes = root.querySelectorAll(".lesson-audio-box");
+
+                boxes.forEach((box) => {
+                    const url = (box.getAttribute("data-url") || "").trim();
+                    let audio = box.querySelector("audio");
+
+                    if (!audio && url) {
+                        audio = document.createElement("audio");
+                        audio.src = url;
+                        audio.preload = "auto";
+                        box.appendChild(audio);
+                    }
+
+                    if (!audio) return;
+
+                    if (!audio.dataset.pausaExclusiva) {
+                        audio.dataset.pausaExclusiva = "1";
+                        audio.addEventListener("play", () => {
+                            root.querySelectorAll("audio").forEach((outro) => {
+                                if (outro !== audio && !outro.paused) {
+                                    outro.pause();
+                                }
+                            });
+                        });
+                    }
+
+                    const btnPlay = box.querySelector(".btn-play");
+                    if (btnPlay && !btnPlay.dataset.fallbackLigado) {
+                        btnPlay.dataset.fallbackLigado = "1";
+                        btnPlay.addEventListener("click", () => {
+                            setTimeout(() => {
+                                // Se o motor travou em "⏳..." ou não iniciou o áudio, toca direto pelo <audio>
+                                if (btnPlay.textContent.includes("⏳") || audio.paused) {
+                                    root.querySelectorAll("audio").forEach((outro) => {
+                                        if (outro !== audio && !outro.paused) outro.pause();
+                                    });
+                                    audio.muted = false;
+                                    audio.volume = 1;
+                                    audio.play().then(() => {
+                                        btnPlay.textContent = "⏸ Pausar";
+                                    }).catch((err) => {
+                                        console.warn("Erro ao tocar MP3 direto:", err);
+                                    });
+                                }
+                            }, 250);
+                        });
+                    }
+                });
+            }
+
+            (async () => {
+                const params = new URLSearchParams(window.location.search);
+                const arquivo = (params.get("arquivo") || "").trim();
+                const destino = document.getElementById("lesson-content");
+
+                if (!destino) return;
+
+                if (!arquivo) {
+                    destino.innerHTML = "<p>Nenhum arquivo informado.</p>";
                     return;
                 }
 
-                const texto = await resp.text();
-                await aguardarLoad();
+                try {
+                    const resp = await fetch(arquivo, { cache: "no-store" });
+                    if (!resp.ok) {
+                        destino.innerHTML = "<p>Não foi possível carregar o arquivo.</p>";
+                        return;
+                    }
 
-                if (typeof window.renderLesson === "function") {
-                    window.renderLesson(texto);
-                } else if (typeof window.renderLessonIntoContainer === "function") {
-                    window.renderLessonIntoContainer(texto, destino, "lesson-abc");
-                } else if (typeof marked !== "undefined") {
-                    destino.innerHTML = marked.parse(texto);
-                } else {
-                    destino.textContent = texto;
+                    const texto = await resp.text();
+                    await aguardarLoad();
+
+                    if (typeof window.renderLesson === "function") {
+                        window.renderLesson(texto);
+                    } else if (typeof window.renderLessonIntoContainer === "function") {
+                        window.renderLessonIntoContainer(texto, destino, "lesson-abc");
+                    } else if (typeof marked !== "undefined") {
+                        destino.innerHTML = marked.parse(texto);
+                    } else {
+                        destino.textContent = texto;
+                    }
+
+                    if (typeof window.ativarPlayersDeAudio === "function") {
+                        window.ativarPlayersDeAudio(destino);
+                    }
+                    garantirAudioDireto(destino);
+                    setTimeout(() => garantirAudioDireto(destino), 500);
+                } catch (_) {
+                    destino.innerHTML = "<p>Erro ao abrir o arquivo.</p>";
                 }
-
-                configurarExclusividadeAudios(destino);
-                setTimeout(() => configurarExclusividadeAudios(destino), 600);
-            } catch (_) {
-                destino.innerHTML = "<p>Erro ao abrir o arquivo.</p>";
-            }
+            })();
         })();
     </script>
 </body>
