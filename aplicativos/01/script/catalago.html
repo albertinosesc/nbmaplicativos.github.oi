@@ -1,0 +1,1018 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Catálogo Pedagógico Musical — Banco de Conteúdos</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @media print {
+      .no-print { display: none !important; }
+      body { background: white !important; }
+      .card-shadow { box-shadow: none !important; border: 1px solid #cbd5e1 !important; }
+    }
+    .select-cat {
+      font-size: 0.75rem;
+      padding: 3px 8px;
+      border-radius: 9999px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      cursor: pointer;
+      outline: none;
+    }
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans min-h-screen">
+
+  <!-- Cabeçalho -->
+  <header class="bg-slate-900 text-white py-5 px-6 shadow-md">
+    <div class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight">Catálogo Pedagógico Musical</h1>
+        <p class="text-slate-300 text-sm mt-0.5">Mapeamento de conteúdos, edição de páginas, categorias e sincronização com GitHub</p>
+      </div>
+      <div class="flex flex-wrap gap-2 no-print">
+        <button onclick="toggleImportModal()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-3.5 py-2 rounded-lg transition cursor-pointer">
+          + Importar Livro
+        </button>
+        <button onclick="toggleGithubModal()" class="bg-slate-700 hover:bg-slate-600 text-white text-sm font-medium px-3.5 py-2 rounded-lg transition cursor-pointer flex items-center gap-1.5">
+          <span>Config. GitHub</span>
+          <span id="ghBadge" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        </button>
+        <button onclick="carregarDoGitHub(true)" class="bg-sky-700 hover:bg-sky-600 text-white text-sm font-medium px-3.5 py-2 rounded-lg transition cursor-pointer">
+          Sincronizar GitHub
+        </button>
+        <button onclick="salvarNoGitHub()" id="btnSalvarGh" class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium px-3.5 py-2 rounded-lg transition cursor-pointer">
+          Salvar no GitHub
+        </button>
+        <button onclick="exportJSON()" class="bg-slate-700 hover:bg-slate-600 text-white text-sm font-medium px-3.5 py-2 rounded-lg transition cursor-pointer" title="Baixar backup JSON local">
+          Exportar JSON
+        </button>
+        <label class="bg-slate-700 hover:bg-slate-600 text-white text-sm font-medium px-3.5 py-2 rounded-lg transition cursor-pointer" title="Carregar backup JSON local">
+          Carregar JSON
+          <input type="file" id="importJsonFile" accept=".json" class="hidden" onchange="importJSONFile(event)" />
+        </label>
+        <button onclick="window.print()" class="bg-slate-700 hover:bg-slate-600 text-white text-sm font-medium px-3.5 py-2 rounded-lg transition cursor-pointer">
+          Imprimir
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Barra de Status de Sincronização -->
+  <div id="statusBanner" class="hidden bg-slate-800 text-slate-100 text-xs py-2 px-6 border-t border-slate-700 no-print">
+    <div class="max-w-7xl mx-auto flex justify-between items-center">
+      <span id="statusBannerText">Pronto.</span>
+      <button onclick="document.getElementById('statusBanner').classList.add('hidden')" class="text-slate-400 hover:text-white">&times;</button>
+    </div>
+  </div>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+
+    <!-- Painel de Estatísticas -->
+    <section class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 card-shadow">
+        <p class="text-xs uppercase tracking-wider text-slate-500 font-semibold">Livros Cadastrados</p>
+        <p id="statLivros" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+      </div>
+      <div class="bg-white p-4 rounded-xl border border-slate-200 card-shadow">
+        <p class="text-xs uppercase tracking-wider text-slate-500 font-semibold">Total de Tópicos</p>
+        <p id="statTotal" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+      </div>
+      <div class="bg-white p-4 rounded-xl border border-slate-200 card-shadow">
+        <p class="text-xs uppercase tracking-wider text-slate-500 font-semibold">Resultados Filtrados</p>
+        <p id="statFiltrados" class="text-2xl font-bold text-indigo-600 mt-1">0</p>
+      </div>
+      <div class="bg-white p-4 rounded-xl border border-slate-200 card-shadow">
+        <p class="text-xs uppercase tracking-wider text-slate-500 font-semibold">Categorias Ativas</p>
+        <p id="statCategorias" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+      </div>
+    </section>
+
+    <!-- Barra de Busca e Filtros -->
+    <section class="bg-white p-5 rounded-xl border border-slate-200 card-shadow mb-6 no-print">
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+        <div class="md:col-span-5">
+          <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Buscar Conteúdo / Nota / Acorde</label>
+          <input
+            type="text"
+            id="searchInput"
+            oninput="renderTable()"
+            placeholder="Ex: Semínima, G7, Cluster, Clave de fá, C3..."
+            class="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+        </div>
+        <div class="md:col-span-4">
+          <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Filtrar por Livro / Método</label>
+          <select id="filterLivro" onchange="renderTable()" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="">Todos os Livros</option>
+          </select>
+        </div>
+        <div class="md:col-span-3">
+          <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Categoria Pedagógica</label>
+          <select id="filterCategoria" onchange="renderTable()" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="">Todas as Categorias</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Abas de Visualização e Ações Rápidas -->
+      <div class="flex flex-wrap items-center justify-between gap-3 mt-4 pt-4 border-t border-slate-100">
+        <div class="flex gap-2">
+          <button id="btnViewLista" onclick="setViewMode('lista')" class="px-3.5 py-1.5 rounded-lg text-sm font-medium bg-indigo-600 text-white cursor-pointer">
+            Visão Unificada (Tabela)
+          </button>
+          <button id="btnViewAgrupado" onclick="setViewMode('agrupado')" class="px-3.5 py-1.5 rounded-lg text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer">
+            Agrupado por Livro
+          </button>
+        </div>
+        <div class="flex flex-wrap items-center gap-4">
+          <button onclick="adicionarItemManual()" class="text-xs text-emerald-700 hover:text-emerald-900 font-semibold cursor-pointer">
+            + Novo Tópico Avulso
+          </button>
+          <button onclick="addNovaCategoriaGlobal()" class="text-xs text-indigo-600 hover:text-indigo-800 font-semibold cursor-pointer">
+            + Nova Categoria
+          </button>
+          <button onclick="resetFilters()" class="text-xs text-slate-500 hover:text-slate-800 underline cursor-pointer">
+            Limpar filtros
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Área de Resultados -->
+    <section id="resultsContainer"></section>
+
+  </main>
+
+  <!-- Modal de Configuração do GitHub -->
+  <div id="githubModal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center p-4 z-50 no-print">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl">
+      <div class="flex justify-between items-center border-b border-slate-200 pb-3 mb-4">
+        <h2 class="text-lg font-bold text-slate-900">Configuração de Sincronização GitHub</h2>
+        <button onclick="toggleGithubModal()" class="text-slate-400 hover:text-slate-700 text-xl font-bold cursor-pointer">&times;</button>
+      </div>
+
+      <div class="space-y-3 text-sm">
+        <p class="text-xs text-slate-500 bg-slate-50 p-3 rounded-lg border border-slate-200">
+          As credenciais ficam salvas apenas no <strong>localStorage</strong> deste navegador. Use um <em>Fine-grained Personal Access Token</em> com permissão de leitura e escrita em <strong>Contents</strong> apenas para o repositório escolhido.
+        </p>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Usuário / Owner</label>
+            <input type="text" id="ghOwner" placeholder="ex: albertinosesc" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Repositório</label>
+            <input type="text" id="ghRepo" placeholder="ex: nbmaplicativos.github.oi" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3">
+          <div class="col-span-2">
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Caminho do Arquivo JSON</label>
+            <input type="text" id="ghPath" placeholder="dados/catalogo_pedagogico.json" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Branch</label>
+            <input type="text" id="ghBranch" placeholder="main" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Personal Access Token (GitHub)</label>
+          <input type="password" id="ghToken" placeholder="github_pat_..." class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono" />
+        </div>
+
+        <label class="flex items-center gap-2 text-xs text-slate-700 pt-1 cursor-pointer">
+          <input type="checkbox" id="ghAutoLoad" class="rounded border-slate-300" />
+          Carregar automaticamente do GitHub ao abrir a página
+        </label>
+
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+          <button onclick="toggleGithubModal()" class="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">Cancelar</button>
+          <button onclick="salvarConfigGithub()" class="px-4 py-2 text-sm bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-lg cursor-pointer">
+            Salvar Configuração
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal de Importação de Texto Bruto -->
+  <div id="importModal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center p-4 z-50 no-print">
+    <div class="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl">
+      <div class="flex justify-between items-center border-b border-slate-200 pb-3 mb-4">
+        <h2 class="text-lg font-bold text-slate-900">Importar Lista de Conteúdos de Livro</h2>
+        <button onclick="toggleImportModal()" class="text-slate-400 hover:text-slate-700 text-xl font-bold cursor-pointer">&times;</button>
+      </div>
+
+      <div class="space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Nome do Livro / Método</label>
+            <input type="text" id="newBookTitle" placeholder="Ex: Bastien Piano Basics - Level 1" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Categoria Padrão do Lote</label>
+            <select id="importDefaultCategory" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+              <option value="AUTO">Detecção Automática (Inteligente)</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <div class="flex justify-between items-center mb-1">
+            <label class="block text-xs font-semibold text-slate-700 uppercase">Cole a lista numerada</label>
+            <span class="text-[11px] text-slate-500">Use <strong>| Categoria</strong> no fim da linha para definir manualmente</span>
+          </div>
+          <textarea id="newBookRawList" rows="10" placeholder="1. Postura ao piano&#10;2. Semínima. pg10 | Ritmo & Compasso&#10;3. Acorde: C - Fundamental. pg15" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono"></textarea>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button onclick="toggleImportModal()" class="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">Cancelar</button>
+          <button onclick="processRawImport()" class="px-4 py-2 text-sm bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg cursor-pointer">
+            Converter e Adicionar ao Banco
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal de Edição Completa do Tópico -->
+  <div id="editItemModal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center p-4 z-50 no-print">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl">
+      <div class="flex justify-between items-center border-b border-slate-200 pb-3 mb-4">
+        <h2 class="text-lg font-bold text-slate-900">Editar Tópico Catalogado</h2>
+        <button onclick="toggleEditModal()" class="text-slate-400 hover:text-slate-700 text-xl font-bold cursor-pointer">&times;</button>
+      </div>
+
+      <input type="hidden" id="editItemId" />
+      <div class="space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Livro / Método</label>
+          <input type="text" id="editItemLivro" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Conteúdo / Tópico</label>
+          <input type="text" id="editItemTopico" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Ordem (#)</label>
+            <input type="number" id="editItemOrdem" min="1" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Página (pg)</label>
+            <input type="number" id="editItemPagina" min="1" placeholder="Opcional" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Categoria</label>
+            <select id="editItemCategoria" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"></select>
+          </div>
+        </div>
+
+        <div class="flex justify-between items-center pt-3 border-t border-slate-100">
+          <button onclick="excluirItemModal()" class="px-3 py-2 text-xs text-rose-600 hover:bg-rose-50 rounded-lg font-semibold cursor-pointer">
+            Excluir Tópico
+          </button>
+          <div class="flex gap-2">
+            <button onclick="toggleEditModal()" class="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">Cancelar</button>
+            <button onclick="salvarEdicaoModal()" class="px-4 py-2 text-sm bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-lg cursor-pointer">
+              Salvar Alterações
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const categoriasBase = [
+      'Harmonia & Acordes',
+      'Intervalos',
+      'Ritmo & Compasso',
+      'Leitura & Altura',
+      'Técnica & Articulação',
+      'Expressão & Estrutura',
+      'Geral'
+    ];
+
+    let listaCategorias = JSON.parse(localStorage.getItem('catalogo_categorias_v3')) || [...categoriasBase];
+
+    function salvarCategorias() {
+      localStorage.setItem('catalogo_categorias_v3', JSON.stringify(listaCategorias));
+    }
+
+    function inferirCategoria(texto) {
+      const t = texto.toLowerCase();
+      if (t.includes('acorde') || t.includes('cluster') || t.includes('tríade')) return 'Harmonia & Acordes';
+      if (t.includes('intervalo')) return 'Intervalos';
+      if (t.includes('semínima') || t.includes('mínima') || t.includes('semibreve') || t.includes('colcheia') || t.includes('pausa') || t.includes('compasso') || t.includes('duína') || t.includes('pontuada')) return 'Ritmo & Compasso';
+      if (t.includes('clave') || t.includes('pentagrama') || t.includes('pauta') || t.includes('nota') || t.includes('sustenido') || t.includes('bemol') || t.includes('bequadro') || t.includes('teclas pretas')) return 'Leitura & Altura';
+      if (t.includes('postura') || t.includes('posição') || t.includes('dedos') || t.includes('mão') || t.includes('pentacorde') || t.includes('pedal') || t.includes('staccato') || t.includes('ligadura') || t.includes('slur') || t.includes('tie')) return 'Técnica & Articulação';
+      if (t.includes('dinâmica') || t.includes('ritornelo') || t.includes('barra') || t.includes('fermata') || t.includes('d.c.') || t.includes('acento')) return 'Expressão & Estrutura';
+      return 'Geral';
+    }
+
+    const corCategoria = {
+      'Harmonia & Acordes': 'bg-purple-100 text-purple-800 border-purple-200',
+      'Intervalos': 'bg-amber-100 text-amber-800 border-amber-200',
+      'Ritmo & Compasso': 'bg-sky-100 text-sky-800 border-sky-200',
+      'Leitura & Altura': 'bg-emerald-100 text-emerald-800 border-emerald-200',
+      'Técnica & Articulação': 'bg-rose-100 text-rose-800 border-rose-200',
+      'Expressão & Estrutura': 'bg-indigo-100 text-indigo-800 border-indigo-200',
+      'Geral': 'bg-slate-100 text-slate-700 border-slate-200'
+    };
+
+    function getEstiloCategoria(cat) {
+      return corCategoria[cat] || 'bg-teal-100 text-teal-800 border-teal-200';
+    }
+
+    const dadosIniciais = [
+      ...[
+        "Postura ao piano", "Posição das mãos", "Numeração dos Dedos", "Semínima", "Pausa da semínima",
+        "Grupo de duas teclas pretas", "Grupo de três teclas pretas", "Barra final", "Mínima", "Pausa da mínima",
+        "Notas musicais", "Mínima pontuada", "Grupo de Notas (CDE)", "Semibreve", "Grupo de Notas (FGAB)",
+        "Pentagrama", "Clave de sol", "Pentacorde C, clave de sol", "Clave de fá", "Pentacorde C, clave de fá",
+        "Pausa da semibreve", "Ritornelo", "Intervalo Harmônico: 2ª e 3ª", "Intervalo Harmônico: 4ª e 5ª",
+        "Middle C position (ME: FGABC)", "Nota simultânea", "Acorde: C - Fundamental", "Acorde: G7 – ME_1N",
+        "Acorde: G7 - MD_1N", "Ligadura: Slurs e Ties", "Nota A2 – Clave de Fá", "Acorde: F – 2N",
+        "Nota A3 – Clave de Sol", "Posição em G: ME – MD", "Nota A#3, C#4 – Clave de Sol", "Sustenidos",
+        "Acorde: G - Fundamental (ME)", "Acorde: D7 – ME_1N", "Acorde: G - Fundamental (MD)", "Acorde: D7 – MD_1N",
+        "Acorde quebrado e acorde em bloco", "Pedal", "Nota E3 – Clave de Fá", "Acorde: C – 2N (ME)",
+        "Nota E4 – Clave de sol", "Acorde: C – 2N (MD)", "Bemol", "Fermata", "Colcheias", "D.C. al fine",
+        "Semínima pontuada", "Intervalo Harmônico: 6ª", "Staccato", "Intervalo Harmônico: 7ª e 8ª"
+      ].map((topico, idx) => ({
+        id: 'ppn_' + (idx + 1),
+        livro: "Play Piano Now! Book 1",
+        ordem: idx + 1,
+        pagina: null,
+        topico,
+        categoria: inferirCategoria(topico)
+      })),
+
+      ...[
+        "Mão Esquerda (ME) e Mão Direita (MD)", "Numeração dos dedos", "Grupo de 2 teclas pretas",
+        "Grupo de 3 teclas pretas", "Semínima", "Barra de Compasso", "Barra final", "Mínima",
+        "Semibreve", "Dinâmica (p, f)", "Ritornelo", "Notas musicais", "Signo de Compasso 4/4",
+        "Dinâmica (mf)", "Posição C", "Signo de Compasso 3/4", "Pentagrama", "Clave de fá",
+        "Notas: (C2 a G2)", "Clave de sol", "Notas: (C3 a G3)", "Pauta dupla"
+      ].map((topico, idx) => ({
+        id: 'alfA_' + (idx + 1),
+        livro: "Alfred's Prep Course - Level A (Theory Book)",
+        ordem: idx + 1,
+        pagina: null,
+        topico,
+        categoria: inferirCategoria(topico)
+      })),
+
+      ...[
+        "Ligadura: Slur", "Ligadura: Tie", "Intervalo Harmônico: 2ª e 3ª", "Intervalo Harmônico: 4ª",
+        "Intervalo Harmônico: 5ª", "Posição G", "Sustenido", "Bemol"
+      ].map((topico, idx) => ({
+        id: 'alfB_' + (idx + 1),
+        livro: "Alfred's Prep Course - Level B (Technic Book)",
+        ordem: idx + 1,
+        pagina: null,
+        topico,
+        categoria: inferirCategoria(topico)
+      })),
+
+      ...[
+        ["Semínima, duína de colcheias", 10], ["Mínima pontuada", 11], ["Semibreve", 11],
+        ["Notas (CDE)", 12], ["Notas (FGAB)", 14], ["Bemol", 14], ["Posição G", 15],
+        ["Pentagrama", 15], ["Notas Clave de sol: (C3D3)", 17], ["Intervalo Harmônico: 2ª", 18],
+        ["Clave de sol", 19], ["Clave de fá", 19], ["Barra Final", 19], ["Notas Clave de fá: (C3)", 20],
+        ["Notas Clave de sol: (E3)", 23], ["Acorde Cluster: Notas Clave de sol: (C3,D3,E3)", 24],
+        ["Notas Clave de sol: (Eb3)", 25], ["Signo de compasso: 4/4", 26], ["Notas Clave de sol: (F3)", 29],
+        ["Ligadura tie", 31], ["Sustenido", 35], ["Notas Clave de sol: (G3)", 36],
+        ["Notas Clave de sol: (F#3)", 36], ["Intervalo Harmônico: 3ª", 37], ["Pedal", 38],
+        ["Intervalo Harmônico: 4ª", 39], ["D.C. al Fine", 41], ["Notas Clave de fá: (B2)", 46],
+        ["Notas Clave de fá: (A2)", 49], ["Notas Clave de fá: (Bb2)", 53], ["Notas Clave de sol: (C#3)", 59],
+        ["Bequadro", 60], ["Fermata", 60], ["Notas Clave de fá: (G2)", 61], ["Staccato", 65],
+        ["Notas Clave de fá: (F2)", 78], ["Notas Clave de fá: (Ab2)", 84], ["Notas Clave de fá: (F#2)", 86],
+        ["Pausa semínima", 108], ["Pausa mínima", 108], ["Pausa semibreve", 108],
+        ["Acento", 110], ["Semínima pontuada", 119], ["Colcheia", 119]
+      ].map(([topico, pagina], idx) => ({
+        id: 'mc1_' + (idx + 1),
+        livro: "Level 1 – Mayron Cole Piano Method",
+        ordem: idx + 1,
+        pagina,
+        topico,
+        categoria: inferirCategoria(topico)
+      }))
+    ];
+
+    let bancoDados = JSON.parse(localStorage.getItem('catalogo_pedagogico_v3')) || dadosIniciais;
+    let ghConfig = JSON.parse(localStorage.getItem('catalogo_gh_config_v3')) || {
+      owner: '',
+      repo: '',
+      path: 'dados/catalogo_pedagogico.json',
+      branch: 'main',
+      token: '',
+      autoLoad: false
+    };
+    let viewMode = 'lista';
+
+    function mostrarStatus(msg, tipo = 'info') {
+      const banner = document.getElementById('statusBanner');
+      const text = document.getElementById('statusBannerText');
+      banner.classList.remove('hidden', 'bg-slate-800', 'bg-emerald-800', 'bg-rose-800');
+      if (tipo === 'ok') banner.classList.add('bg-emerald-800');
+      else if (tipo === 'erro') banner.classList.add('bg-rose-800');
+      else banner.classList.add('bg-slate-800');
+      text.textContent = msg;
+    }
+
+    function atualizarIndicadorGh() {
+      const badge = document.getElementById('ghBadge');
+      if (ghConfig.owner && ghConfig.repo && ghConfig.token) {
+        badge.classList.remove('bg-amber-400');
+        badge.classList.add('bg-emerald-400');
+      } else {
+        badge.classList.remove('bg-emerald-400');
+        badge.classList.add('bg-amber-400');
+      }
+    }
+
+    function salvarLocal() {
+      localStorage.setItem('catalogo_pedagogico_v3', JSON.stringify(bancoDados));
+    }
+
+    function popularFiltros() {
+      const livros = [...new Set(bancoDados.map(item => item.livro))];
+      const categoriasUsadas = [...new Set([...listaCategorias, ...bancoDados.map(item => item.categoria)])].sort();
+
+      const selLivro = document.getElementById('filterLivro');
+      const livroAtual = selLivro.value;
+      selLivro.innerHTML = '<option value="">Todos os Livros (' + livros.length + ')</option>' +
+        livros.map(l => `<option value="${l}">${l}</option>`).join('');
+      selLivro.value = livroAtual;
+
+      const selCat = document.getElementById('filterCategoria');
+      const catAtual = selCat.value;
+      selCat.innerHTML = '<option value="">Todas as Categorias</option>' +
+        categoriasUsadas.map(c => `<option value="${c}">${c}</option>`).join('');
+      selCat.value = catAtual;
+
+      const selImportCat = document.getElementById('importDefaultCategory');
+      selImportCat.innerHTML = '<option value="AUTO">Detecção Automática (Inteligente)</option>' +
+        categoriasUsadas.map(c => `<option value="${c}">${c}</option>`).join('');
+
+      document.getElementById('statLivros').textContent = livros.length;
+      document.getElementById('statTotal').textContent = bancoDados.length;
+      document.getElementById('statCategorias').textContent = categoriasUsadas.length;
+    }
+
+    // Atualização rápida de Categoria diretamente na linha
+    function alterarCategoriaItem(itemId, novaCategoria) {
+      const item = bancoDados.find(i => i.id === itemId);
+      if (item) {
+        item.categoria = novaCategoria;
+        salvarLocal();
+        popularFiltros();
+        renderTable();
+      }
+    }
+
+    // Atualização rápida de Página diretamente na linha
+    function alterarPaginaItem(itemId, valorStr) {
+      const item = bancoDados.find(i => i.id === itemId);
+      if (item) {
+        const limpo = valorStr.trim();
+        item.pagina = limpo === '' ? null : parseInt(limpo, 10);
+        if (isNaN(item.pagina)) item.pagina = null;
+        salvarLocal();
+      }
+    }
+
+    function addNovaCategoriaGlobal() {
+      const nova = prompt('Digite o nome da nova categoria pedagógica (ex: Escalas & Arpejos, Dedilhado):');
+      if (!nova || !nova.trim()) return;
+      const nomeLimpo = nova.trim();
+      if (!listaCategorias.includes(nomeLimpo)) {
+        listaCategorias.push(nomeLimpo);
+        salvarCategorias();
+        popularFiltros();
+        renderTable();
+      }
+    }
+
+    function adicionarItemManual() {
+      const livroPadrao = document.getElementById('filterLivro').value || '';
+      document.getElementById('editItemId').value = 'NEW';
+      document.getElementById('editItemLivro').value = livroPadrao;
+      document.getElementById('editItemTopico').value = '';
+      document.getElementById('editItemOrdem').value = livroPadrao
+        ? bancoDados.filter(i => i.livro === livroPadrao).length + 1
+        : 1;
+      document.getElementById('editItemPagina').value = '';
+
+      const todasCats = [...new Set([...listaCategorias, ...bancoDados.map(i => i.categoria)])].sort();
+      const selEditCat = document.getElementById('editItemCategoria');
+      selEditCat.innerHTML = todasCats.map(c => `<option value="${c}">${c}</option>`).join('');
+      selEditCat.value = 'Geral';
+
+      toggleEditModal(true);
+    }
+
+    function abrirModalEdicao(itemId) {
+      const item = bancoDados.find(i => i.id === itemId);
+      if (!item) return;
+
+      document.getElementById('editItemId').value = item.id;
+      document.getElementById('editItemLivro').value = item.livro;
+      document.getElementById('editItemTopico').value = item.topico;
+      document.getElementById('editItemOrdem').value = item.ordem;
+      document.getElementById('editItemPagina').value = item.pagina ?? '';
+
+      const todasCats = [...new Set([...listaCategorias, item.categoria])].sort();
+      const selEditCat = document.getElementById('editItemCategoria');
+      selEditCat.innerHTML = todasCats.map(c => `<option value="${c}">${c}</option>`).join('');
+      selEditCat.value = item.categoria;
+
+      toggleEditModal(true);
+    }
+
+    function toggleEditModal(forceOpen = null) {
+      const modal = document.getElementById('editItemModal');
+      if (forceOpen === true) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      } else {
+        modal.classList.toggle('hidden');
+        modal.classList.toggle('flex');
+      }
+    }
+
+    function salvarEdicaoModal() {
+      const id = document.getElementById('editItemId').value;
+      const livro = document.getElementById('editItemLivro').value.trim();
+      const topico = document.getElementById('editItemTopico').value.trim();
+      const ordem = parseInt(document.getElementById('editItemOrdem').value, 10) || 1;
+      const pgRaw = document.getElementById('editItemPagina').value.trim();
+      const pagina = pgRaw === '' ? null : parseInt(pgRaw, 10);
+      const categoria = document.getElementById('editItemCategoria').value;
+
+      if (!livro || !topico) {
+        alert('Preencha o nome do livro e o conteúdo do tópico.');
+        return;
+      }
+
+      if (id === 'NEW') {
+        bancoDados.push({
+          id: 'man_' + Date.now(),
+          livro,
+          ordem,
+          pagina: isNaN(pagina) ? null : pagina,
+          topico,
+          categoria
+        });
+      } else {
+        const item = bancoDados.find(i => i.id === id);
+        if (item) {
+          item.livro = livro;
+          item.topico = topico;
+          item.ordem = ordem;
+          item.pagina = isNaN(pagina) ? null : pagina;
+          item.categoria = categoria;
+        }
+      }
+
+      salvarLocal();
+      popularFiltros();
+      renderTable();
+      toggleEditModal();
+    }
+
+    function excluirItemModal() {
+      const id = document.getElementById('editItemId').value;
+      if (id === 'NEW') {
+        toggleEditModal();
+        return;
+      }
+      if (!confirm('Deseja realmente remover este tópico do catálogo?')) return;
+      bancoDados = bancoDados.filter(i => i.id !== id);
+      salvarLocal();
+      popularFiltros();
+      renderTable();
+      toggleEditModal();
+    }
+
+    function normalizarTexto(str) {
+      return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    }
+
+    function getFilteredData() {
+      const termo = normalizarTexto(document.getElementById('searchInput').value.trim());
+      const livroFiltro = document.getElementById('filterLivro').value;
+      const catFiltro = document.getElementById('filterCategoria').value;
+
+      return bancoDados.filter(item => {
+        const matchLivro = !livroFiltro || item.livro === livroFiltro;
+        const matchCat = !catFiltro || item.categoria === catFiltro;
+        const matchTexto = !termo ||
+          normalizarTexto(item.topico).includes(termo) ||
+          normalizarTexto(item.livro).includes(termo) ||
+          normalizarTexto(item.categoria).includes(termo) ||
+          (item.pagina && String(item.pagina).includes(termo));
+        return matchLivro && matchCat && matchTexto;
+      });
+    }
+
+    function setViewMode(mode) {
+      viewMode = mode;
+      document.getElementById('btnViewLista').className = mode === 'lista'
+        ? 'px-3.5 py-1.5 rounded-lg text-sm font-medium bg-indigo-600 text-white cursor-pointer'
+        : 'px-3.5 py-1.5 rounded-lg text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer';
+      document.getElementById('btnViewAgrupado').className = mode === 'agrupado'
+        ? 'px-3.5 py-1.5 rounded-lg text-sm font-medium bg-indigo-600 text-white cursor-pointer'
+        : 'px-3.5 py-1.5 rounded-lg text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer';
+      renderTable();
+    }
+
+    function renderSelectCategoria(item) {
+      const todasCats = [...new Set([...listaCategorias, item.categoria])].sort();
+      return `
+        <select
+          onchange="alterarCategoriaItem('${item.id}', this.value)"
+          class="select-cat ${getEstiloCategoria(item.categoria)}"
+          title="Alterar categoria"
+        >
+          ${todasCats.map(c => `<option value="${c}" ${c === item.categoria ? 'selected' : ''}>${c}</option>`).join('')}
+        </select>
+      `;
+    }
+
+    function renderInputPagina(item) {
+      return `
+        <input
+          type="number"
+          min="1"
+          value="${item.pagina ?? ''}"
+          placeholder="—"
+          onchange="alterarPaginaItem('${item.id}', this.value)"
+          title="Editar número da página"
+          class="w-16 text-center font-mono text-xs bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 focus:border-indigo-500 rounded px-1.5 py-1 text-slate-700 outline-none"
+        />
+      `;
+    }
+
+    function renderTable() {
+      const filtrados = getFilteredData();
+      document.getElementById('statFiltrados').textContent = filtrados.length;
+      const container = document.getElementById('resultsContainer');
+
+      if (filtrados.length === 0) {
+        container.innerHTML = `
+          <div class="bg-white p-10 rounded-xl border border-slate-200 text-center text-slate-500">
+            Nenhum conteúdo encontrado para os filtros selecionados.
+          </div>`;
+        return;
+      }
+
+      if (viewMode === 'lista') {
+        container.innerHTML = `
+          <div class="bg-white rounded-xl border border-slate-200 card-shadow overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-slate-100 border-b border-slate-200 text-xs uppercase text-slate-600">
+                    <th class="py-3 px-4 w-14">#</th>
+                    <th class="py-3 px-4">Conteúdo / Tópico</th>
+                    <th class="py-3 px-4">Categoria (Editável)</th>
+                    <th class="py-3 px-4">Livro / Método</th>
+                    <th class="py-3 px-4 w-24 text-center">Página</th>
+                    <th class="py-3 px-3 w-16 text-center no-print">Editar</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 text-sm">
+                  ${filtrados.map(item => `
+                    <tr class="hover:bg-slate-50 transition">
+                      <td class="py-2.5 px-4 font-mono text-xs text-slate-400">${String(item.ordem).padStart(2, '0')}</td>
+                      <td class="py-2.5 px-4 font-medium text-slate-900">${item.topico}</td>
+                      <td class="py-2.5 px-4">${renderSelectCategoria(item)}</td>
+                      <td class="py-2.5 px-4 text-slate-600">${item.livro}</td>
+                      <td class="py-2.5 px-4 text-center">${renderInputPagina(item)}</td>
+                      <td class="py-2.5 px-3 text-center no-print">
+                        <button onclick="abrirModalEdicao('${item.id}')" class="text-slate-400 hover:text-indigo-600 p-1 rounded cursor-pointer" title="Editar texto, ordem, página ou excluir">
+                          &#9998;
+                        </button>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>`;
+      } else {
+        const grupos = {};
+        filtrados.forEach(item => {
+          if (!grupos[item.livro]) grupos[item.livro] = [];
+          grupos[item.livro].push(item);
+        });
+
+        container.innerHTML = `<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">` +
+          Object.entries(grupos).map(([livro, itens]) => `
+            <div class="bg-white rounded-xl border border-slate-200 card-shadow overflow-hidden flex flex-col">
+              <div class="bg-slate-800 text-white px-5 py-3.5 flex justify-between items-center">
+                <h3 class="font-bold text-sm">${livro}</h3>
+                <span class="text-xs bg-slate-700 px-2.5 py-0.5 rounded-full">${itens.length} itens</span>
+              </div>
+              <div class="divide-y divide-slate-100 text-sm max-h-[540px] overflow-y-auto">
+                ${itens.map(item => `
+                  <div class="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50">
+                    <div class="flex items-baseline gap-2 min-w-0">
+                      <span class="font-mono text-xs text-slate-400 shrink-0">${String(item.ordem).padStart(2, '0')}.</span>
+                      <span class="text-slate-800 font-medium truncate" title="${item.topico}">${item.topico}</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      ${renderSelectCategoria(item)}
+                      ${renderInputPagina(item)}
+                      <button onclick="abrirModalEdicao('${item.id}')" class="text-slate-400 hover:text-indigo-600 px-1 cursor-pointer no-print" title="Editar item completo">&#9998;</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `).join('') + `</div>`;
+      }
+    }
+
+    function resetFilters() {
+      document.getElementById('searchInput').value = '';
+      document.getElementById('filterLivro').value = '';
+      document.getElementById('filterCategoria').value = '';
+      renderTable();
+    }
+
+    function toggleImportModal() {
+      const modal = document.getElementById('importModal');
+      modal.classList.toggle('hidden');
+      modal.classList.toggle('flex');
+    }
+
+    function processRawImport() {
+      const livro = document.getElementById('newBookTitle').value.trim();
+      const raw = document.getElementById('newBookRawList').value.trim();
+      const catPadrao = document.getElementById('importDefaultCategory').value;
+
+      if (!livro || !raw) {
+        alert('Preencha o nome do livro e cole a lista de tópicos.');
+        return;
+      }
+
+      const linhas = raw.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+      let ordemAtual = bancoDados.filter(i => i.livro === livro).length;
+
+      linhas.forEach((linha, idx) => {
+        let categoriaManual = null;
+        let partePrincipal = linha;
+
+        if (linha.includes('|')) {
+          const partes = linha.split('|');
+          partePrincipal = partes[0].trim();
+          categoriaManual = partes[1].trim();
+        } else if (linha.includes('::')) {
+          const partes = linha.split('::');
+          partePrincipal = partes[0].trim();
+          categoriaManual = partes[1].trim();
+        }
+
+        let limpo = partePrincipal.replace(/^\d+[\.\-\)]\s*/, '').trim();
+        if (!limpo) return;
+
+        let pagina = null;
+        const matchPg = limpo.match(/[\.\s,-]*pg\.?\s*(\d+)\s*$/i);
+        if (matchPg) {
+          pagina = parseInt(matchPg[1], 10);
+          limpo = limpo.replace(matchPg[0], '').trim();
+        }
+
+        let categoriaFinal = categoriaManual
+          || (catPadrao !== 'AUTO' ? catPadrao : inferirCategoria(limpo));
+
+        if (categoriaManual && !listaCategorias.includes(categoriaManual)) {
+          listaCategorias.push(categoriaManual);
+          salvarCategorias();
+        }
+
+        ordemAtual++;
+        bancoDados.push({
+          id: 'imp_' + Date.now() + '_' + idx,
+          livro,
+          ordem: ordemAtual,
+          pagina,
+          topico: limpo,
+          categoria: categoriaFinal
+        });
+      });
+
+      salvarLocal();
+      popularFiltros();
+      renderTable();
+      document.getElementById('newBookTitle').value = '';
+      document.getElementById('newBookRawList').value = '';
+      toggleImportModal();
+    }
+
+    // --- Integração com GitHub REST API ---
+    function toggleGithubModal() {
+      const modal = document.getElementById('githubModal');
+      if (modal.classList.contains('hidden')) {
+        document.getElementById('ghOwner').value = ghConfig.owner || '';
+        document.getElementById('ghRepo').value = ghConfig.repo || '';
+        document.getElementById('ghPath').value = ghConfig.path || 'dados/catalogo_pedagogico.json';
+        document.getElementById('ghBranch').value = ghConfig.branch || 'main';
+        document.getElementById('ghToken').value = ghConfig.token || '';
+        document.getElementById('ghAutoLoad').checked = !!ghConfig.autoLoad;
+      }
+      modal.classList.toggle('hidden');
+      modal.classList.toggle('flex');
+    }
+
+    function salvarConfigGithub() {
+      ghConfig = {
+        owner: document.getElementById('ghOwner').value.trim(),
+        repo: document.getElementById('ghRepo').value.trim(),
+        path: document.getElementById('ghPath').value.trim() || 'dados/catalogo_pedagogico.json',
+        branch: document.getElementById('ghBranch').value.trim() || 'main',
+        token: document.getElementById('ghToken').value.trim(),
+        autoLoad: document.getElementById('ghAutoLoad').checked
+      };
+      localStorage.setItem('catalogo_gh_config_v3', JSON.stringify(ghConfig));
+      atualizarIndicadorGh();
+      toggleGithubModal();
+      mostrarStatus('Configurações do GitHub salvas no navegador.', 'ok');
+    }
+
+    async function carregarDoGitHub(exibirAlerta = false) {
+      if (!ghConfig.owner || !ghConfig.repo || !ghConfig.path) {
+        if (exibirAlerta) toggleGithubModal();
+        return;
+      }
+
+      mostrarStatus('Buscando catálogo no GitHub...', 'info');
+      const apiUrl = `https://api.github.com/repos/${ghConfig.owner}/${ghConfig.repo}/contents/${ghConfig.path}?ref=${encodeURIComponent(ghConfig.branch || 'main')}`;
+      const headers = { "Accept": "application/vnd.github+json" };
+      if (ghConfig.token) headers["Authorization"] = `Bearer ${ghConfig.token}`;
+
+      try {
+        const resp = await fetch(apiUrl, { headers, cache: "no-store" });
+        if (!resp.ok) throw new Error(`Status ${resp.status}`);
+        const data = await resp.json();
+
+        // Decodifica Base64 -> UTF-8
+        const binary = atob(data.content.replace(/\n/g, ''));
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        const jsonText = new TextDecoder().decode(bytes);
+        const parsed = JSON.parse(jsonText);
+
+        if (Array.isArray(parsed)) {
+          bancoDados = parsed;
+        } else if (parsed && Array.isArray(parsed.itens)) {
+          bancoDados = parsed.itens;
+          if (Array.isArray(parsed.categorias)) {
+            listaCategorias = [...new Set([...listaCategorias, ...parsed.categorias])];
+            salvarCategorias();
+          }
+        }
+
+        salvarLocal();
+        popularFiltros();
+        renderTable();
+        mostrarStatus(`Sincronizado com sucesso do GitHub (${bancoDados.length} tópicos carregados).`, 'ok');
+      } catch (err) {
+        mostrarStatus(`Não foi possível carregar do GitHub: ${err.message}`, 'erro');
+      }
+    }
+
+    async function salvarNoGitHub() {
+      if (!ghConfig.owner || !ghConfig.repo || !ghConfig.path || !ghConfig.token) {
+        alert('Configure primeiro o Usuário, Repositório, Caminho e Token do GitHub.');
+        toggleGithubModal();
+        return;
+      }
+
+      const btn = document.getElementById('btnSalvarGh');
+      const textoOriginal = btn.textContent;
+      btn.textContent = 'Salvando...';
+      btn.disabled = true;
+      mostrarStatus('Enviando alterações para o GitHub...', 'info');
+
+      const apiUrl = `https://api.github.com/repos/${ghConfig.owner}/${ghConfig.repo}/contents/${ghConfig.path}`;
+      const headers = {
+        "Authorization": `Bearer ${ghConfig.token}`,
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json"
+      };
+
+      try {
+        let sha = null;
+        const getResp = await fetch(`${apiUrl}?ref=${encodeURIComponent(ghConfig.branch || 'main')}`, { headers, cache: "no-store" });
+        if (getResp.ok) {
+          const fileInfo = await getResp.json();
+          sha = fileInfo.sha;
+        } else if (getResp.status !== 404) {
+          throw new Error(`Erro ao verificar arquivo (${getResp.status})`);
+        }
+
+        const payloadObjeto = {
+          atualizadoEm: new Date().toISOString(),
+          categorias: listaCategorias,
+          itens: bancoDados
+        };
+
+        const jsonStr = JSON.stringify(payloadObjeto, null, 2);
+        const bytes = new TextEncoder().encode(jsonStr);
+        let binary = "";
+        bytes.forEach(b => (binary += String.fromCharCode(b)));
+        const contentBase64 = btoa(binary);
+
+        const body = {
+          message: `Atualiza catálogo pedagógico (${bancoDados.length} itens)`,
+          content: contentBase64,
+          branch: ghConfig.branch || 'main',
+          ...(sha ? { sha } : {})
+        };
+
+        const putResp = await fetch(apiUrl, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify(body)
+        });
+
+        if (!putResp.ok) {
+          const errJson = await putResp.json().catch(() => ({}));
+          throw new Error(errJson.message || `Erro HTTP ${putResp.status}`);
+        }
+
+        mostrarStatus(`Arquivo '${ghConfig.path}' atualizado no GitHub com sucesso!`, 'ok');
+      } catch (err) {
+        mostrarStatus(`Erro ao salvar no GitHub: ${err.message}`, 'erro');
+        alert('Erro ao salvar no GitHub: ' + err.message);
+      } finally {
+        btn.textContent = textoOriginal;
+        btn.disabled = false;
+      }
+    }
+
+    function exportJSON() {
+      const payload = {
+        atualizadoEm: new Date().toISOString(),
+        categorias: listaCategorias,
+        itens: bancoDados
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'catalogo_pedagogico_musical.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function importJSONFile(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (Array.isArray(parsed)) {
+            bancoDados = parsed.map((item, idx) => ({ id: item.id || 'json_' + idx, ...item }));
+          } else if (parsed && Array.isArray(parsed.itens)) {
+            bancoDados = parsed.itens.map((item, idx) => ({ id: item.id || 'json_' + idx, ...item }));
+            if (Array.isArray(parsed.categorias)) {
+              listaCategorias = [...new Set([...listaCategorias, ...parsed.categorias])];
+              salvarCategorias();
+            }
+          }
+          salvarLocal();
+          popularFiltros();
+          renderTable();
+          mostrarStatus('Backup JSON carregado com sucesso!', 'ok');
+        } catch (err) {
+          alert('Erro ao ler arquivo JSON.');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    // Inicialização
+    atualizarIndicadorGh();
+    popularFiltros();
+    renderTable();
+    if (ghConfig.autoLoad && ghConfig.owner && ghConfig.repo) {
+      carregarDoGitHub(false);
+    }
+  </script>
+</body>
+</html>
