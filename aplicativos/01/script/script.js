@@ -799,11 +799,52 @@ function gerarHtmlPlayerAudio(url) {
         </div>
     </div>`;
 }
-function ativarPlayersDeAudio(container) {
-    const boxes = container.querySelectorAll('.lesson-audio-box[data-id]');
+function ativarPlayersDeAudio(container = document) {
+    const root = container && typeof container.querySelectorAll === 'function'
+        ? container
+        : document;
+
+    const boxes = root.querySelectorAll('.lesson-audio-box[data-id]');
+
+    const retomarContextosAudio = async () => {
+        const possiveisContextos = [
+            window.__audioCtx,
+            window.audioCtx,
+            window.audioContext,
+            typeof audioCtx !== 'undefined' ? audioCtx : null
+        ].filter(Boolean);
+
+        for (const ctx of possiveisContextos) {
+            if (ctx && typeof ctx.resume === 'function' && ctx.state === 'suspended') {
+                try {
+                    await ctx.resume();
+                } catch (_) {}
+            }
+        }
+    };
+
+    const pausarOutrosPlayers = (boxAtual) => {
+        root.querySelectorAll('.lesson-audio-box[data-id]').forEach((outraBox) => {
+            if (outraBox === boxAtual) return;
+            const outroAudio = outraBox.querySelector('audio');
+            if (outroAudio && !outroAudio.paused) {
+                try {
+                    outroAudio.pause();
+                } catch (_) {}
+            }
+            if (typeof outraBox._pausarPlayer === 'function') {
+                try {
+                    outraBox._pausarPlayer();
+                } catch (_) {}
+            }
+        });
+    };
 
     boxes.forEach((box) => {
-        const url = box.getAttribute('data-url');
+        if (box.dataset.playerInicializado === '1') return;
+        box.dataset.playerInicializado = '1';
+
+        const url = (box.getAttribute('data-url') || '').trim();
         const btnPlay = box.querySelector('.btn-play');
         const btnStop = box.querySelector('.btn-stop');
         const btnRepeat = box.querySelector('.btn-repeat');
@@ -836,14 +877,20 @@ function ativarPlayersDeAudio(container) {
         const btnResetTudo = box.querySelector('.btn-reset-tudo');
         const avisoStatus = box.querySelector('.aviso-status');
 
+        if (!url || !btnPlay) return;
+
         const audio = document.createElement('audio');
         audio.preload = 'auto';
+        if (/archive\.org/i.test(url)) {
+            audio.crossOrigin = 'anonymous';
+        }
         audio.src = url;
-        if (/archive\.org/i.test(url)) audio.crossOrigin = 'anonymous';
         box.appendChild(audio);
 
         const ui = { btnPlay, btnStop, seek, tempoLabel };
-        const motor = criarMotorTonalidade(audio, avisoStatus, ui);
+        const motor = typeof criarMotorTonalidade === 'function'
+            ? criarMotorTonalidade(audio, avisoStatus, ui)
+            : null;
 
         let taxa = 1.0;
         let semitons = 0;
@@ -854,6 +901,12 @@ function ativarPlayersDeAudio(container) {
         let painelAberto = false;
         let blobCache = null;
 
+        const passoVel = 0.05;
+        const minVel = 0.5;
+        const maxVel = 2.0;
+        const minTom = -12;
+        const maxTom = 12;
+
         const fmtSemitons = (s) => (s > 0 ? `+${s} st` : `${s} st`);
         const fmtTempo = (s) => {
             if (!Number.isFinite(s) || s < 0) s = 0;
@@ -861,11 +914,15 @@ function ativarPlayersDeAudio(container) {
             const r = Math.floor(s % 60);
             return `${m}:${String(r).padStart(2, '0')}`;
         };
-        const passoVel = 0.05;
-        const minVel = 0.5;
-        const maxVel = 2.0;
-        const minTom = -12;
-        const maxTom = 12;
+
+        const mostrarAvisoCurto = (msg) => {
+            if (!avisoStatus) return;
+            avisoStatus.textContent = msg;
+            clearTimeout(mostrarAvisoCurto._t);
+            mostrarAvisoCurto._t = setTimeout(() => {
+                if (avisoStatus.textContent === msg) avisoStatus.textContent = '';
+            }, 2500);
+        };
 
         const obterNomeArquivoAudio = (urlOrigem) => {
             try {
@@ -878,13 +935,30 @@ function ativarPlayersDeAudio(container) {
             }
         };
 
-        const mostrarAvisoCurto = (msg) => {
-            if (!avisoStatus) return;
-            avisoStatus.textContent = msg;
-            clearTimeout(mostrarAvisoCurto._t);
-            mostrarAvisoCurto._t = setTimeout(() => {
-                if (avisoStatus.textContent === msg) avisoStatus.textContent = '';
-            }, 2500);
+        const estaTocandoAgora = () => {
+            if (motor && typeof motor.estaTocando === 'function') {
+                return Boolean(motor.estaTocando());
+            }
+            return !audio.paused;
+        };
+
+        const pausarAgora = () => {
+            if (motor && typeof motor.pause === 'function') {
+                try { motor.pause(); } catch (_) {}
+            }
+            if (!audio.paused) {
+                try { audio.pause(); } catch (_) {}
+            }
+        };
+
+        const pararAgora = () => {
+            if (motor && typeof motor.stop === 'function') {
+                try { motor.stop(); } catch (_) {}
+            }
+            if (!audio.paused) {
+                try { audio.pause(); } catch (_) {}
+            }
+            try { audio.currentTime = 0; } catch (_) {}
         };
 
         const atualizarResumoChips = () => {
@@ -924,24 +998,48 @@ function ativarPlayersDeAudio(container) {
         };
 
         const atualizarBotoes = () => {
-            indicadorVel.textContent = `${taxa.toFixed(2)}x`;
-            indicadorVelTexto.textContent = `${taxa.toFixed(2)}x`;
-            indicadorTom.textContent = fmtSemitons(semitons);
-            indicadorTomTexto.textContent = fmtSemitons(semitons);
-            btnPlay.textContent = motor.estaTocando() ? '⏸ Pausar' : '▶ Tocar';
+            if (indicadorVel) indicadorVel.textContent = `${taxa.toFixed(2)}x`;
+            if (indicadorVelTexto) indicadorVelTexto.textContent = `${taxa.toFixed(2)}x`;
+            if (indicadorTom) indicadorTom.textContent = fmtSemitons(semitons);
+            if (indicadorTomTexto) indicadorTomTexto.textContent = fmtSemitons(semitons);
+            btnPlay.textContent = estaTocandoAgora() ? '⏸ Pausar' : '▶ Tocar';
             atualizarResumoChips();
         };
 
         const atualizarUILoop = () => {
-            loopInputA.value = loopA !== null ? loopA.toFixed(1) : '';
-            loopInputB.value = loopB !== null ? loopB.toFixed(1) : '';
-            btnLoopToggle.textContent = isLooping ? '🔁 On' : '🔁 Off';
-            btnLoopToggle.style.background = isLooping ? '#dcfce7' : '#f8fafc';
-            btnLoopToggle.style.borderColor = isLooping ? '#059669' : '#cbd5e1';
-            btnLoopToggle.style.color = isLooping ? '#059669' : '#0f172a';
-            motor.configurarLoop(loopA, loopB, isLooping);
+            if (loopInputA) loopInputA.value = loopA !== null ? loopA.toFixed(1) : '';
+            if (loopInputB) loopInputB.value = loopB !== null ? loopB.toFixed(1) : '';
+            if (btnLoopToggle) {
+                btnLoopToggle.textContent = isLooping ? '🔁 On' : '🔁 Off';
+                btnLoopToggle.style.background = isLooping ? '#dcfce7' : '#f8fafc';
+                btnLoopToggle.style.borderColor = isLooping ? '#059669' : '#cbd5e1';
+                btnLoopToggle.style.color = isLooping ? '#059669' : '#0f172a';
+            }
+            if (motor && typeof motor.configurarLoop === 'function') {
+                motor.configurarLoop(loopA, loopB, isLooping);
+            }
             atualizarResumoChips();
         };
+
+        box._pausarPlayer = () => {
+            pausarAgora();
+            atualizarBotoes();
+        };
+
+        audio.addEventListener('play', async () => {
+            await retomarContextosAudio();
+            pausarOutrosPlayers(box);
+            atualizarBotoes();
+        });
+
+        audio.addEventListener('pause', () => {
+            atualizarBotoes();
+        });
+
+        audio.addEventListener('error', () => {
+            mostrarAvisoCurto('Erro ao carregar o áudio.');
+            atualizarBotoes();
+        });
 
         if (btnToggleAvancado && painelAvancado) {
             btnToggleAvancado.onclick = () => {
@@ -959,143 +1057,251 @@ function ativarPlayersDeAudio(container) {
         }
 
         btnPlay.onclick = async () => {
-            if (motor.estaTocando()) {
-                motor.pause();
+            if (estaTocandoAgora()) {
+                pausarAgora();
                 atualizarBotoes();
                 return;
             }
+
+            pausarOutrosPlayers(box);
+            await retomarContextosAudio();
+
             btnPlay.textContent = '⏳...';
-            await motor.play();
-            atualizarBotoes();
+            btnPlay.disabled = true;
+
+            try {
+                if (motor && typeof motor.play === 'function') {
+                    await motor.play();
+                } else {
+                    audio.muted = false;
+                    audio.volume = 1;
+                    await audio.play();
+                }
+            } catch (err) {
+                console.warn('Falha ao reproduzir áudio:', err);
+                mostrarAvisoCurto('Não foi possível iniciar o áudio.');
+            } finally {
+                btnPlay.disabled = false;
+                atualizarBotoes();
+            }
         };
 
-        btnStop.onclick = () => {
-            motor.stop();
-            atualizarBotoes();
-        };
+        if (btnStop) {
+            btnStop.onclick = () => {
+                pararAgora();
+                atualizarBotoes();
+            };
+        }
 
         if (btnRepeat) {
             btnRepeat.onclick = () => {
                 repetirFaixaAtivo = !repetirFaixaAtivo;
-                motor.setRepetirFaixa(repetirFaixaAtivo);
+                if (motor && typeof motor.setRepetirFaixa === 'function') {
+                    motor.setRepetirFaixa(repetirFaixaAtivo);
+                } else {
+                    audio.loop = repetirFaixaAtivo;
+                }
                 atualizarBotaoRepeat();
                 atualizarResumoChips();
             };
         }
 
-        seek.addEventListener('pointerdown', () => {
-            motor.setArrastando(true);
-        });
-        seek.addEventListener('pointerup', () => {
-            motor.setArrastando(false);
-        });
-        seek.addEventListener('input', () => {
-            const pos = parseFloat(seek.value) || 0;
-            const dur = motor.getDuracao();
-            if (tempoLabel) tempoLabel.textContent = `${fmtTempo(pos)} / ${fmtTempo(dur)}`;
-        });
-        seek.addEventListener('change', async () => {
-            motor.setArrastando(false);
-            const pos = parseFloat(seek.value) || 0;
-            await motor.seekTo(pos);
-            atualizarBotoes();
-        });
-
-        btnLento.onclick = () => { taxa = Math.max(minVel, Number((taxa - passoVel).toFixed(2))); motor.setTempo(taxa); atualizarBotoes(); };
-        btnRapido.onclick = () => { taxa = Math.min(maxVel, Number((taxa + passoVel).toFixed(2))); motor.setTempo(taxa); atualizarBotoes(); };
-        btnNormalVel.onclick = () => { taxa = 1.0; motor.setTempo(taxa); atualizarBotoes(); };
-
-        btnTomMenos.onclick = () => { semitons = Math.max(minTom, semitons - 1); motor.setTom(semitons); atualizarBotoes(); };
-        btnTomMais.onclick = () => { semitons = Math.min(maxTom, semitons + 1); motor.setTom(semitons); atualizarBotoes(); };
-        btnTomZero.onclick = () => { semitons = 0; motor.setTom(0); atualizarBotoes(); };
-
-        loopInputA.addEventListener('change', () => {
-            const raw = loopInputA.value.trim();
-            if (raw === '') {
-                loopA = null;
-                isLooping = false;
-                atualizarUILoop();
-                return;
-            }
-            let val = parseFloat(raw);
-            const dur = motor.getDuracao();
-            if (!Number.isFinite(val) || val < 0) {
-                atualizarUILoop();
-                return;
-            }
-            if (dur > 0 && val > dur) val = Number(dur.toFixed(1));
-            if (loopB !== null && val >= loopB) {
-                mostrarAvisoCurto('Ponto A deve ser menor que o ponto B.');
-                atualizarUILoop();
-                return;
-            }
-            loopA = val;
-            atualizarUILoop();
-        });
-
-        loopInputB.addEventListener('change', () => {
-            const raw = loopInputB.value.trim();
-            if (raw === '') {
-                loopB = null;
-                isLooping = false;
-                atualizarUILoop();
-                return;
-            }
-            let val = parseFloat(raw);
-            const dur = motor.getDuracao();
-            if (!Number.isFinite(val) || val < 0) {
-                atualizarUILoop();
-                return;
-            }
-            if (dur > 0 && val > dur) val = Number(dur.toFixed(1));
-            if (loopA !== null && val <= loopA) {
-                mostrarAvisoCurto('Ponto B deve ser maior que o ponto A.');
-                atualizarUILoop();
-                return;
-            }
-            loopB = val;
-            atualizarUILoop();
-        });
-
-        btnLoopSetA.onclick = () => {
-            const pos = Number(motor.getPosicao().toFixed(1));
-            if (loopB !== null && pos >= loopB) {
-                mostrarAvisoCurto('Ponto A deve ser menor que o ponto B.');
-                return;
-            }
-            loopA = pos;
-            atualizarUILoop();
-        };
-
-        btnLoopSetB.onclick = () => {
-            const pos = Number(motor.getPosicao().toFixed(1));
-            if (loopA !== null && pos <= loopA) {
-                mostrarAvisoCurto('Ponto B deve ser maior que o ponto A.');
-                return;
-            }
-            loopB = pos;
-            atualizarUILoop();
-        };
-
-        btnLoopToggle.onclick = async () => {
-            if (loopA === null || loopB === null) {
-                mostrarAvisoCurto('Defina os pontos A e B antes de ativar.');
-                return;
-            }
-            if (loopA >= loopB) {
-                mostrarAvisoCurto('Ponto A deve ser menor que o ponto B.');
-                return;
-            }
-            isLooping = !isLooping;
-            atualizarUILoop();
-            if (isLooping && motor.estaTocando()) {
-                const pos = motor.getPosicao();
-                if (pos < loopA || pos >= loopB) {
-                    await motor.seekTo(loopA);
-                    atualizarBotoes();
+        if (seek) {
+            seek.addEventListener('pointerdown', () => {
+                if (motor && typeof motor.setArrastando === 'function') {
+                    motor.setArrastando(true);
                 }
-            }
-        };
+            });
+            seek.addEventListener('pointerup', () => {
+                if (motor && typeof motor.setArrastando === 'function') {
+                    motor.setArrastando(false);
+                }
+            });
+            seek.addEventListener('input', () => {
+                const pos = parseFloat(seek.value) || 0;
+                const dur = motor && typeof motor.getDuracao === 'function'
+                    ? motor.getDuracao()
+                    : (audio.duration || 0);
+                if (tempoLabel) tempoLabel.textContent = `${fmtTempo(pos)} / ${fmtTempo(dur)}`;
+            });
+            seek.addEventListener('change', async () => {
+                if (motor && typeof motor.setArrastando === 'function') {
+                    motor.setArrastando(false);
+                }
+                const pos = parseFloat(seek.value) || 0;
+                if (motor && typeof motor.seekTo === 'function') {
+                    await motor.seekTo(pos);
+                } else {
+                    audio.currentTime = pos;
+                }
+                atualizarBotoes();
+            });
+        }
+
+        if (btnLento) {
+            btnLento.onclick = () => {
+                taxa = Math.max(minVel, Number((taxa - passoVel).toFixed(2)));
+                if (motor && typeof motor.setTempo === 'function') motor.setTempo(taxa);
+                else audio.playbackRate = taxa;
+                atualizarBotoes();
+            };
+        }
+
+        if (btnRapido) {
+            btnRapido.onclick = () => {
+                taxa = Math.min(maxVel, Number((taxa + passoVel).toFixed(2)));
+                if (motor && typeof motor.setTempo === 'function') motor.setTempo(taxa);
+                else audio.playbackRate = taxa;
+                atualizarBotoes();
+            };
+        }
+
+        if (btnNormalVel) {
+            btnNormalVel.onclick = () => {
+                taxa = 1.0;
+                if (motor && typeof motor.setTempo === 'function') motor.setTempo(taxa);
+                else audio.playbackRate = taxa;
+                atualizarBotoes();
+            };
+        }
+
+        if (btnTomMenos) {
+            btnTomMenos.onclick = () => {
+                semitons = Math.max(minTom, semitons - 1);
+                if (motor && typeof motor.setTom === 'function') motor.setTom(semitons);
+                atualizarBotoes();
+            };
+        }
+
+        if (btnTomMais) {
+            btnTomMais.onclick = () => {
+                semitons = Math.min(maxTom, semitons + 1);
+                if (motor && typeof motor.setTom === 'function') motor.setTom(semitons);
+                atualizarBotoes();
+            };
+        }
+
+        if (btnTomZero) {
+            btnTomZero.onclick = () => {
+                semitons = 0;
+                if (motor && typeof motor.setTom === 'function') motor.setTom(0);
+                atualizarBotoes();
+            };
+        }
+
+        if (loopInputA) {
+            loopInputA.addEventListener('change', () => {
+                const raw = loopInputA.value.trim();
+                if (raw === '') {
+                    loopA = null;
+                    isLooping = false;
+                    atualizarUILoop();
+                    return;
+                }
+                let val = parseFloat(raw);
+                const dur = motor && typeof motor.getDuracao === 'function'
+                    ? motor.getDuracao()
+                    : (audio.duration || 0);
+                if (!Number.isFinite(val) || val < 0) {
+                    atualizarUILoop();
+                    return;
+                }
+                if (dur > 0 && val > dur) val = Number(dur.toFixed(1));
+                if (loopB !== null && val >= loopB) {
+                    mostrarAvisoCurto('Ponto A deve ser menor que o ponto B.');
+                    atualizarUILoop();
+                    return;
+                }
+                loopA = val;
+                atualizarUILoop();
+            });
+        }
+
+        if (loopInputB) {
+            loopInputB.addEventListener('change', () => {
+                const raw = loopInputB.value.trim();
+                if (raw === '') {
+                    loopB = null;
+                    isLooping = false;
+                    atualizarUILoop();
+                    return;
+                }
+                let val = parseFloat(raw);
+                const dur = motor && typeof motor.getDuracao === 'function'
+                    ? motor.getDuracao()
+                    : (audio.duration || 0);
+                if (!Number.isFinite(val) || val < 0) {
+                    atualizarUILoop();
+                    return;
+                }
+                if (dur > 0 && val > dur) val = Number(dur.toFixed(1));
+                if (loopA !== null && val <= loopA) {
+                    mostrarAvisoCurto('Ponto B deve ser maior que o ponto A.');
+                    atualizarUILoop();
+                    return;
+                }
+                loopB = val;
+                atualizarUILoop();
+            });
+        }
+
+        if (btnLoopSetA) {
+            btnLoopSetA.onclick = () => {
+                const posRaw = motor && typeof motor.getPosicao === 'function'
+                    ? motor.getPosicao()
+                    : (audio.currentTime || 0);
+                const pos = Number((posRaw || 0).toFixed(1));
+                if (loopB !== null && pos >= loopB) {
+                    mostrarAvisoCurto('Ponto A deve ser menor que o ponto B.');
+                    return;
+                }
+                loopA = pos;
+                atualizarUILoop();
+            };
+        }
+
+        if (btnLoopSetB) {
+            btnLoopSetB.onclick = () => {
+                const posRaw = motor && typeof motor.getPosicao === 'function'
+                    ? motor.getPosicao()
+                    : (audio.currentTime || 0);
+                const pos = Number((posRaw || 0).toFixed(1));
+                if (loopA !== null && pos <= loopA) {
+                    mostrarAvisoCurto('Ponto B deve ser maior que o ponto A.');
+                    return;
+                }
+                loopB = pos;
+                atualizarUILoop();
+            };
+        }
+
+        if (btnLoopToggle) {
+            btnLoopToggle.onclick = async () => {
+                if (loopA === null || loopB === null) {
+                    mostrarAvisoCurto('Defina os pontos A e B antes de ativar.');
+                    return;
+                }
+                if (loopA >= loopB) {
+                    mostrarAvisoCurto('Ponto A deve ser menor que o ponto B.');
+                    return;
+                }
+                isLooping = !isLooping;
+                atualizarUILoop();
+                if (isLooping && estaTocandoAgora()) {
+                    const pos = motor && typeof motor.getPosicao === 'function'
+                        ? motor.getPosicao()
+                        : (audio.currentTime || 0);
+                    if (pos < loopA || pos >= loopB) {
+                        if (motor && typeof motor.seekTo === 'function') {
+                            await motor.seekTo(loopA);
+                        } else {
+                            audio.currentTime = loopA;
+                        }
+                        atualizarBotoes();
+                    }
+                }
+            };
+        }
 
         if (btnDownloadAudio) {
             btnDownloadAudio.onclick = async () => {
@@ -1148,9 +1354,11 @@ function ativarPlayersDeAudio(container) {
                 semitons = 0;
                 isLooping = false;
                 repetirFaixaAtivo = false;
-                motor.setTempo(taxa);
-                motor.setTom(semitons);
-                motor.setRepetirFaixa(false);
+                if (motor && typeof motor.setTempo === 'function') motor.setTempo(taxa);
+                else audio.playbackRate = taxa;
+                if (motor && typeof motor.setTom === 'function') motor.setTom(semitons);
+                if (motor && typeof motor.setRepetirFaixa === 'function') motor.setRepetirFaixa(false);
+                else audio.loop = false;
                 atualizarBotoes();
                 atualizarUILoop();
                 atualizarBotaoRepeat();
@@ -1159,7 +1367,12 @@ function ativarPlayersDeAudio(container) {
 
         atualizarUILoop();
         atualizarBotaoRepeat();
-        setTimeout(() => { motor.preload(); }, 300);
+        atualizarBotoes();
+        if (motor && typeof motor.preload === 'function') {
+            setTimeout(() => {
+                try { motor.preload(); } catch (_) {}
+            }, 300);
+        }
     });
 }
 
