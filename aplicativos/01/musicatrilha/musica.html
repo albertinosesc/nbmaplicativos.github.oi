@@ -662,6 +662,9 @@ html.lite-mode .w-node,
 html.lite-mode .world{ box-shadow:0 2px 6px rgba(0,0,0,.35) !important; }
 html.lite-mode .btn{ box-shadow:0 2px 0 rgba(0,0,0,.3) !important; }
 html.lite-mode .btn:active{ transform:none !important; }
+
+  .modalidade-label{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700}
+  .modalidade-label select{min-height:34px;border-radius:8px;padding:4px 8px;font-size:13px}
 </style>
 
 </head>
@@ -758,6 +761,7 @@ html.lite-mode .btn:active{ transform:none !important; }
 </button>
 
         <div class="spacer"></div>
+        <label class="modalidade-label">Modalidade <select id="modalidadeSelect" aria-label="Modalidade da notação"><option value="auto">Automática</option><option value="melodia">Só melodia</option><option value="cifras">Melodia e cifras</option><option value="piano">Piano (duas pautas)</option></select></label>
         <button id="namesSwitch" class="switch" role="switch" aria-checked="true"><span class="knob"></span>Nomes</button>
         <button id="assistSwitch" class="switch" role="switch" aria-checked="true"><span class="knob"></span>Ajuda</button>
       </div>
@@ -823,6 +827,7 @@ html.lite-mode .btn:active{ transform:none !important; }
           <option value="diff-asc">Dificuldade ↑</option><option value="diff-desc">Dificuldade ↓</option>
           <option value="title">Título A–Z</option><option value="status">Status</option>
         </select>
+        <select id="libModalidade"><option value="all">Todas as modalidades</option><option>Melodia</option><option>Melodia e cifras</option><option>Várias vozes</option></select>
         <select id="libInstr">
           <option value="all">🎹🎼 Todos</option>
           <option value="piano">🎹 Só piano</option>
@@ -846,7 +851,8 @@ html.lite-mode .btn:active{ transform:none !important; }
               <option value="1">1 • Iniciante</option><option value="2">2 • Básico</option>
               <option value="3">3 • Intermediário</option><option value="4">4 • Avançado</option><option value="5">5 • Mestre</option>
             </select>
-            <label for="fAbc"></label>
+            <label for="fModalidade">Modalidade</label><select id="fModalidade"><option>Melodia</option><option>Melodia e cifras</option><option>Várias vozes</option></select>
+            <label for="fAbc">Notação ABC</label>
             <textarea id="fAbc" spellcheck="false" placeholder=""></textarea>
             <div class="form-actions">
               <button id="saveBtn" class="btn green"></button>
@@ -984,6 +990,7 @@ const DEF = {
     settings: {
     sound: true, names: true, assist: true, tipSeen: false,
     instrument: 'piano',
+    modalidade: 'auto',
     xiloMode: 'color',
     ranges: {},
     metronome: false,   // som do metrônomo
@@ -1618,6 +1625,7 @@ function metToggleLight(){
 
 /* ================= músicas remotas ================= */
 const MUSIC_DIR = 'musicas/';
+const BIBLIOTECA_TRILHA_URL = 'https://raw.githubusercontent.com/albertinosesc/biblioteca-abc/main/dados/trilha-clave.json';
 let remoteLoaded = false;
 function absUrl(path){ try{ return new URL(path, document.baseURI).href; }catch(e){ return path; } }
 
@@ -1626,14 +1634,14 @@ function absUrl(path){ try{ return new URL(path, document.baseURI).href; }catch(
 async function loadRemoteSongs(){
   if(remoteLoaded) return;
   remoteLoaded = true;
-  const CACHE_KEY = 'clave.songsCache.v1';
+  const CACHE_KEY = 'clave.songsCache.v3';
 
   // 1) Carrega do cache local imediatamente (se existir)
   try{
     const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
-    if(cached && Array.isArray(cached) && cached.length){
+    if(cached && cached.versao === 1 && Array.isArray(cached.songs) && cached.songs.length){
       SEEDS.length = 0;
-      cached.forEach(s => SEEDS.push(s));
+      cached.songs.forEach(s => SEEDS.push(s));
       metaCache.clear();
       return;
     }
@@ -1644,7 +1652,14 @@ async function loadRemoteSongs(){
     const res = await fetch(absUrl(MUSIC_DIR + 'manifest.json'), { cache: 'no-cache' });
     if(!res.ok) throw new Error('manifest ' + res.status);
     const man = await res.json();
-    const list = Array.isArray(man.songs) ? man.songs : (Array.isArray(man) ? man : []);
+    let list = Array.isArray(man.songs) ? man.songs : (Array.isArray(man) ? man : []);
+    try{
+      const r2 = await fetch(BIBLIOTECA_TRILHA_URL, { cache: 'no-cache' });
+      if(r2.ok){
+        const man2 = await r2.json();
+        if(Array.isArray(man2.songs)) list = list.concat(man2.songs);
+      }
+    }catch(e){ console.warn('Trilha da Biblioteca ABC não carregada:', e); }
     let idx = 0, added = 0;
     for(const item of list){
       const file = typeof item === 'string' ? item : item.file;
@@ -1653,13 +1668,15 @@ async function loadRemoteSongs(){
       const id = 'r' + slug(file.replace(/\.abc$/i, ''));
       if(SEEDS.some(s => s.id === id)) continue;
       try{
-        const r = await fetch(absUrl(MUSIC_DIR + file), { cache: 'no-cache' });
+        const r = await fetch(item.url || absUrl(MUSIC_DIR + file), { cache: 'no-cache' });
         if(!r.ok) continue;
         const abc = await r.text();
         if(!abc.trim()) continue;
         const tM = abc.match(/^T:\s*(.+)$/m), cM = abc.match(/^C:\s*(.+)$/m);
         SEEDS.push({
-          id, seed: true, order: 1000 + idx++,
+          id, seed: true, order: (typeof item === 'object' && item.order) || 1000 + idx++,
+          modalidade: (typeof item === 'object' && item.modalidade) || null,
+          dificuldadeAbc: (typeof item === 'object' && item.dificuldade_abc) ?? null,
           difficulty: Math.min(5, Math.max(1, diff || 1)),
           title: (typeof item === 'object' && item.title) || (tM ? tM[1].trim() : '') || file.replace(/\.abc$/i, ''),
           composer: (typeof item === 'object' && item.composer) || (cM ? cM[1].trim() : '') || 'Autor desconhecido',
@@ -1670,7 +1687,7 @@ async function loadRemoteSongs(){
     }
     if(added){
       metaCache.clear();
-      try{ localStorage.setItem(CACHE_KEY, JSON.stringify(SEEDS)); }catch(e){}
+      try{ localStorage.setItem(CACHE_KEY, JSON.stringify({ versao: 1, songs: SEEDS })); }catch(e){}
     }
   }catch(e){
     console.warn('Músicas remotas não carregadas:', e);
@@ -1818,6 +1835,7 @@ function initLesson(song){
   $('#lessonTitle').textContent = song.title;
   $('#lessonTip').style.display = S.settings.tipSeen ? 'none' : 'flex';
   setSwitch($('#namesSwitch'),  S.settings.names);
+  const ms = $('#modalidadeSelect'); if(ms) ms.value = S.settings.modalidade || 'auto';
   setSwitch($('#assistSwitch'), S.settings.assist);
   renderSheet();
   setInstrumentUI(S.settings.instrument, true);
@@ -1827,13 +1845,103 @@ function initLesson(song){
   if(S.settings.metronome || S.settings.metLight) metStart();
 }
 
+
+/* ================= modalidade da notação ================= */
+function detectarModalidade(abc){
+  const vozes = new Set();
+  (abc.match(/^V:\s*(\S+)/gm) || []).forEach(v => vozes.add(v.replace(/^V:\s*/, '')));
+  if(vozes.size > 1) return 'Várias vozes';
+  if(/"[A-G][#b]?(?:maj|min|m|dim|aug|sus|add)?\d*(?:\/[A-G][#b]?)?"/.test(abc)) return 'Melodia e cifras';
+  return 'Melodia';
+}
+function modalidadeDaMusica(song){
+  return song.modalidade || detectarModalidade(song.abc || '');
+}
+function separarVozes(abc){
+  const linhas = String(abc || '').split('\n');
+  const cab = [], vozes = new Map();
+  let atual = null, noCorpo = false;
+  for(const linha of linhas){
+    const vm = linha.match(/^V:\s*(\S+)\s*(.*)$/);
+    if(/^K:/.test(linha)) noCorpo = true;
+    if(vm && noCorpo){
+      atual = vm[1];
+      if(!vozes.has(atual)) vozes.set(atual, []);
+      continue;
+    }
+    if(noCorpo && !/^[A-Za-z]:/.test(linha) && !/^%%/.test(linha)){
+      if(!atual){ atual = '__principal'; if(!vozes.has(atual)) vozes.set(atual, []); }
+      vozes.get(atual).push(linha);
+    } else {
+      cab.push(linha);
+      if(!noCorpo && vm && !vozes.has(vm[1])) vozes.set(vm[1], []);
+    }
+  }
+  return { cab, vozes };
+}
+function semCifras(txt){
+  return txt.replace(/"[^"]*"/g, '');
+}
+function baixoDaCifra(cifra, tonica){
+  const m = String(cifra || tonica || 'C').match(/^([A-G])([#b]?)/);
+  if(!m) return 'C,';
+  const acc = m[2] === '#' ? '^' : m[2] === 'b' ? '_' : '';
+  return acc + m[1] + ',';
+}
+function transformarModalidade(abc, modalidade, song){
+  const modo = modalidade === 'auto'
+    ? (modalidadeDaMusica(song || { abc }) === 'Várias vozes' ? 'piano'
+       : modalidadeDaMusica(song || { abc }) === 'Melodia e cifras' ? 'cifras' : 'melodia')
+    : modalidade;
+  const { cab, vozes } = separarVozes(abc);
+  const ids = [...vozes.keys()];
+  const primeira = ids.length ? vozes.get(ids[0]).join('\n') : null;
+  if(modo === 'melodia' || modo === 'cifras'){
+    let corpo = primeira != null && primeira.trim() ? primeira : '';
+    if(modo === 'melodia') corpo = semCifras(corpo);
+    const cabLimpo = cab.filter(l => !/^V:/.test(l) && !/^%%score/.test(l));
+    return cabLimpo.join('\n') + '\n' + corpo;
+  }
+  // piano: duas pautas
+  const cabPiano = cab.filter(l => !/^V:/.test(l) && !/^%%score/.test(l));
+  const kIdx = cabPiano.findIndex(l => /^K:/.test(l));
+  const decl = ['V:1 clef=treble', 'V:2 clef=bass', '%%score {1 2}'];
+  if(kIdx >= 0) cabPiano.splice(kIdx, 0, ...decl); else cabPiano.push(...decl);
+  if(ids.length > 1){
+    const partes = [cabPiano.join('\n')];
+    ids.slice(0, 2).forEach((id, i) => {
+      partes.push('V:' + (i + 1));
+      partes.push(vozes.get(id).join('\n'));
+    });
+    return partes.join('\n');
+  }
+  const corpo = primeira != null && primeira.trim() ? primeira : '';
+  // acompanhamento simples: fundamental da cifra (ou tônica) por compasso
+  const kM = abc.match(/^K:\s*([A-G][#b]?)/m);
+  const tonica = kM ? kM[1] : 'C';
+  const mM = abc.match(/^M:\s*(\d+)\/(\d+)/m);
+  const lM = abc.match(/^L:\s*(\d+)\/(\d+)/m);
+  const compasso = mM ? (+mM[1]) / (+mM[2]) : 1;
+  const unidade = lM ? (+lM[1]) / (+lM[2]) : 1/8;
+  const dur = Math.max(1, Math.round(compasso / unidade));
+  const compassos = corpo.split('|').map(t => t.trim()).filter(t => /[A-Ga-g]/.test(t));
+  const baixo = compassos.map(t => {
+    const cm = t.match(/"([^"]+)"/);
+    return baixoDaCifra(cm ? cm[1] : tonica, tonica) + dur;
+  }).join(' | ');
+  return cabPiano.join('\n') + '\nV:1\n' + corpo + '\nV:2\n' + baixo + ' |]';
+}
+function abcExibicao(song){
+  return transformarModalidade(song.abc, S.settings.modalidade || 'auto', song);
+}
+
 function renderSheet(){
   const paper = $('#paper');
   if(!window.ABCJS){ paper.innerHTML = '<div class="paper-error">⚠️ abcjs não carregou.</div>'; return; }
   const w = Math.max(300, paper.clientWidth - 36);
   let tunes = null;
   try{
-    tunes = ABCJS.renderAbc(paper, L.song.abc, {
+    tunes = ABCJS.renderAbc(paper, abcExibicao(L.song), {
       staffwidth: w, scale: 1.15, add_classes: true,
       paddingtop: 16, paddingbottom: 14, paddingleft: 0, paddingright: 0,
       wrap: { minSpacing: 1.7, maxSpacing: 2.6, preferredMeasuresPerLine: 4 }
@@ -2486,7 +2594,7 @@ function cardHtml(s){
     + (canXilo ? '<span class="status-badge" style="color:var(--teal);border-color:rgba(46,217,195,.4)">🎼</span>' : '')
     + '</div>'
     + '<h3>' + esc(s.title) + '</h3><p class="composer">' + esc(s.composer || '') + '</p>'
-    + '<div class="chiprow mini"><span>♪ ' + m.count + ' notas</span><span>Compasso ' + esc(m.meter) + '</span><span>♩=' + m.bpm + '</span></div>'
+    + '<div class="chiprow mini"><span>' + esc(modalidadeDaMusica(s)) + (s.dificuldadeAbc != null ? ' · ABC ' + s.dificuldadeAbc : '') + '</span><span>♪ ' + m.count + ' notas</span><span>Compasso ' + esc(m.meter) + '</span><span>♩=' + m.bpm + '</span></div>'
     + (c ? '<div class="card-stars">' + '★'.repeat(c.stars) + '☆'.repeat(3 - c.stars) + '<small>precisão ' + c.acc + '%</small></div>' : '')
     + '<div class="card-actions">'
     + '<button class="btn ' + (s.unlocked ? 'green' : 'ghost') + ' small" data-action="practice" data-id="' + s.id + '"' + (s.unlocked ? '' : ' disabled') + '>' + I.play + ' ' + (s.done ? 'Revisar' : 'Praticar') + '</button>'
@@ -2504,11 +2612,13 @@ function renderBiblioteca(){
   const fd = $('#libDiff').value;
   const sort = $('#libSort').value;
   const fi = $('#libInstr').value;
+  const fm = $('#libModalidade') ? $('#libModalidade').value : 'all';
   let f = list.filter(s =>
     (fd === 'all' || s.difficulty === +fd) &&
     (!q || (s.title + ' ' + (s.composer || '')).toLowerCase().includes(q))
   );
   if(fi !== 'all') f = f.filter(s => songSupportsInstrument(s, fi));
+  if(fm !== 'all') f = f.filter(s => modalidadeDaMusica(s) === fm);
   const rank = s => s.current ? 0 : s.done ? 1 : 2;
   if(sort === 'diff-desc') f.sort((a,b) => b.difficulty - a.difficulty || a.idx - b.idx);
   else if(sort === 'title') f.sort((a,b) => a.title.localeCompare(b.title, 'pt'));
@@ -2539,7 +2649,7 @@ function openPreview(id){
     if(!window.ABCJS){ paper.innerHTML = '<div class="preview-empty">Indisponível.</div>'; return; }
     let tunes = null;
     try{
-      tunes = ABCJS.renderAbc(paper, s.abc, {
+      tunes = ABCJS.renderAbc(paper, abcExibicao(s), {
         staffwidth: Math.max(240, paper.clientWidth - 40),
         scale: 1.05, paddingtop: 16,
         wrap: { preferredMeasuresPerLine: 4, minSpacing: 1.6, maxSpacing: 2.6 }
@@ -2663,13 +2773,14 @@ function saveForm(){
   const title = $('#fTitle').value.trim() || (tM ? tM[1].trim() : '') || 'Sem título';
   const composer = $('#fComposer').value.trim() || (cM ? cM[1].trim() : '') || 'Desconhecido';
   const difficulty = +$('#fDiff').value;
+  const modalidade = $('#fModalidade') ? $('#fModalidade').value : detectarModalidade(abc);
   if(editId){
     const s = S.custom.find(x => x.id === editId);
-    if(s){ Object.assign(s, { title, composer, difficulty, abc }); metaCache.delete(editId); }
+    if(s){ Object.assign(s, { title, composer, difficulty, modalidade, abc }); metaCache.delete(editId); }
     toast('Atualizada!', { type: 'success' });
   } else {
     const id = 'c' + (S.seq++);
-    S.custom.push({ id, title, composer, difficulty, abc, order: 100 + S.seq, seed: false });
+    S.custom.push({ id, title, composer, difficulty, modalidade, abc, order: 100 + S.seq, seed: false });
     toast('“' + esc(title) + '” adicionada!', { type: 'success', action: { label: 'Ver trilha', fn: () => { location.hash = '#/trilha'; } } });
   }
   save();
@@ -2695,6 +2806,7 @@ function fillForm(id){
   $('#fTitle').value = s.title;
   $('#fComposer').value = s.composer || '';
   $('#fDiff').value = String(s.difficulty);
+  if($('#fModalidade')) $('#fModalidade').value = modalidadeDaMusica(s);
   $('#fAbc').value = s.abc;
   $('#saveBtn').innerHTML = I.check + ' Atualizar';
   $('#cancelEditBtn').style.display = 'inline-flex';
@@ -3226,6 +3338,13 @@ function wire(){
   $('#metronomeBtn').onclick = metToggleSound;
   $('#metLightBtn').onclick  = metToggleLight;
 
+  const modalidadeSel = $('#modalidadeSelect');
+  if(modalidadeSel) modalidadeSel.onchange = () => {
+    S.settings.modalidade = modalidadeSel.value;
+    save();
+    if(L){ renderSheet(); applyPracticeHighlight(); updateLessonUI(); }
+    sfxClick();
+  };
   $('#namesSwitch').onclick = () => {
     S.settings.names = !S.settings.names;
     save();
@@ -3349,6 +3468,7 @@ function wire(){
 
   /* ---------- BIBLIOTECA ---------- */
   $('#libSearch').addEventListener('input',  renderBiblioteca);
+  const lm = $('#libModalidade'); if(lm) lm.addEventListener('change', renderBiblioteca);
   $('#libDiff').addEventListener('change',   renderBiblioteca);
   $('#libSort').addEventListener('change',   renderBiblioteca);
   $('#libInstr').addEventListener('change',  renderBiblioteca);
