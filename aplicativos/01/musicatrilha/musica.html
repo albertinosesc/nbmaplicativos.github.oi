@@ -696,6 +696,10 @@ html.lite-mode .btn:active{ transform:none !important; }
     <a href="#/trilha" id="navTrilha" class="nav-link"><i class="icw" data-icon="route"></i><span>Trilha</span></a>
     <a href="#/turmas" id="navTurmas" class="nav-link"><i class="icw" data-icon="trophy"></i><span>Turmas</span></a>
     <a href="#/biblioteca" id="navBib" class="nav-link"><i class="icw" data-icon="book"></i><span>Biblioteca</span></a>
+    <a href="#/loja" id="navLoja" class="nav-link"><span>🛍️</span><span>Loja</span></a>
+    <a href="#/planos" id="navPlanos" class="nav-link"><span>⭐</span><span>Planos</span></a>
+    <a href="#/videos" id="navVideos" class="nav-link"><span>🎬</span><span>Vídeos</span></a>
+    <a href="#/comentarios" id="navComentarios" class="nav-link"><span>💬</span><span>Comentários</span></a>
   </nav>
   <div class="hud">  
 <span id="hudAluno" class="hud-aluno" style="display:none" title="Aluno atual">
@@ -861,6 +865,11 @@ html.lite-mode .btn:active{ transform:none !important; }
     </div>
   </section>
 
+
+  <section id="view-loja" class="view"><div class="container" id="lojaBox"></div></section>
+  <section id="view-planos" class="view"><div class="container" id="planosBox"></div></section>
+  <section id="view-videos" class="view"><div class="container" id="videosBox"></div></section>
+  <section id="view-comentarios" class="view"><div class="container" id="comentariosBox"></div></section>
   <section id="view-biblioteca" class="view">
     <div class="container">
       <div class="lib-head">
@@ -1044,6 +1053,8 @@ const DEF = {
     modalidade: 'auto',
     trilhaModalidade: 'todas',
     prova: false,
+    plano: 'gratis',
+    itensLoja: [],
     xiloMode: 'color',
     ranges: {},
     metronome: false,   // som do metrônomo
@@ -2379,7 +2390,8 @@ function evaluate(midi, keyEl){
     h.classList.add('shake');
     setTimeout(() => h.classList.remove('shake'), 500);
     updateLessonUI();
-    if(L.hearts <= 0) failLesson();
+    if(L.hearts <= 0 && S.settings.plano === 'gratis' && !(S.settings.itensLoja||[]).includes('vidas')) failLesson();
+    if(L.hearts < 0) L.hearts = 0;
   }
 }
 function toggleListen(){
@@ -2702,6 +2714,13 @@ function renderSidebar(){
             ).join('')
           + '</div></div>'
         : '')
+    + (() => {
+        const geral = Object.values(DB.alunos || {}).map(a => ({ name:a.nome, xp:a.xp||0, emoji:a.avatar||'🎵' }))
+          .sort((a,b)=>b.xp-a.xp).slice(0,5);
+        return geral.length ? '<div class="card"><h4>🌍 Ranking geral</h4><div class="rank-list">'
+          + geral.map((r,i)=>'<div class="rank-row"><span class="rank-pos">'+(i<3?['🥇','🥈','🥉'][i]:i+1)+'</span><span class="rank-emoji">'+r.emoji+'</span><span class="rank-name">'+esc(r.name)+'</span><b>'+r.xp+' XP</b></div>').join('')
+          + '</div></div>' : '';
+      })()
     + '<div class="card tip-card"><h4>💡 Dica</h4><p id="tipText">' + TIPS[tipIdx] + '</p>'
     + '<button class="btn ghost small" id="tipBtn">' + I.refresh + ' Outra dica</button></div>';
   $$('#sidebar [data-revisao]').forEach(b => { b.onclick = () => { location.hash = '#/licao/' + b.dataset.revisao; }; });
@@ -3182,6 +3201,146 @@ async function abrirAfinador(){
   }
 }
 
+
+/* ================= reunido da outra versão: loja, planos, vídeos, comentários, boas-vindas ================= */
+const ITENS_LOJA = [
+  { id:'vidas', emoji:'❤️', nome:'Vidas ilimitadas', preco:50, desc:'Erre sem perder a lição.' },
+  { id:'avatar-gato', emoji:'🐱', nome:'Avatar Gato Musical', preco:30, desc:'Um gato para o seu perfil.' },
+  { id:'avatar-coruja', emoji:'🦉', nome:'Avatar Coruja Sábia', preco:30, desc:'Para quem estuda todo dia.' },
+  { id:'tema-oceano', emoji:'🌊', nome:'Tema Oceano', preco:40, desc:'Fundo azul profundo no aplicativo.' },
+  { id:'tema-floresta', emoji:'🌲', nome:'Tema Floresta', preco:40, desc:'Fundo verde da mata.' },
+  { id:'dica-extra', emoji:'💡', nome:'Dica extra', preco:10, desc:'Uma dica de estudo especial.' }
+];
+function renderLoja(){
+  const box = $('#lojaBox'); if(!box) return;
+  const itens = S.settings.itensLoja || [];
+  box.innerHTML = '<h2>🛍️ Loja</h2><p class="sub">Gaste suas gemas 💎 — você tem <b>' + S.gems + '</b>.</p>'
+    + '<div class="grid" style="margin-top:16px">'
+    + ITENS_LOJA.map(it => '<div class="card"><div style="font-size:34px">' + it.emoji + '</div><h4>' + it.nome + '</h4>'
+      + '<p class="sub">' + it.desc + '</p><p><b>' + it.preco + ' 💎</b></p>'
+      + (itens.includes(it.id)
+          ? '<button class="btn ghost small" disabled>Já é seu ✓</button>'
+          : '<button class="btn green small" data-loja="' + it.id + '">Comprar</button>')
+      + '</div>').join('') + '</div>';
+  $$('#lojaBox [data-loja]').forEach(b => { b.onclick = () => {
+    const it = ITENS_LOJA.find(x => x.id === b.dataset.loja);
+    if(S.gems < it.preco){ toast('Gemas insuficientes: faltam ' + (it.preco - S.gems) + ' 💎. Conclua músicas para ganhar mais.', { type:'warn' }); return; }
+    S.gems -= it.preco;
+    S.settings.itensLoja = [...(S.settings.itensLoja || []), it.id];
+    if(it.id === 'tema-oceano') document.body.style.background = 'linear-gradient(160deg,#06283D,#0B3A5C)';
+    if(it.id === 'tema-floresta') document.body.style.background = 'linear-gradient(160deg,#0B2E1F,#14532D)';
+    save(); updateHUD(); renderLoja();
+    toast(it.emoji + ' ' + it.nome + ' comprado!', { type:'success' });
+  }; });
+}
+function renderPlanos(){
+  const box = $('#planosBox'); if(!box) return;
+  const atual = S.settings.plano || 'gratis';
+  const card = (id, nome, preco, anual, beneficios) =>
+    '<div class="card"><h3>' + nome + '</h3><p style="font-size:26px;font-weight:800">' + preco + '</p>'
+    + '<p class="sub">' + anual + '</p><ul>' + beneficios.map(b => '<li>' + b + '</li>').join('') + '</ul>'
+    + (atual === id ? '<button class="btn ghost" disabled>Plano atual ✓</button>'
+        : '<button class="btn green" data-plano="' + id + '">Quero o ' + nome + '</button>') + '</div>';
+  box.innerHTML = '<h2>⭐ Planos</h2><p class="sub">Estude no seu ritmo, sem pressa.</p>'
+    + '<div class="grid" style="margin-top:16px">'
+    + card('gratis','Grátis','R$ 0','para sempre',
+        ['Trilha completa por modalidade','94 músicas e Biblioteca ABC','5 vidas por lição','XP, ofensiva e gemas','Piano, xilofone, metrônomo e afinador'])
+    + card('pro','Pro','R$ 14,90/mês','ou R$ 119,90/ano (R$ 9,99/mês)',
+        ['Tudo do Grátis','Vidas ilimitadas','Loja liberada','Instrumentos variados','Recursos exclusivos e antecipados'])
+    + card('professor','Professor','R$ 29,90/mês','ou R$ 239,90/ano',
+        ['Tudo do Pro','Criar e gerenciar turmas','Código de turma para os alunos','Relatórios e progresso dos alunos','Trilha por turma e modo prova'])
+    + '</div><div class="card" style="margin-top:16px"><h4>Perguntas frequentes</h4>'
+    + '<p class="sub"><b>Posso cancelar?</b> Sim, quando quiser, sem multa.</p>'
+    + '<p class="sub"><b>Qual a diferença do Professor?</b> Turmas, código de entrada, relatórios e trilha por turma.</p>'
+    + '<p class="sub"><b>Como pago?</b> A cobrança é ativada pelo professor/escola; aqui você pode ativar o plano neste aparelho para conhecer os recursos.</p></div>';
+  $$('#planosBox [data-plano]').forEach(b => { b.onclick = () => {
+    S.settings.plano = b.dataset.plano; save(); renderPlanos();
+    toast('Plano ' + b.dataset.plano + ' ativado neste aparelho.', { type:'success' });
+  }; });
+}
+function renderVideos(){
+  const box = $('#videosBox'); if(!box) return;
+  const cats = [
+    ['Trilha','Como usar a trilha','Avance pelos mundos, desbloqueie músicas e estude por modalidade.','clave trilha leitura musical'],
+    ['Piano Virtual','Como tocar no piano virtual','Teclas, nomes das notas, ajuda visual e teclado do computador.','piano virtual iniciantes'],
+    ['Metrônomo','Como usar o metrônomo','Andamento, luz de batida e prática com tempo firme.','metrônomo como usar'],
+    ['Versão Pro','Vantagens do Pro e do Professor','Vidas ilimitadas, loja, turmas e relatórios.','clave pro professor']
+  ];
+  box.innerHTML = '<h2>🎬 Vídeos</h2><p class="sub">Tutoriais rápidos para usar o Clave.</p>'
+    + '<div class="grid" style="margin-top:16px">'
+    + cats.map(c => '<div class="card"><span class="sub">' + c[0] + '</span><h4>' + c[1] + '</h4><p class="sub">' + c[2] + '</p>'
+      + '<a class="btn blue small" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=' + encodeURIComponent(c[3]) + '">▶ Assistir</a></div>').join('')
+    + '</div>';
+}
+function renderComentarios(){
+  const box = $('#comentariosBox'); if(!box) return;
+  box.innerHTML = '<h2>Comentários 💬</h2><p class="sub">Sua crítica ou sugestão é muito importante!</p>'
+    + '<div class="card" style="margin-top:16px"><h4>Envie sua mensagem</h4>'
+    + '<p class="sub">Você pode enviar sem se identificar. Se quiser retorno, coloque seu e-mail.</p>'
+    + '<div style="display:grid;gap:10px;margin-top:12px">'
+    + '<input id="comNome" placeholder="Nome (opcional) — como quer ser identificado?">'
+    + '<input id="comEmail" type="email" placeholder="seu@email.com (opcional)">'
+    + '<select id="comTipo"><option>💡 Sugestão</option><option>🔍 Crítica</option><option>🐛 Problema / Bug</option><option>⭐ Elogio</option></select>'
+    + '<textarea id="comTexto" rows="4" placeholder="Escreva aqui…"></textarea>'
+    + '<button class="btn green" id="comEnviar">Enviar mensagem</button></div></div>'
+    + '<p class="sub" style="margin-top:16px">Clave — 2026</p>';
+  $('#comEnviar').onclick = async () => {
+    const texto = $('#comTexto').value.trim();
+    if(!texto){ toast('Escreva a mensagem primeiro.', { type:'warn' }); return; }
+    DB.comentarios = DB.comentarios || [];
+    DB.comentarios.push({ nome: $('#comNome').value.trim(), email: $('#comEmail').value.trim(),
+      tipo: $('#comTipo').value, texto, at: Date.now() });
+    try{ await dbSave(); toast('Mensagem enviada. Obrigado! 💬', { type:'success' }); renderComentarios(); }
+    catch(e){ toast('Erro ao enviar: ' + e.message, { type:'error' }); }
+  };
+}
+function abrirEntrarTurma(){
+  openModal('<div class="modal-head"><h3>Entrar com turma</h3><button class="icon-btn" id="mClose">' + I.x + '</button></div>'
+    + '<p class="modal-sub">Digite o código da turma que o professor passou e o seu nome.</p>'
+    + '<div style="display:grid;gap:10px;margin-top:12px">'
+    + '<input id="codigoTurma" placeholder="Código da turma (ex.: 1ANO)">'
+    + '<input id="nomeAlunoCodigo" placeholder="Seu nome">'
+    + '<button class="btn green" id="entrarCodigoBtn">Entrar</button></div>');
+  $('#mClose').onclick = () => closeModal();
+  $('#entrarCodigoBtn').onclick = async () => {
+    const cod = $('#codigoTurma').value.trim().toLowerCase();
+    const nome = $('#nomeAlunoCodigo').value.trim();
+    if(!cod || !nome){ toast('Preencha código e nome.', { type:'warn' }); return; }
+    if(!DB.loaded) await dbLoad();
+    const turma = Object.values(DB.turmas || {}).find(t =>
+      (t.codigo || '').toLowerCase() === cod || t.nome.toLowerCase().replace(/\s+/g,'') === cod.replace(/\s+/g,''));
+    if(!turma){ toast('Turma não encontrada. Confira o código com o professor.', { type:'error' }); return; }
+    let aluno = Object.values(DB.alunos || {}).find(a => a.turmaId === turma.id && a.nome.toLowerCase() === nome.toLowerCase());
+    if(!aluno){
+      aluno = { id: 'a' + Date.now(), nome, turmaId: turma.id, avatar: '🎵', xp: 0, gems: 0, streak: 0, musicasConcluidas: {} };
+      DB.alunos[aluno.id] = aluno;
+    }
+    DB.ultimoAluno = aluno.id;
+    try{ await dbSave(); }catch(e){}
+    closeModal(); updateHUD(); renderTrilha();
+    toast('Bem-vindo(a), ' + nome + '! Turma ' + turma.nome + '.', { type:'success' });
+  };
+}
+function mostrarBoasVindas(){
+  if(localStorage.getItem('clave.boasVindas.v2')) return;
+  openModal('<h3 class="modal-title">Bem-vindo ao Clave! 🎵</h3>'
+    + '<p class="modal-sub">Aprenda música como um jogo, sem pressa e no seu ritmo.</p>'
+    + '<div style="max-height:180px;overflow:auto;text-align:left;font-size:13px;margin:14px 0">'
+    + '<b>ATUALIZAÇÕES RECENTES</b><ul>'
+    + '<li>Trilha por modalidade: só melodia, melodia e cifras e piano</li>'
+    + '<li>ID da tabela em todas as músicas e busca por ID</li>'
+    + '<li>Busca nas 21.949 músicas da Biblioteca ABC</li>'
+    + '<li>Loja, Planos, Vídeos e Comentários</li>'
+    + '<li>Modo prova, revisão espaçada e imprimir partitura</li>'
+    + '<li>Afinador, metrônomo e funcionamento offline</li></ul></div>'
+    + '<div class="modal-actions-col">'
+    + '<button class="btn green big" id="bvVisitante">Continuar como visitante</button>'
+    + '<button class="btn blue" id="bvTurma">Entrar com turma</button></div>');
+  const fechar = () => { localStorage.setItem('clave.boasVindas.v2','1'); closeModal(); };
+  $('#bvVisitante').onclick = fechar;
+  $('#bvTurma').onclick = () => { localStorage.setItem('clave.boasVindas.v2','1'); abrirEntrarTurma(); };
+}
+
 function renderTurmas(){
   const card = $('#ghCard');
   if(card){
@@ -3481,6 +3640,10 @@ function updateNav(h){
   $('#navTrilha').classList.toggle('active', h.startsWith('#/trilha') || h.startsWith('#/licao') || h === '' || h === '#');
   $('#navTurmas').classList.toggle('active', h.startsWith('#/turmas'));
   $('#navBib').classList.toggle('active',    h.startsWith('#/biblioteca'));
+  const nl=$('#navLoja'); if(nl) nl.classList.toggle('active', h.startsWith('#/loja'));
+  const np=$('#navPlanos'); if(np) np.classList.toggle('active', h.startsWith('#/planos'));
+  const nv=$('#navVideos'); if(nv) nv.classList.toggle('active', h.startsWith('#/videos'));
+  const nc=$('#navComentarios'); if(nc) nc.classList.toggle('active', h.startsWith('#/comentarios'));
 }
 async function route(){
   const h = location.hash || '#/trilha';
@@ -3490,11 +3653,19 @@ async function route(){
   if(!DB.loaded) await dbLoad();
   if(h.startsWith('#/licao/')){
     const id = h.slice(8);
-    const song = withStatus().find(s => s.id === id);
+    const base = allSongs();
+    const idx = base.findIndex(s => s.id === id);
+    const song = base[idx];
     if(!song){ location.hash = '#/trilha'; return; }
-    if(!song.unlocked){ toast('🔒 Complete a anterior.', { type: 'warn' }); location.hash = '#/trilha'; return; }
+    let fIdx = base.findIndex(s => !S.completed[s.id]); if(fIdx < 0) fIdx = base.length;
+    const naTrilha = songsDaTrilha().some(s => s.id === id);
+    if(idx > fIdx && !naTrilha && !S.completed[id]){ toast('🔒 Complete a anterior.', { type: 'warn' }); location.hash = '#/trilha'; return; }
     showView('licao');
     initLesson(song);
+  } else if(h.startsWith('#/loja')){ showView('loja'); renderLoja();
+  } else if(h.startsWith('#/planos')){ showView('planos'); renderPlanos();
+  } else if(h.startsWith('#/videos')){ showView('videos'); renderVideos();
+  } else if(h.startsWith('#/comentarios')){ showView('comentarios'); renderComentarios();
   } else if(h.startsWith('#/turmas')){
     showView('turmas');
     renderTurmas();
@@ -4048,6 +4219,7 @@ async function boot(){
 
   // 1) Renderiza imediatamente com dados locais
   route();
+  setTimeout(mostrarBoasVindas, 600);
   // ... resto igual
 
   // 2) Sincroniza Firebase/músicas/Firestore em background
