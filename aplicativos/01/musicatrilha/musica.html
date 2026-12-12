@@ -713,7 +713,20 @@ html.lite-mode .btn:active{ transform:none !important; }
 <main>
   <section id="view-trilha" class="view active">
     <div class="container world-layout">
-      <div class="world-stack" id="worldStack"></div>
+      <div>
+        <div class="card" style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <b>Trilha por modalidade:</b>
+          <select id="trilhaModalidadeSelect" aria-label="Modalidade da trilha">
+            <option value="todas">Todas</option><option value="melodia">Só melodia</option>
+            <option value="cifras">Melodia e cifras</option><option value="piano">Piano</option>
+          </select>
+          <span class="sub" id="trilhaModalidadeInfo"></span>
+          <span style="flex:1"></span>
+          <button class="btn ghost small" id="afinadorBtn">🎤 Afinador</button>
+          <button class="btn ghost small" id="metronomoAvulsoBtn">⏱ Metrônomo</button>
+        </div>
+        <div class="world-stack" id="worldStack"></div>
+      </div>
       <aside id="sidebar" class="side-col" aria-label="Seu progresso"></aside>
     </div>
   </section>
@@ -777,6 +790,8 @@ html.lite-mode .btn:active{ transform:none !important; }
 
         <div class="spacer"></div>
         <label class="modalidade-label">Modalidade <select id="modalidadeSelect" aria-label="Modalidade da notação"><option value="auto">Automática</option><option value="melodia">Só melodia</option><option value="cifras">Melodia e cifras</option><option value="piano">Piano (duas pautas)</option><option value="piano2">Piano — duas mãos</option></select></label>
+        <button id="provaSwitch" class="switch" role="switch" aria-checked="false"><span class="knob"></span>Prova</button>
+        <button id="printBtn" class="btn ghost small">🖨 Imprimir</button>
         <button id="namesSwitch" class="switch" role="switch" aria-checked="true"><span class="knob"></span>Nomes</button>
         <button id="assistSwitch" class="switch" role="switch" aria-checked="true"><span class="knob"></span>Ajuda</button>
       </div>
@@ -831,6 +846,16 @@ html.lite-mode .btn:active{ transform:none !important; }
         </div>
         <div id="trilhaSongs" style="max-height:260px;overflow:auto;margin-top:12px;display:grid;gap:4px"></div>
       </div>
+      <div class="card" style="margin-bottom:16px">
+        <h4>🔎 Buscar na Biblioteca ABC</h4>
+        <p class="sub">Procure nas 21.949 músicas por título ou ID e adicione à biblioteca do Clave.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <input id="bibSearch" type="search" placeholder="Título ou ID (ex.: Ciranda, 23581)" style="flex:2;min-width:220px">
+          <select id="bibModalidade"><option value="all">Todas as modalidades</option><option>Melodia</option><option>Melodia e cifras</option><option>Várias vozes</option></select>
+          <button class="btn blue small" id="bibSearchBtn">Buscar</button>
+        </div>
+        <div id="bibResults" style="margin-top:12px;display:grid;gap:6px"></div>
+      </div>
       <div id="turmasList" class="grid"></div>
       <footer>Clave - Prof: Albertino Moura</footer>
     </div>
@@ -843,7 +868,7 @@ html.lite-mode .btn:active{ transform:none !important; }
         <a href="#/biblioteca/nova" class="btn green" id="libNova"><i class="icw" data-icon="plus"></i><span>Cadastrar música</span></a>
       </div>
       <div class="toolbar">
-        <div class="searchfield"><i class="icw" data-icon="search"></i><input id="libSearch" type="search" placeholder="Buscar por título ou autor…"></div>
+        <div class="searchfield"><i class="icw" data-icon="search"></i><input id="libSearch" type="search" placeholder="Buscar por título, autor ou ID…"></div>
         <select id="libDiff">
           <option value="all">Todas as dificuldades</option>
           <option value="1">1 • Iniciante</option><option value="2">2 • Básico</option>
@@ -1017,6 +1042,8 @@ const DEF = {
     sound: true, names: true, assist: true, tipSeen: false,
     instrument: 'piano',
     modalidade: 'auto',
+    trilhaModalidade: 'todas',
+    prova: false,
     xiloMode: 'color',
     ranges: {},
     metronome: false,   // som do metrônomo
@@ -1060,8 +1087,22 @@ function allSongs(){
   }catch(e){}
   return list.sort((a,b) => a.difficulty - b.difficulty || (a.order||0) - (b.order||0));
 }
-function withStatus(){
+function songsDaTrilha(){
+  const modo = S.settings.trilhaModalidade || 'todas';
   const list = allSongs();
+  if(modo === 'todas') return list;
+  // cada modalidade é um jeito de estudar: melodia/cifras/piano aceitam o acervo,
+  // priorizando as músicas cuja modalidade natural é a escolhida
+  const natural = sg => {
+    const m = modalidadeDaMusica(sg);
+    return modo === 'melodia' ? m === 'Melodia'
+      : modo === 'cifras' ? m === 'Melodia e cifras'
+      : m === 'Várias vozes';
+  };
+  return list.filter(natural);
+}
+function withStatus(){
+  const list = songsDaTrilha();
   let f = list.findIndex(s => !S.completed[s.id]);
   if(f < 0) f = list.length;
   return list.map((s,i) => ({ ...s, idx:i, done: !!S.completed[s.id], unlocked: i <= f, current: i === f }));
@@ -1681,7 +1722,7 @@ function absUrl(path){ try{ return new URL(path, document.baseURI).href; }catch(
 async function loadRemoteSongs(){
   if(remoteLoaded) return;
   remoteLoaded = true;
-  const CACHE_KEY = 'clave.songsCache.v4';
+  const CACHE_KEY = 'clave.songsCache.v5';
 
   // 1) Carrega do cache local imediatamente (se existir)
   try{
@@ -1723,6 +1764,7 @@ async function loadRemoteSongs(){
         SEEDS.push({
           id, seed: true, order: (typeof item === 'object' && item.order) || 1000 + idx++,
           modalidade: (typeof item === 'object' && item.modalidade) || null,
+          linha: (typeof item === 'object' && item.linha) || parseInt(file, 10) || null,
           dificuldadeAbc: (typeof item === 'object' && item.dificuldade_abc) ?? null,
           difficulty: Math.min(5, Math.max(1, diff || 1)),
           title: (typeof item === 'object' && item.title) || (tM ? tM[1].trim() : '') || file.replace(/\.abc$/i, ''),
@@ -1784,7 +1826,7 @@ function setRangeFor(songId, instr, from, to){
   save();
 }
 function autoRange(songId, instr){
-  const song = withStatus().find(s => s.id === songId);
+  const song = allSongs().find(s => s.id === songId);
   if(!song) return null;
   const m = songMeta(song);
   if(!m.count) return null;
@@ -1864,7 +1906,7 @@ function initLesson(song){
   }catch(e){}
 
   L = {
-    song, index: 0, hearts: 5, mistakes: 0, combo: 0, maxCombo: 0,
+    song, revisao: !!S.completed[song.id], index: 0, hearts: 5, mistakes: 0, combo: 0, maxCombo: 0,
     correct: 0, startedAt: Date.now(), finished: false,
     events: [], targets: [], total: 0, spw: 2.4,
     keys: new Map(), kbStart: 60, noteList: [],
@@ -1879,10 +1921,12 @@ function initLesson(song){
 
   const w = worldOf(song.difficulty);
   $('#lessonUnit').textContent = w.emblem + ' ' + w.name + ' • ' + DIFF_LABEL[song.difficulty];
-  $('#lessonTitle').textContent = song.title;
+  $('#lessonTitle').textContent = song.title + (song.linha ? ' · ID ' + song.linha : '');
   $('#lessonTip').style.display = S.settings.tipSeen ? 'none' : 'flex';
   setSwitch($('#namesSwitch'),  S.settings.names);
   const ms = $('#modalidadeSelect'); if(ms) ms.value = S.settings.modalidade || 'auto';
+  setSwitch($('#provaSwitch'), !!S.settings.prova);
+  aplicarProva();
   setSwitch($('#assistSwitch'), S.settings.assist);
   renderSheet();
   setInstrumentUI(S.settings.instrument, true);
@@ -1980,6 +2024,29 @@ function transformarModalidade(abc, modalidade, song){
 }
 function abcExibicao(song){
   return transformarModalidade(song.abc, S.settings.modalidade || 'auto', song);
+}
+
+
+function aplicarProva(){
+  const prova = !!S.settings.prova;
+  if(prova){
+    S.settings.assist = false; S.settings.names = false;
+    setSwitch($('#assistSwitch'), false);
+    setSwitch($('#namesSwitch'), false);
+    const piano = $('#piano'); if(piano) piano.classList.add('no-names');
+  }
+  const tip = $('#lessonTip'); if(tip && prova) tip.style.display = 'none';
+}
+function imprimirPartitura(){
+  if(!L) return;
+  const w = window.open('', '_blank');
+  if(!w){ toast('Permita janelas pop-up para imprimir.', { type: 'warn' }); return; }
+  w.document.write('<html><head><title>' + esc(L.song.title) + '</title><style>body{font-family:Georgia,serif;margin:32px;color:#222}h1{font-size:22px;margin:0}p{color:#555}svg{max-width:100%;height:auto}</style></head><body>'
+    + '<h1>' + esc(L.song.title) + (L.song.linha ? ' · ID ' + L.song.linha : '') + '</h1>'
+    + '<p>' + esc(L.song.composer || '') + ' · Modalidade: ' + esc($('#modalidadeSelect') ? $('#modalidadeSelect').selectedOptions[0].textContent : '') + '</p>'
+    + $('#paper').innerHTML + '</body></html>');
+  w.document.close();
+  setTimeout(() => w.print(), 350);
 }
 
 function renderSheet(){
@@ -2290,7 +2357,7 @@ function evaluate(midi, keyEl){
     L.correct++;
     L.combo++;
     L.maxCombo = Math.max(L.maxCombo, L.combo);
-    addXp(10);
+    addXp(L.revisao ? 5 : 10);
     floatXp(keyEl);
     L.index++;
     if(L.index >= L.targets.length){ finishLesson(); }
@@ -2370,7 +2437,7 @@ function finishLesson(){
     const ant = a.musicasConcluidas[L.song.id];
     a.musicasConcluidas[L.song.id] = {
       stars: Math.max(stars, (ant && ant.stars) || 0),
-      acc
+      acc, modalidade: modalidadeDaMusica(L.song), at: Date.now()
     };
     a.ofensiva = effStreak();
     a.errosTipo = a.errosTipo || { salto: 0, acidente: 0, leitura: 0 };
@@ -2520,6 +2587,10 @@ function applyMinimized(){
 }
 
 function renderTrilha(){
+  const selM = $('#trilhaModalidadeSelect');
+  if(selM) selM.value = S.settings.trilhaModalidade || 'todas';
+  const infoM = $('#trilhaModalidadeInfo');
+  if(infoM) infoM.textContent = songsDaTrilha().length + ' músicas nesta trilha';
   const stack = $('#worldStack');
   stack.innerHTML = '';
   const list = withStatus();
@@ -2535,11 +2606,11 @@ function renderTrilha(){
       const cls = s.done ? 'done' : s.current ? 'current' : 'locked';
       const icon = s.done ? '★' : s.current ? '♪' : '🔒';
       return '<div class="w-node-row"><div class="w-node-holder" style="--ox:' + off + 'px">'
-        + '<button class="w-node ' + cls + '" data-id="' + s.id + '" aria-label="' + esc(s.title) + '">'
+        + '<button class="w-node ' + cls + '" data-id="' + s.id + '" title="' + esc(s.title) + (s.linha ? ' · ID ' + s.linha : '') + '" aria-label="' + esc(s.title) + '">'
         + icon + (s.done ? '<span class="w-node-badge">' + I.check + '</span>' : '')
         + '</button>'
         + '<div class="w-node-title">' + esc(s.title) + '</div>'
-        + '<div class="w-node-sub">' + (s.done ? 'Concluída' : 'Nível ' + s.difficulty) + '</div>'
+        + '<div class="w-node-sub">' + (s.done ? 'Concluída' : 'Nível ' + s.difficulty) + (s.linha ? ' · ID ' + s.linha : '') + '</div>'
         + '</div></div>';
     }).join('');
     const div = document.createElement('section');
@@ -2602,7 +2673,16 @@ function renderSidebar(){
       .map(a => ({ name: a.nome, xp: a.xp || 0, emoji: a.avatar || '🎵', me: a.id === aluno.id }))
       .sort((a,b) => b.xp - a.xp);
   }
-  $('#sidebar').innerHTML =
+  const revisoes = allSongs().filter(sg => {
+    const c = S.completed[sg.id];
+    return c && c.at && (Date.now() - c.at) > 3 * 24 * 3600 * 1000;
+  }).slice(0, 5);
+  const revisaoHtml = revisoes.length
+    ? '<div class="card"><h4>🔁 Revisão</h4><p class="sub">Músicas concluídas há mais de 3 dias, valendo metade do XP.</p>'
+      + revisoes.map(sg => '<button class="btn ghost small" style="display:block;width:100%;margin-top:6px;text-align:left" data-revisao="' + sg.id + '">'
+          + esc(sg.title) + (sg.linha ? ' · ID ' + sg.linha : '') + '</button>').join('') + '</div>'
+    : '';
+  $('#sidebar').innerHTML = revisaoHtml +
     '<div class="card profile-card"><div class="mascot">' + mascotSVG('side') + '</div>'
     + '<div class="profile-info"><b>' + (aluno ? esc(aluno.nome) : 'Visitante') + '</b>'
     + '<span>' + (aluno && aluno.turma ? 'Turma: ' + esc(aluno.turma.nome) : 'Nível ' + lvl) + '</span>'
@@ -2624,6 +2704,7 @@ function renderSidebar(){
         : '')
     + '<div class="card tip-card"><h4>💡 Dica</h4><p id="tipText">' + TIPS[tipIdx] + '</p>'
     + '<button class="btn ghost small" id="tipBtn">' + I.refresh + ' Outra dica</button></div>';
+  $$('#sidebar [data-revisao]').forEach(b => { b.onclick = () => { location.hash = '#/licao/' + b.dataset.revisao; }; });
   const tb = $('#tipBtn');
   if(tb) tb.onclick = () => { tipIdx = (tipIdx + 1) % TIPS.length; $('#tipText').textContent = TIPS[tipIdx]; sfxClick(); };
 }
@@ -2650,7 +2731,7 @@ function cardHtml(s){
     + '<div class="card-badges"><span class="diff-badge ' + tier + '">' + DIFF_LABEL[s.difficulty] + '</span>' + status
     + (canXilo ? '<span class="status-badge" style="color:var(--teal);border-color:rgba(46,217,195,.4)">🎼</span>' : '')
     + '</div>'
-    + '<h3>' + esc(s.title) + '</h3><p class="composer">' + esc(s.composer || '') + '</p>'
+    + '<h3>' + esc(s.title) + '</h3><p class="composer">' + esc(s.composer || '') + (s.linha ? ' · ID ' + s.linha : '') + '</p>'
     + '<div class="chiprow mini"><span>' + esc(modalidadeDaMusica(s)) + (s.dificuldadeAbc != null ? ' · ABC ' + s.dificuldadeAbc : '') + '</span><span>♪ ' + m.count + ' notas</span><span>Compasso ' + esc(m.meter) + '</span><span>♩=' + m.bpm + '</span></div>'
     + (c ? '<div class="card-stars">' + '★'.repeat(c.stars) + '☆'.repeat(3 - c.stars) + '<small>precisão ' + c.acc + '%</small></div>' : '')
     + '<div class="card-actions">'
@@ -2664,7 +2745,9 @@ function cardHtml(s){
     + '</div></article>';
 }
 function renderBiblioteca(){
-  const list = withStatus();
+  const base = allSongs();
+  let fIdx = base.findIndex(sg => !S.completed[sg.id]); if(fIdx < 0) fIdx = base.length;
+  const list = base.map((sg, i) => ({ ...sg, idx: i, done: !!S.completed[sg.id], unlocked: i <= fIdx, current: i === fIdx }));
   const q = ($('#libSearch').value || '').toLowerCase().trim();
   const fd = $('#libDiff').value;
   const sort = $('#libSort').value;
@@ -2672,7 +2755,7 @@ function renderBiblioteca(){
   const fm = $('#libModalidade') ? $('#libModalidade').value : 'all';
   let f = list.filter(s =>
     (fd === 'all' || s.difficulty === +fd) &&
-    (!q || (s.title + ' ' + (s.composer || '')).toLowerCase().includes(q))
+    (!q || (s.title + ' ' + (s.composer || '') + ' ' + (s.linha || '')).toLowerCase().includes(q))
   );
   if(fi !== 'all') f = f.filter(s => songSupportsInstrument(s, fi));
   if(fm !== 'all') f = f.filter(s => modalidadeDaMusica(s) === fm);
@@ -2685,7 +2768,7 @@ function renderBiblioteca(){
   $('#libCount').textContent = f.length + ' de ' + list.length;
 }
 function openPreview(id){
-  const s = withStatus().find(x => x.id === id);
+  const s = allSongs().find(x => x.id === id);
   if(!s) return;
   const m = songMeta(s);
   openModal(
@@ -2730,7 +2813,7 @@ function openPreview(id){
   });
 }
 function openAbcModal(id){
-  const s = withStatus().find(x => x.id === id);
+  const s = allSongs().find(x => x.id === id);
   if(!s) return;
   openModal(
     '<div class="modal-head"><h3>Código ABC</h3><button class="icon-btn" id="mClose">' + I.x + '</button></div>'
@@ -2914,16 +2997,17 @@ function relatorioAlunos(){
              concluidas: concl.length, acc, ofensiva: a.ofensiva || 0,
              tempoMin: Math.round((a.tempoEstudoSeg || 0) / 60),
              salto: er.salto || 0, acidente: er.acidente || 0, leitura: er.leitura || 0,
-             ultima: a.ultimaMusica || '—' };
+             ultima: a.ultimaMusica || '—',
+             porModalidade: concl.reduce((acc2, c) => { const k = c.modalidade || 'Melodia'; acc2[k] = (acc2[k] || 0) + 1; return acc2; }, {}) };
   }).sort((x, y) => x.turma.localeCompare(y.turma, 'pt') || y.xp - x.xp);
 }
 function abrirRelatorio(){
   const rows = relatorioAlunos();
   const html = rows.length
     ? '<div style="overflow:auto;max-height:55vh"><table style="width:100%;border-collapse:collapse;font-size:13px">'
-      + '<tr><th align="left">Aluno</th><th>Turma</th><th>XP</th><th>Músicas</th><th>Precisão</th><th>Tempo</th><th>Erros: salto/acid./leitura</th></tr>'
+      + '<tr><th align="left">Aluno</th><th>Turma</th><th>XP</th><th>Músicas</th><th>Melodia/Cifras/Piano</th><th>Precisão</th><th>Tempo</th><th>Erros: salto/acid./leitura</th></tr>'
       + rows.map(r => '<tr><td>' + esc(r.nome) + '</td><td>' + esc(r.turma) + '</td><td align="center">' + r.xp
-        + '</td><td align="center">' + r.concluidas + '</td><td align="center">' + (r.acc == null ? '—' : r.acc + '%')
+        + '</td><td align="center">' + r.concluidas + '</td><td align="center">' + (r.porModalidade['Melodia'] || 0) + '/' + (r.porModalidade['Melodia e cifras'] || 0) + '/' + ((r.porModalidade['Várias vozes'] || 0) + (r.porModalidade['Piano'] || 0)) + '</td><td align="center">' + (r.acc == null ? '—' : r.acc + '%')
         + '</td><td align="center">' + r.tempoMin + ' min</td><td align="center">'
         + r.salto + '/' + r.acidente + '/' + r.leitura + '</td></tr>').join('')
       + '</table></div>'
@@ -2961,6 +3045,141 @@ function renderTrilhaTurma(){
     + '<input type="checkbox" class="trilha-check" value="' + sg.id + '"' + (escolhidas.has(sg.id) ? ' checked' : '') + '>'
     + '<span>' + esc(sg.title) + ' <small>· ' + DIFF_LABEL[sg.difficulty] + ' · ' + esc(modalidadeDaMusica(sg)) + '</small></span></label>'
   ).join('') || '<p class="sub">Carregando músicas…</p>';
+}
+
+
+/* ================= busca na Biblioteca ABC ================= */
+let BIB_CACHE = null;
+async function carregarBibliotecaAbc(){
+  if(BIB_CACHE) return BIB_CACHE;
+  const base = 'https://raw.githubusercontent.com/albertinosesc/biblioteca-abc/main/dados/';
+  const [indice, dificuldade, modalidades] = await Promise.all([
+    fetch(base + 'indice.json').then(r => r.json()),
+    fetch(base + 'dificuldade.json').then(r => r.json()),
+    fetch(base + 'modalidades.json').then(r => r.json())
+  ]);
+  const dif = {}, mod = {};
+  dificuldade.musicas.forEach(m => dif[m.linha] = m);
+  modalidades.musicas.forEach(m => mod[m.linha] = m.modalidade_inferida);
+  BIB_CACHE = indice.musicas.map(m => ({ linha: m.linha, titulo: m.titulo,
+    total: dif[m.linha] ? dif[m.linha].total : null,
+    perfil: dif[m.linha] ? dif[m.linha].perfil : '',
+    modalidade: mod[m.linha] || 'Melodia' }));
+  return BIB_CACHE;
+}
+function mundoDaDificuldade(total){
+  if(total == null) return 1;
+  return total <= 3 ? 1 : total <= 5 ? 2 : total <= 7 ? 3 : total <= 9 ? 4 : 5;
+}
+async function buscarBibliotecaAbc(){
+  const box = $('#bibResults');
+  const q = ($('#bibSearch').value || '').trim().toLowerCase();
+  const fm = $('#bibModalidade').value;
+  if(!q){ box.innerHTML = '<p class="sub">Digite um título ou ID.</p>'; return; }
+  box.innerHTML = '<p class="sub">Carregando a Biblioteca ABC…</p>';
+  try{
+    const all = await carregarBibliotecaAbc();
+    const res = all.filter(m => (fm === 'all' || m.modalidade === fm)
+      && (String(m.linha) === q || m.titulo.toLowerCase().includes(q))).slice(0, 20);
+    box.innerHTML = res.length ? res.map(m =>
+      '<div style="display:flex;gap:8px;align-items:center;font-size:13px">'
+      + '<span style="flex:1"><b>ID ' + m.linha + '</b> · ' + esc(m.titulo.replace(/^\d+\s*[-–—]\s*/, ''))
+      + ' <small>· ' + esc(m.modalidade) + (m.total != null ? ' · dificuldade ' + m.total + ' (' + esc(m.perfil) + ')' : ' · sem notas') + '</small></span>'
+      + (m.total != null ? '<button class="btn green small" data-bib-add="' + m.linha + '">Adicionar</button>' : '')
+      + '</div>').join('')
+      : '<p class="sub">Nada encontrado.</p>';
+    $$('#bibResults [data-bib-add]').forEach(b => {
+      b.onclick = async () => {
+        const linha = +b.dataset.bibAdd;
+        const m = BIB_CACHE.find(x => x.linha === linha);
+        b.disabled = true; b.textContent = 'Adicionando…';
+        try{
+          const abc = await fetch('https://raw.githubusercontent.com/albertinosesc/biblioteca-abc/main/musicas/' + linha + '.abc').then(r => r.text());
+          const id = 'b' + linha;
+          if(!S.custom.some(x => x.id === id)){
+            S.custom.push({ id, linha, title: m.titulo.replace(/^\d+\s*[-–—]\s*/, ''),
+              composer: '', difficulty: mundoDaDificuldade(m.total),
+              modalidade: m.modalidade, dificuldadeAbc: m.total, abc, order: 3000 + linha, seed: false });
+            save();
+          }
+          b.textContent = 'Adicionada ✓';
+          toast('Música ID ' + linha + ' adicionada à biblioteca do Clave.', { type: 'success' });
+          renderTrilhaTurma();
+        }catch(e){ b.disabled = false; b.textContent = 'Adicionar'; toast('Erro: ' + e.message, { type: 'error' }); }
+      };
+    });
+  }catch(e){ box.innerHTML = '<p class="sub">Erro ao carregar: ' + esc(e.message) + '</p>'; }
+}
+/* ================= afinador e metrônomo avulsos ================= */
+function abrirMetronomo(){
+  openModal('<div class="modal-head"><h3>⏱ Metrônomo</h3><button class="icon-btn" id="mClose">' + I.x + '</button></div>'
+    + '<p class="modal-sub">Andamento: <b id="metBpmLabel">100</b> bpm</p>'
+    + '<input id="metBpm" type="range" min="40" max="200" value="100" style="width:100%">'
+    + '<div class="modal-actions"><button class="btn green" id="metToggle">Ligar</button>'
+    + '<button class="btn ghost" id="metClose">Fechar</button></div>');
+  let timer = null;
+  const parar = () => { if(timer){ clearInterval(timer); timer = null; } };
+  const fechar = () => { parar(); closeModal(); };
+  $('#mClose').onclick = fechar; $('#metClose').onclick = fechar;
+  $('#metBpm').oninput = e => { $('#metBpmLabel').textContent = e.target.value; if(timer){ parar(); $('#metToggle').click(); } };
+  $('#metToggle').onclick = () => {
+    if(timer){ parar(); $('#metToggle').textContent = 'Ligar'; return; }
+    const ctx = ensureAudio(); if(!ctx) return;
+    const clique = () => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = 1200; g.gain.setValueAtTime(0.25, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.07);
+      o.connect(g); g.connect(master || ctx.destination);
+      o.start(); o.stop(ctx.currentTime + 0.08);
+    };
+    clique();
+    timer = setInterval(clique, 60000 / (+$('#metBpm').value));
+    $('#metToggle').textContent = 'Desligar';
+  };
+}
+async function abrirAfinador(){
+  openModal('<div class="modal-head"><h3>🎤 Afinador</h3><button class="icon-btn" id="mClose">' + I.x + '</button></div>'
+    + '<p class="modal-sub" id="afinadorNota" style="font-size:34px;font-weight:800">—</p>'
+    + '<p class="modal-sub" id="afinadorInfo">Toque uma nota perto do microfone.</p>'
+    + '<div class="modal-actions"><button class="btn ghost" id="afinadorClose">Fechar</button></div>');
+  let stream = null, raf = 0, ctx = null;
+  const fechar = () => { cancelAnimationFrame(raf); if(stream) stream.getTracks().forEach(t => t.stop()); if(ctx) ctx.close(); closeModal(); };
+  $('#mClose').onclick = fechar; $('#afinadorClose').onclick = fechar;
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = ctx.createMediaStreamSource(stream);
+    const an = ctx.createAnalyser(); an.fftSize = 2048; src.connect(an);
+    const buf = new Float32Array(an.fftSize);
+    const nomes = ['Dó','Dó#','Ré','Ré#','Mi','Fá','Fá#','Sol','Sol#','Lá','Lá#','Si'];
+    const loop = () => {
+      an.getFloatTimeDomainData(buf);
+      let rms = 0; for(const v of buf) rms += v * v;
+      rms = Math.sqrt(rms / buf.length);
+      if(rms > 0.01){
+        let best = -1, bestCorr = 0;
+        for(let lag = 20; lag < 1000; lag++){
+          let corr = 0;
+          for(let i = 0; i < buf.length - lag; i += 2) corr += buf[i] * buf[i + lag];
+          if(corr > bestCorr){ bestCorr = corr; best = lag; }
+        }
+        if(best > 0){
+          const freq = ctx.sampleRate / best;
+          const midi = Math.round(69 + 12 * Math.log2(freq / 440));
+          const cents = Math.round(1200 * Math.log2(freq / (440 * Math.pow(2, (midi - 69) / 12))));
+          const notaEl = $('#afinadorNota'), infoEl = $('#afinadorInfo');
+          if(notaEl) notaEl.textContent = nomes[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1);
+          if(infoEl) infoEl.textContent = freq.toFixed(1) + ' Hz · ' + (cents > 0 ? '+' : '') + cents + ' cents'
+            + (Math.abs(cents) <= 5 ? ' · afinado ✓' : cents > 0 ? ' · um pouco alto' : ' · um pouco baixo');
+        }
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    loop();
+  }catch(e){
+    const infoEl = $('#afinadorInfo');
+    if(infoEl) infoEl.textContent = 'Microfone não liberado: ' + e.message;
+  }
 }
 
 function renderTurmas(){
@@ -3422,7 +3641,11 @@ function wire(){
     const list = withStatus();
     const s = list.find(x => x.id === b.dataset.id);
     if(!s) return;
-    if(s.unlocked){ sfxClick(); location.hash = '#/licao/' + s.id; }
+    if(s.unlocked){
+      const tm = S.settings.trilhaModalidade;
+      if(tm && tm !== 'todas'){ S.settings.modalidade = tm; save(); }
+      sfxClick(); location.hash = '#/licao/' + s.id;
+    }
     else {
       const prev = list[s.idx - 1];
       toast('🔒 Complete “' + esc(prev ? prev.title : 'a anterior') + '”.', { type: 'warn' });
@@ -3464,6 +3687,15 @@ function wire(){
     if(L){ renderSheet(); applyPracticeHighlight(); updateLessonUI(); }
     sfxClick();
   };
+  const provaSw = $('#provaSwitch');
+  if(provaSw) provaSw.onclick = () => {
+    S.settings.prova = !S.settings.prova;
+    if(!S.settings.prova){ S.settings.assist = true; S.settings.names = true; }
+    save(); setSwitch(provaSw, S.settings.prova); aplicarProva();
+    if(L){ initLesson(L.song); }
+    toast(S.settings.prova ? 'Modo prova: sem ajuda e sem nomes.' : 'Modo prova desligado.', { type: 'info' });
+  };
+  const printB = $('#printBtn'); if(printB) printB.onclick = imprimirPartitura;
   $('#namesSwitch').onclick = () => {
     S.settings.names = !S.settings.names;
     save();
@@ -3667,6 +3899,12 @@ function wire(){
   /* ---------- TURMAS ---------- */
   $('#novaTurmaBtn').onclick = novaTurmaModal;
   const relBtn = $('#relatorioBtn'); if(relBtn) relBtn.onclick = abrirRelatorio;
+  const bibBtn = $('#bibSearchBtn'); if(bibBtn) bibBtn.onclick = buscarBibliotecaAbc;
+  const bibInput = $('#bibSearch'); if(bibInput) bibInput.addEventListener('keydown', e => { if(e.key === 'Enter') buscarBibliotecaAbc(); });
+  const afBtn = $('#afinadorBtn'); if(afBtn) afBtn.onclick = abrirAfinador;
+  const metBtn = $('#metronomoAvulsoBtn'); if(metBtn) metBtn.onclick = abrirMetronomo;
+  const tmSel = $('#trilhaModalidadeSelect');
+  if(tmSel) tmSel.onchange = () => { S.settings.trilhaModalidade = tmSel.value; save(); renderTrilha(); };
   const ttSel = $('#trilhaTurmaSelect'); if(ttSel) ttSel.onchange = renderTrilhaTurma;
   const ttSave = $('#trilhaSalvarBtn');
   if(ttSave) ttSave.onclick = async () => {
