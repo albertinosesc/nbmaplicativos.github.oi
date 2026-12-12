@@ -2,6 +2,8 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1B0E36">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Clave — Aprenda música como um jogo</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/nunito@5/index.css">
@@ -767,7 +769,7 @@ html.lite-mode .btn:active{ transform:none !important; }
 </button>
 
         <div class="spacer"></div>
-        <label class="modalidade-label">Modalidade <select id="modalidadeSelect" aria-label="Modalidade da notação"><option value="auto">Automática</option><option value="melodia">Só melodia</option><option value="cifras">Melodia e cifras</option><option value="piano">Piano (duas pautas)</option></select></label>
+        <label class="modalidade-label">Modalidade <select id="modalidadeSelect" aria-label="Modalidade da notação"><option value="auto">Automática</option><option value="melodia">Só melodia</option><option value="cifras">Melodia e cifras</option><option value="piano">Piano (duas pautas)</option><option value="piano2">Piano — duas mãos</option></select></label>
         <button id="namesSwitch" class="switch" role="switch" aria-checked="true"><span class="knob"></span>Nomes</button>
         <button id="assistSwitch" class="switch" role="switch" aria-checked="true"><span class="knob"></span>Ajuda</button>
       </div>
@@ -789,6 +791,7 @@ html.lite-mode .btn:active{ transform:none !important; }
           <h1>Turmas e Ranking 🏆</h1>
           <p class="sub">Cadastre turmas, alunos e acompanhe o ranking da turma e o ranking geral.</p>
         </div>
+        <button class="btn ghost" id="relatorioBtn">📊 Relatório</button>
         <button class="btn green" id="novaTurmaBtn"><i class="icw" data-icon="plus"></i><span>Nova turma</span></button>
       </div>
       <div class="card" id="ghCard" style="margin-bottom:16px">
@@ -810,6 +813,16 @@ html.lite-mode .btn:active{ transform:none !important; }
           <select id="alunoAtualSelect" style="flex:1;min-width:220px"></select>
           <span id="alunoAtualInfo" class="chip" style="display:none"></span>
         </div>
+      </div>
+      <div class="card" style="margin-bottom:16px">
+        <h4>🎯 Trilha da turma</h4>
+        <p class="sub">Escolha as músicas que os alunos da turma vão ver na trilha. Sem escolha, vale a trilha completa.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center">
+          <select id="trilhaTurmaSelect" style="flex:1;min-width:200px"></select>
+          <button class="btn ghost small" id="trilhaLimparBtn">Usar trilha completa</button>
+          <button class="btn green small" id="trilhaSalvarBtn">Salvar trilha da turma</button>
+        </div>
+        <div id="trilhaSongs" style="max-height:260px;overflow:auto;margin-top:12px;display:grid;gap:4px"></div>
       </div>
       <div id="turmasList" class="grid"></div>
       <footer>Clave - Prof: Albertino Moura</footer>
@@ -1027,7 +1040,19 @@ let S = load();
 function save(){ try{ localStorage.setItem(LS, JSON.stringify(S)); }catch(e){} }
 function touchToday(){ const d = todayStr(); if(S.today.day !== d) S.today = { day: d, xp: 0 }; }
 function effStreak(){ if(!S.lastDay) return 0; const d = daysBetween(S.lastDay, todayStr()); return d <= 1 ? S.streak : 0; }
-function allSongs(){ return [...SEEDS, ...S.custom].sort((a,b) => a.difficulty - b.difficulty || (a.order||0) - (b.order||0)); }
+function allSongs(){
+  let list = [...SEEDS, ...S.custom];
+  try{
+    const a = alunoAtual();
+    const t = a && DB.turmas.find(x => x.id === a.turmaId);
+    if(t && Array.isArray(t.trilha) && t.trilha.length){
+      const ids = new Set(t.trilha);
+      const filtrada = list.filter(sg => ids.has(sg.id));
+      if(filtrada.length) list = filtrada;
+    }
+  }catch(e){}
+  return list.sort((a,b) => a.difficulty - b.difficulty || (a.order||0) - (b.order||0));
+}
 function withStatus(){
   const list = allSongs();
   let f = list.findIndex(s => !S.completed[s.id]);
@@ -1130,29 +1155,38 @@ function pitchToMidi(p){
 }
 
 /* ================= extração ABC ================= */
-function extractNotes(tune){
-  const events = [];
-  let beat = 0;
+function extractNotes(tune, incluirSegunda){
+  const events = [], eventsSegunda = [];
+  let beat = 0, total = 0;
   ((tune && tune.lines) || []).forEach(line => {
     if(!line.staff) return;
-    const st = line.staff[0];
-    const voice = st && st.voices && st.voices[0];
-    if(!voice) return;
-    voice.forEach(el => {
-      if(el.el_type !== 'note') return;
-      const dur = el.duration || 0.25;
-      if(el.pitches && el.pitches.length){
-        const midis = el.pitches.map(pitchToMidi).filter(v => v != null);
-        const midi = midis.length ? Math.max(...midis) : null;
-        const elems = ((el.abselem && el.abselem.elemset) || []).flat().filter(e => e && e.classList);
-        events.push({ midi, dur, start: beat, elems });
-      } else {
-        events.push({ midi: null, dur, start: beat, elems: [] });
-      }
-      beat += dur;
+    line.staff.forEach((st, si) => {
+      if(si > 0 && !incluirSegunda) return;
+      const voice = st && st.voices && st.voices[0];
+      if(!voice) return;
+      let b = beat;
+      voice.forEach(el => {
+        if(el.el_type !== 'note') return;
+        const dur = el.duration || 0.25;
+        const destino = si === 0 ? events : eventsSegunda;
+        if(el.pitches && el.pitches.length){
+          const midis = el.pitches.map(pitchToMidi).filter(v => v != null);
+          const midi = midis.length ? Math.max(...midis) : null;
+          const elems = ((el.abselem && el.abselem.elemset) || []).flat().filter(e => e && e.classList);
+          destino.push({ midi, dur, start: b, elems, pauta: si });
+        } else {
+          destino.push({ midi: null, dur, start: b, elems: [], pauta: si });
+        }
+        b += dur;
+      });
+      if(si === 0){ total = Math.max(total, b); }
     });
+    beat = total;
   });
-  return { events, total: beat, targets: events.filter(e => e.midi != null) };
+  const todos = events.concat(eventsSegunda).sort((x, y) => x.start - y.start || x.pauta - y.pauta);
+  return { events, eventsSegunda, eventsTodos: todos, total,
+           targets: events.filter(e => e.midi != null),
+           targetsTodos: todos.filter(e => e.midi != null) };
 }
 
 function getTempo(tune){
@@ -1640,12 +1674,12 @@ function absUrl(path){ try{ return new URL(path, document.baseURI).href; }catch(
 async function loadRemoteSongs(){
   if(remoteLoaded) return;
   remoteLoaded = true;
-  const CACHE_KEY = 'clave.songsCache.v3';
+  const CACHE_KEY = 'clave.songsCache.v4';
 
   // 1) Carrega do cache local imediatamente (se existir)
   try{
     const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
-    if(cached && cached.versao === 1 && Array.isArray(cached.songs) && cached.songs.length){
+    if(cached && cached.versao === 2 && Array.isArray(cached.songs) && cached.songs.length){
       SEEDS.length = 0;
       cached.songs.forEach(s => SEEDS.push(s));
       metaCache.clear();
@@ -1693,7 +1727,7 @@ async function loadRemoteSongs(){
     }
     if(added){
       metaCache.clear();
-      try{ localStorage.setItem(CACHE_KEY, JSON.stringify({ versao: 1, songs: SEEDS })); }catch(e){}
+      try{ localStorage.setItem(CACHE_KEY, JSON.stringify({ versao: 2, songs: SEEDS })); }catch(e){}
     }
   }catch(e){
     console.warn('Músicas remotas não carregadas:', e);
@@ -1829,7 +1863,7 @@ function initLesson(song){
     keys: new Map(), kbStart: 60, noteList: [],
     tempo: { bpm, q: 0.25 },
     beatsPerBar,
-    hits: [],
+    hits: [], errosTipo: { salto: 0, acidente: 0, leitura: 0 },
     anchorAC: 0
   };
 
@@ -1948,7 +1982,7 @@ function renderSheet(){
   let tunes = null;
   try{
     tunes = ABCJS.renderAbc(paper, abcExibicao(L.song), {
-      staffwidth: w, scale: (S.settings.modalidade === 'piano' ? 0.92 : 1.15), add_classes: true,
+      staffwidth: w, scale: (String(S.settings.modalidade).startsWith('piano') ? 0.92 : 1.15), add_classes: true,
       paddingtop: 16, paddingbottom: 14, paddingleft: 0, paddingright: 0,
       wrap: { minSpacing: 1.7, maxSpacing: 2.6, preferredMeasuresPerLine: 4 }
     });
@@ -1956,9 +1990,11 @@ function renderSheet(){
     paper.innerHTML = '<div class="paper-error">Erro: ' + esc(err.message) + '</div>';
     return;
   }
-  const tune = tunes && tunes[0], ex = extractNotes(tune);
-  L.events  = ex.events;
-  L.targets = ex.targets;
+  const tune = tunes && tunes[0];
+  const modo = S.settings.modalidade || 'auto';
+  const ex = extractNotes(tune, modo === 'piano' || modo === 'piano2');
+  L.events  = ex.eventsTodos;
+  L.targets = modo === 'piano2' ? ex.targetsTodos : ex.targets;
   L.total   = ex.total;
   const tp = getTempo(tune);
   L.spw = 60 / (tp.bpm * tp.q);
@@ -2255,6 +2291,10 @@ function evaluate(midi, keyEl){
     updateLessonUI();
   } else {
     L.mistakes++;
+    const ant = L.targets[L.index - 1];
+    if(ant && Math.abs(t.midi - ant.midi) >= 5) L.errosTipo.salto++;
+    else if(isBlack(t.midi)) L.errosTipo.acidente++;
+    else L.errosTipo.leitura++;
     L.combo = 0;
     L.hearts--;
     keyEl.classList.add('wrong');
@@ -2326,6 +2366,10 @@ function finishLesson(){
       acc
     };
     a.ofensiva = effStreak();
+    a.errosTipo = a.errosTipo || { salto: 0, acidente: 0, leitura: 0 };
+    ['salto','acidente','leitura'].forEach(k => { a.errosTipo[k] = (a.errosTipo[k] || 0) + (L.errosTipo[k] || 0); });
+    a.tempoEstudoSeg = (a.tempoEstudoSeg || 0) + secs;
+    a.ultimaMusica = L.song.title;
     scheduleDbSave('conclusão ' + L.song.title + ' — ' + a.nome);
   }
 
@@ -2851,6 +2895,67 @@ function scheduleDbSave(msg){
     }
   }, 1500);
 }
+
+/* ================= relatório e trilha da turma ================= */
+function relatorioAlunos(){
+  return Object.values(DB.alunos).map(a => {
+    const turma = DB.turmas.find(t => t.id === a.turmaId);
+    const concl = Object.values(a.musicasConcluidas || {});
+    const acc = concl.length ? Math.round(concl.reduce((x, c) => x + (c.acc || 0), 0) / concl.length) : null;
+    const er = a.errosTipo || {};
+    return { nome: a.nome, turma: turma ? turma.nome : '—', xp: a.xp || 0,
+             concluidas: concl.length, acc, ofensiva: a.ofensiva || 0,
+             tempoMin: Math.round((a.tempoEstudoSeg || 0) / 60),
+             salto: er.salto || 0, acidente: er.acidente || 0, leitura: er.leitura || 0,
+             ultima: a.ultimaMusica || '—' };
+  }).sort((x, y) => x.turma.localeCompare(y.turma, 'pt') || y.xp - x.xp);
+}
+function abrirRelatorio(){
+  const rows = relatorioAlunos();
+  const html = rows.length
+    ? '<div style="overflow:auto;max-height:55vh"><table style="width:100%;border-collapse:collapse;font-size:13px">'
+      + '<tr><th align="left">Aluno</th><th>Turma</th><th>XP</th><th>Músicas</th><th>Precisão</th><th>Tempo</th><th>Erros: salto/acid./leitura</th></tr>'
+      + rows.map(r => '<tr><td>' + esc(r.nome) + '</td><td>' + esc(r.turma) + '</td><td align="center">' + r.xp
+        + '</td><td align="center">' + r.concluidas + '</td><td align="center">' + (r.acc == null ? '—' : r.acc + '%')
+        + '</td><td align="center">' + r.tempoMin + ' min</td><td align="center">'
+        + r.salto + '/' + r.acidente + '/' + r.leitura + '</td></tr>').join('')
+      + '</table></div>'
+    : '<p class="modal-sub">Nenhum aluno cadastrado ainda.</p>';
+  openModal('<div class="modal-head"><h3>📊 Relatório dos alunos</h3><button class="icon-btn" id="mClose">' + I.x + '</button></div>'
+    + html
+    + '<div class="modal-actions"><button class="btn green" id="relCsv">Baixar CSV</button>'
+    + '<button class="btn ghost" id="relClose">Fechar</button></div>');
+  const cl = $('#mClose'), cc = $('#relClose');
+  if(cl) cl.onclick = () => closeModal();
+  if(cc) cc.onclick = () => closeModal();
+  const csv = $('#relCsv');
+  if(csv) csv.onclick = () => {
+    const linhas = [['Aluno','Turma','XP','Musicas concluidas','Precisao %','Ofensiva','Tempo min','Erros salto','Erros acidente','Erros leitura','Ultima musica']]
+      .concat(rows.map(r => [r.nome, r.turma, r.xp, r.concluidas, r.acc == null ? '' : r.acc, r.ofensiva, r.tempoMin, r.salto, r.acidente, r.leitura, r.ultima]));
+    const txt = linhas.map(l => l.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(';')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + txt], { type: 'text/csv' }));
+    a.download = 'relatorio-clave.csv'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+}
+function renderTrilhaTurma(){
+  const sel = $('#trilhaTurmaSelect'), box = $('#trilhaSongs');
+  if(!sel || !box) return;
+  const atual = sel.value;
+  sel.innerHTML = DB.turmas.map(t => '<option value="' + t.id + '">' + esc(t.nome) + '</option>').join('')
+    || '<option value="">— nenhuma turma —</option>';
+  if(atual && DB.turmas.some(t => t.id === atual)) sel.value = atual;
+  const t = DB.turmas.find(x => x.id === sel.value);
+  const escolhidas = new Set((t && t.trilha) || []);
+  const songs = [...SEEDS, ...S.custom].sort((a, b) => a.difficulty - b.difficulty || (a.order || 0) - (b.order || 0));
+  box.innerHTML = songs.map(sg =>
+    '<label style="display:flex;gap:8px;align-items:center;font-size:13px">'
+    + '<input type="checkbox" class="trilha-check" value="' + sg.id + '"' + (escolhidas.has(sg.id) ? ' checked' : '') + '>'
+    + '<span>' + esc(sg.title) + ' <small>· ' + DIFF_LABEL[sg.difficulty] + ' · ' + esc(modalidadeDaMusica(sg)) + '</small></span></label>'
+  ).join('') || '<p class="sub">Carregando músicas…</p>';
+}
+
 function renderTurmas(){
   const card = $('#ghCard');
   if(card){
@@ -2876,6 +2981,7 @@ function renderTurmas(){
       info.innerHTML = '<i class="icw c-bolt">' + I.bolt + '</i>' + (a.xp || 0) + ' XP • ' + (a.turma ? esc(a.turma.nome) : '');
     } else info.style.display = 'none';
   }
+  renderTrilhaTurma();
   const list = $('#turmasList');
   if(!list) return;
   if(!DB.turmas.length){
@@ -3553,6 +3659,26 @@ function wire(){
 
   /* ---------- TURMAS ---------- */
   $('#novaTurmaBtn').onclick = novaTurmaModal;
+  const relBtn = $('#relatorioBtn'); if(relBtn) relBtn.onclick = abrirRelatorio;
+  const ttSel = $('#trilhaTurmaSelect'); if(ttSel) ttSel.onchange = renderTrilhaTurma;
+  const ttSave = $('#trilhaSalvarBtn');
+  if(ttSave) ttSave.onclick = async () => {
+    const t = DB.turmas.find(x => x.id === $('#trilhaTurmaSelect').value);
+    if(!t){ toast('Escolha uma turma.', { type: 'warn' }); return; }
+    t.trilha = $$('.trilha-check').filter(c => c.checked).map(c => c.value);
+    try{ await dbSave('trilha da turma ' + t.nome); toast('Trilha da turma salva: ' + t.trilha.length + ' músicas.', { type: 'success' }); }
+    catch(e){ toast('Erro: ' + e.message, { type: 'error' }); }
+    renderTrilha();
+  };
+  const ttClear = $('#trilhaLimparBtn');
+  if(ttClear) ttClear.onclick = async () => {
+    const t = DB.turmas.find(x => x.id === $('#trilhaTurmaSelect').value);
+    if(!t) return;
+    t.trilha = [];
+    try{ await dbSave('trilha completa ' + t.nome); toast('Turma voltou à trilha completa.', { type: 'success' }); }
+    catch(e){ toast('Erro: ' + e.message, { type: 'error' }); }
+    renderTurmas(); renderTrilha();
+  };
 
   $('#turmasList').addEventListener('click', e => {
     const b = e.target.closest('[data-act]');
@@ -3723,6 +3849,11 @@ boot().catch(e => console.error('Boot error:', e));
 window.__debug = { get L(){ return L; }, get MET(){ return MET; }, get S(){ return S; } };
 
 })();
+</script>
+<script>
+if('serviceWorker' in navigator){
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
 </script>
 </body>
 </html>
