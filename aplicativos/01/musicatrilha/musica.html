@@ -2615,14 +2615,15 @@ function renderTrilha(){
     const done = songs.filter(s => s.done).length;
     const nodesHtml = songs.map((s, i) => {
       const off = Math.round(Math.sin(i * 1.15) * 52);
-      const cls = s.done ? 'done' : s.current ? 'current' : 'locked';
-      const icon = s.done ? '★' : s.current ? '♪' : '🔒';
+      const proLock = musicaPro(s) && !ehPro();
+      const cls = proLock ? 'locked' : s.done ? 'done' : s.current ? 'current' : 'locked';
+      const icon = proLock ? '🔒' : s.done ? '★' : s.current ? '♪' : '🔒';
       return '<div class="w-node-row"><div class="w-node-holder" style="--ox:' + off + 'px">'
         + '<button class="w-node ' + cls + '" data-id="' + s.id + '" title="' + esc(s.title) + (s.linha ? ' · ID ' + s.linha : '') + '" aria-label="' + esc(s.title) + '">'
         + icon + (s.done ? '<span class="w-node-badge">' + I.check + '</span>' : '')
         + '</button>'
         + '<div class="w-node-title">' + esc(s.title) + '</div>'
-        + '<div class="w-node-sub">' + (s.done ? 'Concluída' : 'Nível ' + s.difficulty) + (s.linha ? ' · ID ' + s.linha : '') + '</div>'
+        + '<div class="w-node-sub">' + (proLock ? '🔒 Pro' : s.done ? 'Concluída' : 'Nível ' + s.difficulty) + (s.linha ? ' · ID ' + s.linha : '') + '</div>'
         + '</div></div>';
     }).join('');
     const div = document.createElement('section');
@@ -2747,14 +2748,17 @@ function cardHtml(s){
       : '<span class="status-badge">' + I.lock + ' Bloqueada</span>';
   const canXilo = songSupportsInstrument(s, 'xilo');
   return '<article class="song-card ' + tier + '">'
-    + '<div class="card-badges"><span class="diff-badge ' + tier + '">' + DIFF_LABEL[s.difficulty] + '</span>' + status
+    + '<div class="card-badges"><span class="diff-badge ' + tier + '">' + DIFF_LABEL[s.difficulty] + '</span>'
+    + '<span class="status-badge">' + (musicaPro(s) ? '⭐ Pro' : 'Grátis') + '</span>' + status
     + (canXilo ? '<span class="status-badge" style="color:var(--teal);border-color:rgba(46,217,195,.4)">🎼</span>' : '')
     + '</div>'
     + '<h3>' + esc(s.title) + '</h3><p class="composer">' + esc(s.composer || '') + (s.linha ? ' · ID ' + s.linha : '') + '</p>'
     + '<div class="chiprow mini"><span>' + esc(modalidadeDaMusica(s)) + (s.dificuldadeAbc != null ? ' · ABC ' + s.dificuldadeAbc : '') + '</span><span>♪ ' + m.count + ' notas</span><span>Compasso ' + esc(m.meter) + '</span><span>♩=' + m.bpm + '</span></div>'
     + (c ? '<div class="card-stars">' + '★'.repeat(c.stars) + '☆'.repeat(3 - c.stars) + '<small>precisão ' + c.acc + '%</small></div>' : '')
     + '<div class="card-actions">'
-    + '<button class="btn ' + (s.unlocked ? 'green' : 'ghost') + ' small" data-action="practice" data-id="' + s.id + '"' + (s.unlocked ? '' : ' disabled') + '>' + I.play + ' ' + (s.done ? 'Revisar' : 'Praticar') + '</button>'
+    + ((musicaPro(s) && !ehPro())
+        ? '<button class="btn ghost small" data-action="pro" data-id="' + s.id + '">🔒 Pro</button>'
+        : '<button class="btn ' + (s.unlocked ? 'green' : 'ghost') + ' small" data-action="practice" data-id="' + s.id + '"' + (s.unlocked ? '' : ' disabled') + '>' + I.play + ' ' + (s.done ? 'Revisar' : 'Praticar') + '</button>')
     + '<button class="btn ghost small" data-action="preview" data-id="' + s.id + '">' + I.note + ' Prévia</button>'
     + '<button class="btn ghost small icon-only" data-action="abc" data-id="' + s.id + '">' + I.file + '</button>'
     + (s.seed
@@ -3211,6 +3215,12 @@ const ITENS_LOJA = [
   { id:'tema-floresta', emoji:'🌲', nome:'Tema Floresta', preco:40, desc:'Fundo verde da mata.' },
   { id:'dica-extra', emoji:'💡', nome:'Dica extra', preco:10, desc:'Uma dica de estudo especial.' }
 ];
+function ehPro(){ return (S.settings.plano || 'gratis') !== 'gratis'; }
+function musicaPro(sg){ return sg.difficulty > 1; }
+function travaPro(recurso){
+  toast('🔒 ' + recurso + ' é recurso Pro. Veja os planos.', { type:'warn' });
+  location.hash = '#/planos';
+}
 function renderLoja(){
   const box = $('#lojaBox'); if(!box) return;
   const itens = S.settings.itensLoja || [];
@@ -3644,6 +3654,9 @@ function updateNav(h){
   const np=$('#navPlanos'); if(np) np.classList.toggle('active', h.startsWith('#/planos'));
   const nv=$('#navVideos'); if(nv) nv.classList.toggle('active', h.startsWith('#/videos'));
   const nc=$('#navComentarios'); if(nc) nc.classList.toggle('active', h.startsWith('#/comentarios'));
+  const lock = ehPro() ? '' : ' 🔒';
+  const nt=$('#navTurmas span:last-child'); if(nt) nt.textContent = 'Turmas' + lock;
+  const nlj=$('#navLoja span:last-child'); if(nlj) nlj.textContent = 'Loja' + lock;
 }
 async function route(){
   const h = location.hash || '#/trilha';
@@ -3657,16 +3670,18 @@ async function route(){
     const idx = base.findIndex(s => s.id === id);
     const song = base[idx];
     if(!song){ location.hash = '#/trilha'; return; }
+    if(musicaPro(song) && !ehPro()){ travaPro('Esta música'); return; }
     let fIdx = base.findIndex(s => !S.completed[s.id]); if(fIdx < 0) fIdx = base.length;
     const naTrilha = songsDaTrilha().some(s => s.id === id);
     if(idx > fIdx && !naTrilha && !S.completed[id]){ toast('🔒 Complete a anterior.', { type: 'warn' }); location.hash = '#/trilha'; return; }
     showView('licao');
     initLesson(song);
-  } else if(h.startsWith('#/loja')){ showView('loja'); renderLoja();
+  } else if(h.startsWith('#/loja')){ if(!ehPro()){ travaPro('A Loja'); return; } showView('loja'); renderLoja();
   } else if(h.startsWith('#/planos')){ showView('planos'); renderPlanos();
   } else if(h.startsWith('#/videos')){ showView('videos'); renderVideos();
   } else if(h.startsWith('#/comentarios')){ showView('comentarios'); renderComentarios();
   } else if(h.startsWith('#/turmas')){
+    if(!ehPro()){ travaPro('Turmas'); return; }
     showView('turmas');
     renderTurmas();
   } else if(h.startsWith('#/biblioteca')){
@@ -3812,6 +3827,7 @@ function wire(){
     const list = withStatus();
     const s = list.find(x => x.id === b.dataset.id);
     if(!s) return;
+    if(musicaPro(s) && !ehPro()){ travaPro('Esta música'); return; }
     if(s.unlocked){
       const tm = S.settings.trilhaModalidade;
       if(tm && tm !== 'todas'){ S.settings.modalidade = tm; save(); }
@@ -3999,6 +4015,7 @@ function wire(){
     const b = e.target.closest('[data-action]');
     if(!b || b.disabled) return;
     const id = b.dataset.id, act = b.dataset.action;
+    if(act === 'pro'){ travaPro('Esta música'); return; }
     sfxClick();
     if(act === 'practice') location.hash = '#/licao/' + id;
     else if(act === 'preview') openPreview(id);
