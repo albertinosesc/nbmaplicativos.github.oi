@@ -3227,10 +3227,38 @@ const ITENS_LOJA = [
   { id:'dica-extra', emoji:'💡', nome:'Dica extra', preco:10, desc:'Uma dica de estudo especial.' }
 ];
 function ehPro(){ return (S.settings.plano || 'gratis') !== 'gratis'; }
-function musicaPro(sg){ return sg.difficulty > 1; }
+function musicaPro(sg){ return false; } // trilha livre para quem entra no jogo
 function travaPro(recurso){
   toast('🔒 ' + recurso + ' é recurso Pro. Veja os planos.', { type:'warn' });
   location.hash = '#/planos';
+}
+const SECOES_SENHA = ['biblioteca','turmas','loja','planos'];
+function senhaLiberada(){ return sessionStorage.getItem('clave.senhaOk') === '1'; }
+function pedirSenha(secao){
+  openModal('<div class="modal-head"><h3>🔒 Área restrita</h3><button class="icon-btn" id="mClose">' + I.x + '</button></div>'
+    + '<p class="modal-sub">Esta área é só para quem tem a senha de acesso.</p>'
+    + '<div style="display:grid;gap:10px;margin-top:12px">'
+    + '<input id="senhaAcesso" type="password" placeholder="Senha" autocomplete="current-password">'
+    + '<button class="btn green" id="senhaBtn">Entrar</button></div>');
+  const fechar = () => { closeModal(); location.hash = '#/trilha'; };
+  $('#mClose').onclick = fechar;
+  const tentar = () => {
+    const v = $('#senhaAcesso').value;
+    if(v === ['nbm','12345'].join('')){
+      sessionStorage.setItem('clave.senhaOk','1');
+      closeModal();
+      toast('Acesso liberado ✓', { type:'success' });
+      location.hash = '#/' + secao;
+      route();
+    } else {
+      toast('Senha incorreta.', { type:'error' });
+      $('#senhaAcesso').value = '';
+      $('#senhaAcesso').focus();
+    }
+  };
+  $('#senhaBtn').onclick = tentar;
+  $('#senhaAcesso').addEventListener('keydown', e => { if(e.key === 'Enter') tentar(); });
+  setTimeout(() => { const i = $('#senhaAcesso'); if(i) i.focus(); }, 80);
 }
 function renderLoja(){
   const box = $('#lojaBox'); if(!box) return;
@@ -3665,9 +3693,11 @@ function updateNav(h){
   const np=$('#navPlanos'); if(np) np.classList.toggle('active', h.startsWith('#/planos'));
   const nv=$('#navVideos'); if(nv) nv.classList.toggle('active', h.startsWith('#/videos'));
   const nc=$('#navComentarios'); if(nc) nc.classList.toggle('active', h.startsWith('#/comentarios'));
-  const lock = ehPro() ? '' : ' 🔒';
+  const lock = senhaLiberada() ? '' : ' 🔒';
   const nt=$('#navTurmas span:last-child'); if(nt) nt.textContent = 'Turmas' + lock;
   const nlj=$('#navLoja span:last-child'); if(nlj) nlj.textContent = 'Loja' + lock;
+  const nb=$('#navBib span:last-child'); if(nb) nb.textContent = 'Biblioteca' + lock;
+  const npl=$('#navPlanos span:last-child'); if(npl) npl.textContent = 'Planos' + lock;
 }
 async function route(){
   const h = location.hash || '#/trilha';
@@ -3687,15 +3717,16 @@ async function route(){
     if(idx > fIdx && !naTrilha && !S.completed[id]){ toast('🔒 Complete a anterior.', { type: 'warn' }); location.hash = '#/trilha'; return; }
     showView('licao');
     initLesson(song);
-  } else if(h.startsWith('#/loja')){ if(!ehPro()){ travaPro('A Loja'); return; } showView('loja'); renderLoja();
-  } else if(h.startsWith('#/planos')){ showView('planos'); renderPlanos();
+  } else if(h.startsWith('#/loja')){ if(!senhaLiberada()){ showView('trilha'); renderTrilha(); pedirSenha('loja'); return; } showView('loja'); renderLoja();
+  } else if(h.startsWith('#/planos')){ if(!senhaLiberada()){ showView('trilha'); renderTrilha(); pedirSenha('planos'); return; } showView('planos'); renderPlanos();
   } else if(h.startsWith('#/videos')){ showView('videos'); renderVideos();
   } else if(h.startsWith('#/comentarios')){ showView('comentarios'); renderComentarios();
   } else if(h.startsWith('#/turmas')){
-    if(!ehPro()){ travaPro('Turmas'); return; }
+    if(!senhaLiberada()){ showView('trilha'); renderTrilha(); pedirSenha('turmas'); return; }
     showView('turmas');
     renderTurmas();
   } else if(h.startsWith('#/biblioteca')){
+    if(!senhaLiberada()){ showView('trilha'); renderTrilha(); pedirSenha('biblioteca'); return; }
     showView('biblioteca');
     renderBiblioteca();
     if(h === '#/biblioteca/nova'){
