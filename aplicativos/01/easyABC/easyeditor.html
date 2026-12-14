@@ -3015,6 +3015,1259 @@ async function deleteSelectedTune(){
   fileLoadSerial++;
   tunes.splice(index,1);
   originalOrderSnapshot=originalOrderSnapshot.filter(item=>item.id!==selected.id);
+  originalOrderGeneration++;<script>
+'use strict';
+const VIEWER_VERSION = '3.1.1';
+document.getElementById('viewerVersion').textContent = 'Version ' + VIEWER_VERSION;
+
+const IS_IOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||
+  (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+
+const REQUIRES_PLAYBACK_ENABLE_GESTURE = IS_IOS ||
+  (/(?:Macintosh|Mac OS X)/.test(navigator.userAgent) &&
+   /AppleWebKit\//.test(navigator.userAgent) &&
+   /Safari\//.test(navigator.userAgent) &&
+   !/(?:Chrome|Chromium|CriOS|FxiOS|Edg|EdgiOS|OPR|Opera|DuckDuckGo)\//.test(navigator.userAgent));
+
+if(IS_IOS&&navigator.audioSession){try{navigator.audioSession.type='playback';}catch(_){}}
+
+const $ = id => document.getElementById(id);
+
+const ABC_MODAL_GEOMETRY_KEY = 'abc-tunebook:abc-window-geometry';
+const ABC_MODAL_FONT_SIZE_KEY = 'abc-tunebook:abc-window-font-size';
+const ABC_MODAL_FONT_SIZES = new Set([7,9,11,13,15,17,19]);
+const ABC_MODAL_MARGIN = 10;
+let abcModalPointer = null;
+const ABC_EDIT_DEBOUNCE_MS = 280;
+let abcEditTimer = null, abcEditWarningTimer = null;
+let abcEditListPending = false;
+let abcEditTuneId = null, abcEditFilePrefix = '';
+let abcEditLastValid = '', abcEditComposing = false;
+
+let tunes = [], currentIndex = -1, player = null, playbackCursor = null;
+let collectionSourceNames = [];
+let collectionSourceLabel = null;
+let originalOrderSnapshot = [], originalOrderGeneration = 0;
+let viewerDirty = false;
+let nextTuneIdentity = 0;
+let generation = 0, playing = false, needsGesture = false, unlocked = false;
+let loopEnabled = false, lastSystemTop = null;
+let transferredIds = new Set(), fileLoadSerial = 0;
+let tempoPercent = 100;
+let tuneListTextSize = 'small';
+let lastViewerSortTag = 'T';
+let savedListWidth = null, savedListWidthReference = null, savedListHeight = null;
+let paneDrag = null, lastDividerTouchTap = 0;
+let instruments = {};
+
+/* ===== Reordenação: estado ===== */
+let tuneDragState = null;
+let tuneListMoveMode = false;
+
+let tunebookShareCache = null;
+let currentTuneShareCache = null;
+let allTunesABCTTPayloadCache = null;
+let tunebookShareLoading = false;
+let shareLinkDialogKind = 'all';
+let lessonScope = 'all';
+let studentLessonMode = false;
+let lessonIntroductionPending = false;
+
+function cancelABCEditTimer(){
+  if(abcEditTimer!==null){clearTimeout(abcEditTimer);abcEditTimer=null;return true;}
+  return false;
+}
+
+function clearABCEditWarning(){
+  if(abcEditWarningTimer!==null)clearTimeout(abcEditWarningTimer);
+  abcEditWarningTimer=null;
+  $('abcModalWarning').hidden=true;
+}
+
+function showABCEditWarning(reason){
+  const el=$('abcModalWarning');
+  el.textContent=reason==='additional'
+    ?'Only one tune can be edited at a time. Pasting another X: tune is not allowed.'
+    :'The ABC must contain exactly one X: header. You cannot delete the only X: line.';
+  el.hidden=false;
+  if(abcEditWarningTimer!==null)clearTimeout(abcEditWarningTimer);
+  abcEditWarningTimer=setTimeout(()=>{el.hidden=true;abcEditWarningTimer=null;},3000);
+}
+
+function abcEditStructureIssue(text){
+  const xHeaders=[...text.matchAll(/^[ \t]*X[ \t]*:[^\r\n]*/gm)];
+  if(xHeaders.length>1)return 'additional';
+  if(xHeaders.length===0)return 'protected';
+  return '';
+}
+
+function prospectiveABCEdit(inserted){
+  const field=$('abcModalText');
+  return field.value.slice(0,field.selectionStart)+inserted+field.value.slice(field.selectionEnd);
+}
+
+function guardABCEdit(nextText,event){
+  const reason=abcEditStructureIssue(nextText);
+  if(!reason)return false;
+  event.preventDefault();
+  showABCEditWarning(reason);
+  return true;
+}
+
+
+
+function commitABCEdit(){
+  if(studentLessonMode||abcEditComposing||$('abcModalOverlay').hidden||abcEditTuneId===null)return;
+  const field=$('abcModalText'),text=field.value;
+  const issue=abcEditStructureIssue(text);
+  if(issue){
+    const start=Math.min(field.selectionStart,abcEditLastValid.length);
+    field.value=abcEditLastValid;
+    field.setSelectionRange(start,start);
+    showABCEditWarning(issue);
+    return;
+  }
+  if(text===abcEditLastValid)return;
+  abcEditLastValid=text;
+  clearABCEditWarning();
+  const tune=tunes.find(item=>item.id===abcEditTuneId);
+  if(!tune)return;
+  const updated=abcEditFilePrefix+text;
+  if(updated===tune.abc)return;
+  tune.abc=updated;
+  const index=tunes.indexOf(tune);
+  const prevTitle=tune.title,prevInfo=tune.info;
+  tune.title=tuneTitle(updated,index);
+  tune.info=tuneInfo(updated);
+  const snapshot=originalOrderSnapshot.find(item=>item.id===tune.id);
+  if(snapshot){snapshot.abc=updated;snapshot.title=tune.title;snapshot.info=tune.info;}
+  viewerDirty=true;
+  tunebookShareCache=null;currentTuneShareCache=null;allTunesABCTTPayloadCache=null;
+  if(currentIndex>=0&&tunes[currentIndex]?.id===tune.id){
+    $('selectedName').textContent=tune.title;
+    if(tune.title!==prevTitle||tune.info!==prevInfo)abcEditListPending=true;
+    generation++;stopOldPlayer();$('audio').replaceChildren();
+  }
+  cancelABCEditTimer();
+  abcEditTimer=setTimeout(()=>{
+    abcEditTimer=null;
+    if(abcEditListPending){abcEditListPending=false;renderList();}
+    if(currentIndex>=0&&tunes[currentIndex]?.id===tune.id){
+      refreshTunebookShareState();
+      void rebuild();
+    }
+  },ABC_EDIT_DEBOUNCE_MS);
+}
+
+const abcEditor=$('abcModalText');
+abcEditor.addEventListener('beforeinput',event=>{
+  if(abcEditTuneId===null||abcEditComposing||event.isComposing||!event.cancelable)return;
+  const type=event.inputType||'';
+  if(type==='insertText'&&event.data!==null){guardABCEdit(prospectiveABCEdit(event.data),event);return;}
+  if(type==='insertLineBreak'||type==='insertParagraph'){guardABCEdit(prospectiveABCEdit('\n'),event);return;}
+  if(type==='deleteByCut'||type==='deleteContentBackward'||type==='deleteContentForward'){
+    const start=abcEditor.selectionStart,end=abcEditor.selectionEnd;
+    if(start!==end){guardABCEdit(prospectiveABCEdit(''),event);return;}
+    if(type==='deleteContentBackward'&&start>0){
+      guardABCEdit(abcEditor.value.slice(0,start-1)+abcEditor.value.slice(end),event);
+    }else if(type==='deleteContentForward'&&end<abcEditor.value.length){
+      guardABCEdit(abcEditor.value.slice(0,start)+abcEditor.value.slice(end+1),event);
+    }
+  }
+});
+abcEditor.addEventListener('paste',event=>{
+  if(abcEditTuneId===null)return;
+  const text=event.clipboardData?.getData('text/plain');
+  if(typeof text==='string')guardABCEdit(prospectiveABCEdit(text),event);
+});
+abcEditor.addEventListener('cut',event=>{
+  if(abcEditTuneId===null)return;
+  guardABCEdit(prospectiveABCEdit(''),event);
+});
+abcEditor.addEventListener('compositionstart',()=>{abcEditComposing=true;});
+abcEditor.addEventListener('compositionend',()=>{abcEditComposing=false;commitABCEdit();});
+abcEditor.addEventListener('input',commitABCEdit);
+
+function setABCModalFontSize(size,persist=false) {
+  const selected=Number(size);
+  const value=ABC_MODAL_FONT_SIZES.has(selected)?selected:13;
+  $('abcModalFontSize').value=String(value);
+  $('abcModalText').style.fontSize=value+'pt';
+  if(persist)try {localStorage.setItem(ABC_MODAL_FONT_SIZE_KEY,String(value));}catch(_){}
+}
+try {setABCModalFontSize(localStorage.getItem(ABC_MODAL_FONT_SIZE_KEY));}
+catch(_) {setABCModalFontSize(13);}
+$('abcModalFontSize').addEventListener('change',ev=>setABCModalFontSize(ev.target.value,true));
+
+function closeABCModal({flushRedraw=false}={}) {
+  const overlay=$('abcModalOverlay');
+  if(overlay.hidden)return;
+  const pending=cancelABCEditTimer();
+  const editedId=abcEditTuneId;
+  if(abcEditListPending){abcEditListPending=false;renderList();}
+  clearABCEditWarning();
+  const hadFocus=overlay.contains(document.activeElement);
+  overlay.hidden=true;
+  updateABCModalNavButtons();
+  abcModalPointer=null;abcEditTuneId=null;abcEditComposing=false;
+  if(hadFocus)$('viewABCBtn').focus({preventScroll:true});
+  if(pending&&flushRedraw&&currentIndex>=0&&tunes[currentIndex]?.id===editedId){
+    refreshTunebookShareState();void rebuild();
+  }
+}
+
+function abcModalGeometry(left,top,width,height) {
+  const maxW=Math.max(1,window.innerWidth-2*ABC_MODAL_MARGIN);
+  const maxH=Math.max(1,window.innerHeight-2*ABC_MODAL_MARGIN);
+  const w=Math.min(maxW,Math.max(Math.min(300,maxW),width));
+  const h=Math.min(maxH,Math.max(Math.min(200,maxH),height));
+  const x=Math.max(ABC_MODAL_MARGIN,Math.min(left,window.innerWidth-w-ABC_MODAL_MARGIN));
+  const y=Math.max(ABC_MODAL_MARGIN,Math.min(top,window.innerHeight-h-ABC_MODAL_MARGIN));
+  const dialog=$('abcModalWindow');
+  Object.assign(dialog.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
+}
+
+function savedABCModalGeometry() {
+  try {
+    const saved=JSON.parse(localStorage.getItem(ABC_MODAL_GEOMETRY_KEY));
+    if(saved&&['left','top','width','height'].every(k=>
+        Number.isFinite(saved[k])&&Math.abs(saved[k])<100000)&&
+        saved.width>0&&saved.height>0)return saved;
+  } catch(_) {}
+  return null;
+}
+
+function saveABCModalGeometry() {
+  const r=$('abcModalWindow').getBoundingClientRect();
+  const saved={left:Math.round(r.left),top:Math.round(r.top),
+    width:Math.round(r.width),height:Math.round(r.height)};
+  try {localStorage.setItem(ABC_MODAL_GEOMETRY_KEY,JSON.stringify(saved));}catch(_){}
+}
+
+function openABCModal() {
+  if (studentLessonMode||currentIndex<0||!tunes[currentIndex]) return;
+  const source=normalizeABC(tunes[currentIndex].abc);
+  const match=/^[ \t]*X[ \t]*:/m.exec(source);
+  if (!match) return;
+  const xStart=match.index+match[0].indexOf('X');
+  const tuneABC=source.slice(xStart);
+  if(!/^[ \t]*X[ \t]*:/.test(tuneABC))return;
+  cancelABCEditTimer();abcEditListPending=false;clearABCEditWarning();
+  abcEditTuneId=tunes[currentIndex].id;
+  abcEditFilePrefix=source.slice(0,xStart);
+  abcEditLastValid=tuneABC;
+  abcEditComposing=false;
+  $('abcModalText').value=tuneABC;
+  $('abcModalTitle').textContent='ABC — '+tunes[currentIndex].title;
+  const w=660,h=450;
+  const saved=savedABCModalGeometry();
+  abcModalGeometry(saved?.left??(window.innerWidth-w)/2,
+    saved?.top??Math.min(60,Math.max(ABC_MODAL_MARGIN,(window.innerHeight-h)/2)),
+    saved?.width??w,saved?.height??h);
+  $('abcModalOverlay').hidden=false;
+  updateABCModalNavButtons();
+  $('abcModalText').scrollTop=0;
+  $('abcModalText').scrollLeft=0;
+  if(window.matchMedia('(pointer:coarse)').matches)$('abcModalOK').focus({preventScroll:true});
+  else $('abcModalText').focus({preventScroll:true});
+}
+
+$('abcModalOK').addEventListener('click',()=>closeABCModal({flushRedraw:true}));
+$('abcModalPrevBtn')?.addEventListener('click',()=>stepABCModalTune(-1));
+$('abcModalNextBtn')?.addEventListener('click',()=>stepABCModalTune(1));
+$('viewABCBtn').addEventListener('click',openABCModal);
+
+for(const [handleName,isResize] of [['abcModalHeader',false],['abcModalResize',true]]) {
+  const handle=$(handleName);
+  handle.addEventListener('pointerdown',ev=>{
+    if(ev.pointerType==='mouse'&&ev.button!==0)return;
+    if(!isResize&&ev.target.closest('.abcModalFontControl'))return;
+    ev.preventDefault();
+    const rect=$('abcModalWindow').getBoundingClientRect();
+    abcModalPointer={id:ev.pointerId,isResize,x:ev.clientX,y:ev.clientY,
+      left:rect.left,top:rect.top,width:rect.width,height:rect.height,changed:false};
+    handle.setPointerCapture(ev.pointerId);
+  });
+  handle.addEventListener('pointermove',ev=>{
+    const p=abcModalPointer;
+    if(!p||p.id!==ev.pointerId||p.isResize!==isResize)return;
+    const dx=ev.clientX-p.x,dy=ev.clientY-p.y;
+    if(!dx&&!dy)return;
+    p.changed=true;
+    if(isResize)abcModalGeometry(p.left,p.top,p.width+dx,p.height+dy);
+    else abcModalGeometry(p.left+dx,p.top+dy,p.width,p.height);
+  });
+  const endDrag=ev=>{
+    const p=abcModalPointer;
+    if(!p||p.id!==ev.pointerId)return;
+    abcModalPointer=null;
+    if(p.changed)saveABCModalGeometry();
+    if(handle.hasPointerCapture(ev.pointerId))handle.releasePointerCapture(ev.pointerId);
+  };
+  handle.addEventListener('pointerup',endDrag);
+  handle.addEventListener('pointercancel',endDrag);
+  handle.addEventListener('lostpointercapture',endDrag);
+}
+
+$('abcModalResize').addEventListener('keydown',ev=>{
+  if($('abcModalOverlay').hidden)return;
+  const dx=ev.key==='ArrowRight'?1:ev.key==='ArrowLeft'?-1:0;
+  const dy=ev.key==='ArrowDown'?1:ev.key==='ArrowUp'?-1:0;
+  if(!dx&&!dy)return;
+  ev.preventDefault();
+  const rect=$('abcModalWindow').getBoundingClientRect();
+  const step=ev.shiftKey?48:16;
+  abcModalGeometry(rect.left,rect.top,rect.width+dx*step,rect.height+dy*step);
+  saveABCModalGeometry();
+});
+
+window.addEventListener('resize',()=>{
+  if($('abcModalOverlay').hidden)return;
+  const rect=$('abcModalWindow').getBoundingClientRect();
+  abcModalGeometry(rect.left,rect.top,rect.width,rect.height);
+});
+
+const INSTRUMENTS_KEY = 'abc-tunebook:instruments';
+const DISPLAY_KEY = 'abc-tunebook:display-mode';
+const TEMPO_KEY = 'abc-tunebook:tempo-percent';
+const LOOP_KEY = 'abc-tunebook:loop';
+const SHOW_TUNE_INFO_KEY = 'abc-tunebook:show-tune-info';
+const TUNE_LIST_TEXT_SIZE_KEY = 'abc-tunebook:tune-list-text-size';
+const LIST_WIDTH_KEY = 'abc-tunebook:list-width-px';
+const LIST_WIDTH_REFERENCE_KEY = 'abc-tunebook:list-width-reference-px';
+const LIST_HEIGHT_KEY = 'abc-tunebook:list-height-px';
+const VALID_MODES = new Set([...$('displayMode').options].map(option => option.value));
+
+function viewerSourceLabel(source) {
+  if(source==='ABC Transcription Tools')return 'Transferred from ABCTT';
+  if(source==='share link')return 'Share link';
+  if(source==='lesson link')return 'Lesson link';
+  if(source==='lesson configuration')return 'Lesson configuration';
+  return String(source||'ABC file');
+}
+
+function updateSourceStatus() {
+  const label=collectionSourceLabel;
+  const text=label
+    ? `${label} - ${tunes.length} ${tunes.length===1?'tune':'tunes'}`
+    : 'No tunes loaded';
+  const element=$('sourceStatus');
+  if(element.textContent!==text)element.textContent=text;
+  element.title=text;
+}
+
+async function confirmDiscardViewerChanges(){
+  if(!viewerDirty || !tunes.length)return 'replace';
+
+  const html =
+    '<p style="text-align:center;font:15px/1.5 system-ui,sans-serif;">' +
+      'You have added, deleted, sorted, transposed, or edited tunes.<br><br>' +
+      'Loading new files can replace the current tunebook, or merge them into it.<br><br>' +
+      '<b>Replace</b> loses unsaved changes.<br>' +
+      '<b>Merge</b> appends the new tunes to the end.' +
+    '</p>' +
+    '<div style="display:flex;justify-content:center;gap:10px;margin-top:18px;flex-wrap:wrap;">' +
+      '<button type="button" id="gMerge" style="padding:8px 16px;border:1px solid #aebbb3;border-radius:6px;background:#f5f6f5;font:600 14px system-ui;cursor:pointer;">Merge</button>' +
+      '<button type="button" id="gReplace" style="padding:8px 16px;border:1px solid #176b43;border-radius:6px;background:#176b43;color:#fff;font:600 14px system-ui;cursor:pointer;">Replace</button>' +
+      '<button type="button" id="gCancel" style="padding:8px 16px;border:1px solid #aebbb3;border-radius:6px;background:#f5f6f5;font:600 14px system-ui;cursor:pointer;">Cancel</button>' +
+    '</div>';
+
+  return new Promise(resolve => {
+    DayPilot.Modal.alert(html, {
+      theme: 'modal_default',
+      top: Math.min(125, Math.max(12, window.innerHeight * 0.08)),
+      width: Math.min(520, window.innerWidth - 24),
+      scrollWithPage: false
+    });
+
+    setTimeout(() => {
+      const bind = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.onclick = () => {
+          const dlg = el.closest('.modal_default_main');
+          const btns = dlg && dlg.querySelector('.modal_default_buttons');
+          if (btns) {
+            const btn = btns.querySelector('input[type="button"],button');
+            if (btn) btn.click();
+          }
+          resolve(value);
+        };
+      };
+      bind('gMerge', 'merge');
+      bind('gReplace', 'replace');
+      bind('gCancel', 'cancel');
+    }, 30);
+  });
+}
+
+
+function makeTuneRecord(abc,index){
+  return {id:++nextTuneIdentity,abc,title:tuneTitle(abc,index),info:tuneInfo(abc)};
+}
+
+function snapshotTune(tune){return {...tune};}
+
+function rememberOriginalOrder(items){
+  originalOrderSnapshot=items.map(snapshotTune);
+  originalOrderGeneration++;
+  lastViewerSortTag='T';
+}
+
+try { loopEnabled = localStorage.getItem(LOOP_KEY) === 'true'; } catch (_) {}
+try { $('showTuneInfo').checked = localStorage.getItem(SHOW_TUNE_INFO_KEY) !== 'false'; } catch (_) {}
+
+const TUNE_LIST_FONT_SIZES = {
+  smaller:{title:14,info:12}, small:{title:16,info:14},
+  medium:{title:18,info:16}, large:{title:20,info:18},
+  larger:{title:22,info:20}
+};
+
+function applyTuneListTextSize(value,save=false){
+  const size=Object.hasOwn(TUNE_LIST_FONT_SIZES,value)?value:'small';
+  const fonts=TUNE_LIST_FONT_SIZES[size];
+  tuneListTextSize=size;
+  $('tuneList').style.setProperty('--tune-title-font-size',fonts.title+'px');
+  $('tuneList').style.setProperty('--tune-info-font-size',fonts.info+'px');
+  if(save)try{localStorage.setItem(TUNE_LIST_TEXT_SIZE_KEY,size);}catch(_){}
+}
+try{applyTuneListTextSize(localStorage.getItem(TUNE_LIST_TEXT_SIZE_KEY));}
+catch(_){applyTuneListTextSize('small');}
+
+function getSavedTempo() {
+  try { const n = Number(localStorage.getItem(TEMPO_KEY)); if (Number.isFinite(n) && n >= 10 && n <= 200) return Math.round(n); } catch (_) {}
+  return 100;
+}
+tempoPercent = getSavedTempo();
+try { const m = localStorage.getItem(DISPLAY_KEY); if (VALID_MODES.has(m)) $('displayMode').value = m; } catch (_) {}
+
+const workspace = document.querySelector('.workspace');
+const listPane = workspace.querySelector('aside');
+const paneDivider = $('paneDivider');
+const paneStackedQuery = window.matchMedia('(max-width:525px) and (orientation:portrait)');
+const DIVIDER_PX = 12;
+
+function savedListSize(key) {
+  try {
+    const value = Number(localStorage.getItem(key));
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch (_) { return null; }
+}
+
+savedListWidth = savedListSize(LIST_WIDTH_KEY);
+savedListWidthReference = savedListSize(LIST_WIDTH_REFERENCE_KEY);
+savedListHeight = savedListSize(LIST_HEIGHT_KEY);
+
+function listIsStacked() { return paneStackedQuery.matches; }
+
+function paneLimits() {
+  const viewportWidth = window.innerWidth;
+  const stacked = listIsStacked();
+  const minimum = stacked
+    ? Math.max(130, 0.29 * window.innerHeight)
+    : viewportWidth <= 730
+      ? Math.min(225, Math.max(165, 0.34 * viewportWidth))
+      : Math.min(282, Math.max(204, 0.23 * viewportWidth));
+  const style = getComputedStyle(workspace);
+  const available = stacked
+    ? workspace.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+    : workspace.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const notationMinimum = stacked ? 170 : viewportWidth <= 730 ? 190 : 240;
+  return {minimum, maximum:Math.max(minimum, available - DIVIDER_PX - notationMinimum), available};
+}
+
+function actualListSize() {
+  const rect = listPane.getBoundingClientRect();
+  return listIsStacked() ? rect.height : rect.width;
+}
+
+function updateDividerAccessibility() {
+  const stacked = listIsStacked(), limits = paneLimits();
+  paneDivider.setAttribute('aria-orientation', stacked ? 'horizontal' : 'vertical');
+  paneDivider.setAttribute('aria-valuemin', String(Math.round(limits.minimum)));
+  paneDivider.setAttribute('aria-valuemax', String(Math.round(limits.maximum)));
+  paneDivider.setAttribute('aria-valuenow', String(Math.round(actualListSize())));
+  paneDivider.setAttribute('aria-valuetext', 'Tune list ' + (stacked ? 'height' : 'width') + ': ' + Math.round(actualListSize()) + ' pixels');
+}
+
+function setListSize(value) {
+  const limits = paneLimits();
+  const clamped = Math.min(limits.maximum, Math.max(limits.minimum, value));
+  workspace.style.setProperty(listIsStacked() ? '--tune-list-height' : '--tune-list-width', clamped + 'px');
+  updateDividerAccessibility();
+  return clamped;
+}
+
+function applySavedListSizes() {
+  workspace.style.removeProperty('--tune-list-width');
+  workspace.style.removeProperty('--tune-list-height');
+  const stacked = listIsStacked();
+  const saved = stacked ? savedListHeight : savedListWidth;
+  if (saved === null) { updateDividerAccessibility(); return; }
+  if (stacked) { setListSize(saved); return; }
+  const {available} = paneLimits();
+  if (savedListWidthReference === null || available > savedListWidthReference) {
+    savedListWidthReference = available;
+    try { localStorage.setItem(LIST_WIDTH_REFERENCE_KEY, String(available)); } catch (_) {}
+  }
+  const widthLost = Math.max(0, savedListWidthReference - available);
+  setListSize(savedListWidth - widthLost);
+}
+
+function persistListSize(value) {
+  const {minimum} = paneLimits();
+  const stacked = listIsStacked();
+  const key = stacked ? LIST_HEIGHT_KEY : LIST_WIDTH_KEY;
+  const saved = value > minimum + 1 ? Math.round(value) : null;
+  if (stacked) savedListHeight = saved;
+  else {
+    savedListWidth = saved;
+    savedListWidthReference = saved === null ? null : paneLimits().available;
+  }
+  try {
+    if (saved === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, String(saved));
+    if (!stacked) {
+      if (saved === null) localStorage.removeItem(LIST_WIDTH_REFERENCE_KEY);
+      else localStorage.setItem(LIST_WIDTH_REFERENCE_KEY, String(savedListWidthReference));
+    }
+  } catch (_) {}
+  applySavedListSizes();
+}
+
+function resetListSizes() {
+  savedListWidth = null;
+  savedListWidthReference = null;
+  savedListHeight = null;
+  try { localStorage.removeItem(LIST_WIDTH_KEY); localStorage.removeItem(LIST_WIDTH_REFERENCE_KEY); localStorage.removeItem(LIST_HEIGHT_KEY); } catch (_) {}
+  applySavedListSizes();
+}
+
+paneDivider.addEventListener('pointerdown', event => {
+  if (paneDrag || (event.pointerType === 'mouse' && event.button !== 0)) return;
+  if (document.querySelector('.app').classList.contains('fullPage')) return;
+  event.preventDefault();
+  const stacked = listIsStacked();
+  paneDrag = {id:event.pointerId, stacked, start:event[stacked ? 'clientY' : 'clientX'], size:actualListSize(), changed:false};
+  paneDivider.setPointerCapture(event.pointerId);
+  paneDivider.classList.add('dragging');
+});
+
+paneDivider.addEventListener('pointermove', event => {
+  if (!paneDrag || event.pointerId !== paneDrag.id) return;
+  const coord = event[paneDrag.stacked ? 'clientY' : 'clientX'];
+  if (Math.abs(coord - paneDrag.start) > 1) paneDrag.changed = true;
+  setListSize(paneDrag.size + coord - paneDrag.start);
+});
+
+function endDividerDrag(event, cancelled) {
+  if (!paneDrag || event.pointerId !== paneDrag.id) return;
+  const changed = paneDrag.changed;
+  paneDrag = null;
+  paneDivider.classList.remove('dragging');
+  if (paneDivider.hasPointerCapture(event.pointerId)) paneDivider.releasePointerCapture(event.pointerId);
+  if (!cancelled && changed) persistListSize(actualListSize());
+  else applySavedListSizes();
+  if (!cancelled && !changed && event.pointerType !== 'mouse') {
+    const now = Date.now();
+    if (now - lastDividerTouchTap < 400) { lastDividerTouchTap = 0; resetListSizes(); }
+    else lastDividerTouchTap = now;
+  } else lastDividerTouchTap = 0;
+}
+
+paneDivider.addEventListener('pointerup', event => endDividerDrag(event, false));
+paneDivider.addEventListener('pointercancel', event => endDividerDrag(event, true));
+paneDivider.addEventListener('lostpointercapture', event => endDividerDrag(event, true));
+paneDivider.addEventListener('dblclick', event => { event.preventDefault(); resetListSizes(); });
+
+paneDivider.addEventListener('keydown', event => {
+  const stacked = listIsStacked();
+  if (event.key === 'Home') { event.preventDefault(); resetListSizes(); return; }
+  const direction = stacked
+    ? event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    : event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+  if (!direction) return;
+  event.preventDefault();
+  persistListSize(setListSize(actualListSize() + direction * (event.shiftKey ? 48 : 16)));
+});
+
+window.addEventListener('resize', () => { if (!paneDrag) applySavedListSizes(); });
+applySavedListSizes();
+
+function reportError(message) {
+  console.error(message);
+  if (window.DayPilot && DayPilot.Modal) DayPilot.Modal.alert(String(message), {top:125,width:490});
+  else alert(String(message));
+}
+
+function normalizeABC(text) { return String(text || '').replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n'); }
+
+function splitTunes(text) {
+  const lines = normalizeABC(text).split('\n');
+  const header=[], result=[];
+  let current=null;
+  for (const line of lines) {
+    if (/^\s*X\s*:/.test(line)) {
+      if (current) result.push(current.join('\n').trim());
+      current=[...header,line];
+    } else if (current) current.push(line);
+    else header.push(line);
+  }
+  if (current) result.push(current.join('\n').trim());
+  return result.filter(Boolean);
+}
+
+function tuneTitle(abc, i) {
+  const match = abc.match(/^[ \t]*T[ \t]*:[ \t]*([^\r\n]*)/m);
+  return match && match[1].trim() || `Tune ${i+1}`;
+}
+
+const SORT_OPERATIONS = [
+  {name:'Sort by Title (T:)',id:'T'}, {name:'Sort by Key (K:)',id:'K'},
+  {name:'Sort by Meter (M:)',id:'M'}, {name:'Sort by Rhythm (R:)',id:'R'},
+  {name:'Sort by Composer (C:)',id:'C'}, {name:'Sort by Notes (N:)',id:'N'},
+  {name:'Sort by Origin (O:)',id:'O'},
+  {name:'Sort by X:',id:'X'},
+  {name:'Restore to Original Order',id:'original'}
+];
+const SORT_TITLE_PREFIXES = {
+  'The ':', The','Da ':', Da','An ':', An','A ':', A',
+  'Le ':', Le','La ':', La','Ye ':', Ye','Les ':', Les',
+  'an ':', an','Der ':', Der','Die ':', Die','Das ':', Das',
+  'Ein ':', Ein','Eine ':', Eine'
+};
+const SORT_METER_WEIGHTS = {
+  'C|':1,'C':2,'2/2':10,'3/2':11,'2/4':7,'3/4':8,'4/4':3,
+  '5/4':12,'6/4':9,'7/4':13,'2/8':14,'3/8':15,'5/8':16,
+  '6/8':4,'7/8':17,'9/8':5,'10/8':18,'11/8':19,'12/8':6
+};
+
+function sortTitleKey(title){
+  for(const [prefix,suffix] of Object.entries(SORT_TITLE_PREFIXES))
+    if(title.startsWith(prefix))return title.slice(prefix.length)+suffix;
+  return title;
+}
+function sortLocaleCompare(a,b){
+  const base=a.localeCompare(b,'en',{sensitivity:'base'});
+  return base||a.localeCompare(b,'en',{sensitivity:'variant',caseFirst:'lower'});
+}
+function compareSortedTitles(a,b){
+  const aNum=/^(\d+)\.\s*/.exec(a.title),bNum=/^(\d+)\.\s*/.exec(b.title);
+  if(aNum&&bNum){const diff=parseInt(aNum[1],10)-parseInt(bNum[1],10);if(diff)return diff;}
+  else if(aNum)return -1;
+  else if(bNum)return 1;
+  return sortLocaleCompare(a.title,b.title);
+}
+function firstSortTag(abc,tag){
+  const prefix=tag+':';
+  for(const line of abc.split('\n')){
+    const trimmed=line.trim();
+    if(trimmed.startsWith(prefix))return trimmed.slice(2).trim();
+  }
+  return tag==='T'?'No Title':' ';
+}
+function splitBookForSorting(book){
+  const matches=[...book.matchAll(/^[ \t]*X[ \t]*:[^\n]*$/gm)];
+  if(!matches.length)return {header:book,parts:[]};
+  return {header:book.slice(0,matches[0].index),parts:matches.map((m,i)=>
+    book.slice(m.index,i+1<matches.length?matches[i+1].index:book.length))};
+}
+function sortTunebookABC(book,tag){
+  if(tag==='original'||!SORT_OPERATIONS.some(op=>op.id===tag))throw new Error('Unknown sorting field.');
+  const {header,parts}=splitBookForSorting(book);
+  if(parts.length<2)return book;
+  const indexed=parts.map((abc,index)=>({
+    abc,index,title:sortTitleKey(firstSortTag(abc,'T'))
+  }));
+  indexed.sort((a,b)=>compareSortedTitles(a,b)||a.index-b.index);
+  if(tag!=='T'){
+    const numeric = tag === 'M' || tag === 'X';
+    const ignoreCase=['R','C','N','O'].includes(tag);
+    indexed.forEach((item,i)=>{
+      let key=firstSortTag(item.abc,tag);
+      if(ignoreCase)key=key.toLowerCase();
+      item.key=numeric?(SORT_METER_WEIGHTS[key]??19):key;
+      item.titleRank=i;
+    });
+    indexed.sort((a,b)=>{
+      const cmp=numeric?a.key-b.key:sortLocaleCompare(a.key,b.key);
+      return cmp||a.titleRank-b.titleRank;
+    });
+  }
+  return header+indexed.map(item=>item.abc.replace(/\n*$/,'')+'\n\n').join('').replace(/\n*$/,'')+'\n';
+}
+function sortLoadedTuneEntries(entries,tag){
+  if(tag==='original'||!SORT_OPERATIONS.some(op=>op.id===tag))throw new Error('Unknown sorting field.');
+  const indexed=entries.map((tune,index)=>({tune,index,title:sortTitleKey(firstSortTag(tune.abc,'T'))}));
+  indexed.sort((a,b)=>compareSortedTitles(a,b)||a.index-b.index);
+  if (tag !== 'T') {
+    const ignoreCase = ['R','C','N','O'].includes(tag);
+    indexed.forEach((item, i) => {
+      let key;
+      if (tag === 'M') {
+        key = SORT_METER_WEIGHTS[firstSortTag(item.tune.abc, 'M')] ?? 19;
+      } else if (tag === 'X') {
+        key = parseInt(firstSortTag(item.tune.abc, 'X'), 10);
+        if (!Number.isFinite(key)) key = 9999;
+      } else {
+        key = firstSortTag(item.tune.abc, tag);
+        if (ignoreCase) key = key.toLowerCase();
+      }
+      item.key = key;
+      item.titleRank = i;
+    });
+    indexed.sort((a, b) => {
+      const cmp = (tag === 'M' || tag === 'X') ? a.key - b.key : sortLocaleCompare(a.key, b.key);
+      return cmp || a.titleRank - b.titleRank;
+    });
+  }
+  return indexed.map(item=>item.tune);
+}
+
+async function showSortDialog(){
+  if(!tunes.length||tunebookShareLoading)return;
+  const collectionGeneration=originalOrderGeneration;
+  const form=[
+    {html:'<div class="viewerSortHeading">Sort Tunes by Tag</div>'},
+    {html:'<p class="viewerSortIntro">Select an ABC tag to sort by, or restore the original order:</p>'},
+    {name:'Operation:',id:'tag',type:'select',options:SORT_OPERATIONS,cssClass:'viewerSortSelect'},
+    {html:'<p style="height:10px;margin:0" aria-hidden="true"></p>'}
+  ];
+  const result=await DayPilot.Modal.form(form,{tag:lastViewerSortTag},{
+    theme:'modal_flat',top:Math.min(80,Math.max(12,Math.round(window.innerHeight*.06))),
+    width:Math.max(275,Math.min(500,window.innerWidth-24)),
+    okText:'Sort',cancelText:'Cancel',autoFocus:false,scrollWithPage:false
+  });
+  if(result?.canceled||!result?.result||!tunes.length||tunebookShareLoading
+     ||collectionGeneration!==originalOrderGeneration)return;
+  const tag=result.result.tag;
+  if(!SORT_OPERATIONS.some(op=>op.id===tag))return;
+  lastViewerSortTag=tag;
+  try{
+    let reordered;
+    if(tag==='original'){
+      reordered=originalOrderSnapshot.map(snapshotTune);
+    } else {
+      reordered=sortLoadedTuneEntries(tunes,tag);
+    }
+    if(reordered.length!==tunes.length)throw new Error('Tune count changed during sorting.');
+    const changedOrder=reordered.some((tune,index)=>tune.id!==tunes[index].id);
+    if(changedOrder)viewerDirty=true;
+    fileLoadSerial++;
+    closeABCModal();
+    setModal('shareModal',false);setModal('lessonLinkModal',false);
+    tunes=reordered;
+    currentIndex=-1;
+    $('searchInput').value='';
+    $('tuneList').scrollTop=0;
+    $('scoreScroll').scrollTop=0;
+    invalidateTunebookShareCache();
+    selectTune(0);
+  }catch(error){reportError('Unable to sort tunes: '+(error?.message||error));}
+}
+
+$('sortBtn').addEventListener('click',()=>{if(!$('sortBtn').disabled)void showSortDialog();});
+
+async function showTuneListSettingsDialog(){
+  if(!window.DayPilot?.Modal?.form){reportError('Tune list settings dialog is unavailable.');return;}
+  const form=[
+    {html:'<div class="viewerSortHeading">Settings</div>'},
+    {name:'Tune list text size',id:'textSize',type:'select',cssClass:'viewerSortSelect',options:[
+      {id:'smaller',name:'Smaller'}, {id:'small',name:'Small'},
+      {id:'medium',name:'Medium'}, {id:'large',name:'Large'},
+      {id:'larger',name:'Larger'}
+    ]}
+  ];
+  const result=await DayPilot.Modal.form(form,{textSize:tuneListTextSize},{
+    theme:'modal_flat',top:Math.min(90,Math.max(12,Math.round(window.innerHeight*.08))),
+    width:Math.max(275,Math.min(480,window.innerWidth-24)),
+    okText:'Save',cancelText:'Cancel',autoFocus:false,scrollWithPage:false
+  });
+  if(result?.canceled||!result?.result)return;
+  if(Object.hasOwn(TUNE_LIST_FONT_SIZES,result.result.textSize))
+    applyTuneListTextSize(result.result.textSize,true);
+}
+$('tuneListSettingsBtn').addEventListener('click',()=>{void showTuneListSettingsDialog();});
+
+
+
+function normalizedKey(value) {
+  const key=String(value||'').trim();
+  if (!key) return '';
+  if (/^none(?:\s|$)/i.test(key)) return 'None';
+  if (/^HP(?:\s|$)/i.test(key)) return 'HP';
+  if (/^Hp(?:\s|$)/.test(key)) return 'Hp';
+  const match=/^([A-G])([#b]?)(.*)$/i.exec(key);
+  if (!match) return key;
+  const root=match[1].toUpperCase()+match[2];
+  const token=(match[3].trim().match(/^[a-z]+/i)||[])[0]?.toLowerCase()||'';
+  const modes={
+    '':'Major',maj:'Major',major:'Major',ion:'Ionian',ionian:'Ionian',
+    m:'Minor',min:'Minor',minor:'Minor',aeo:'Aeolian',aeolian:'Aeolian',
+    dor:'Dorian',dorian:'Dorian',mix:'Mixolydian',mixolydian:'Mixolydian',
+    phr:'Phrygian',phrygian:'Phrygian',lyd:'Lydian',lydian:'Lydian',
+    loc:'Locrian',locrian:'Locrian',modal:'Modal',exp:'Explicit',explicit:'Explicit'
+  };
+  const modifiers=new Set(['clef','middle','transpose','octave','stafflines','bass','treble','alto','tenor','percussion']);
+  const mode=Object.prototype.hasOwnProperty.call(modes,token)?modes[token]
+    :modifiers.has(token)?'Major'
+    :token?token.charAt(0).toUpperCase()+token.slice(1):'Major';
+  return root+' '+mode;
+}
+
+function tuneInfo(abc) {
+  const x=/^\s*X\s*:/mi.exec(abc);
+  const fileHeader=x?abc.slice(0,x.index):'';
+  const tuneText=x?abc.slice(x.index):abc;
+  const firstKey=/^[ \t]*K[ \t]*:[ \t]*([^\r\n]*)/mi.exec(tuneText);
+  const tuneHeader=firstKey?tuneText.slice(0,firstKey.index):tuneText;
+  const field=(text,tag)=>{
+    const m=new RegExp('^[ \\t]*'+tag+'[ \\t]*:[ \\t]*([^\\r\\n]*)','mi').exec(text);
+    return m?m[1].split('%')[0].trim():'';
+  };
+  const meter=field(tuneHeader,'M')||field(fileHeader,'M');
+  const rhythm=field(tuneHeader,'R')||field(fileHeader,'R');
+  const key=firstKey?firstKey[1].split('%')[0].trim():field(fileHeader,'K');
+  const titleCasedRhythm=rhythm.replace(/\p{L}+/gu,w=>w.charAt(0).toLocaleUpperCase()+w.slice(1).toLocaleLowerCase());
+  return [meter,titleCasedRhythm,normalizedKey(key)].filter(Boolean).join(' - ');
+}
+
+/* ============================================================
+   Reordenação de músicas na lista (arrastar e clicar)
+   ============================================================ */
+function tuneListHasActiveCollection() {
+  return tunes.length > 1;
+}
+
+function refreshReorderAvailability() {
+  const btn = $('reorderBtn');
+  if (!btn) return;
+  const can = tuneListHasActiveCollection();
+  btn.disabled = !can;
+  if (!can) {
+    tuneListMoveMode = false;
+    btn.classList.remove('active');
+    btn.setAttribute('aria-pressed', 'false');
+    $('tuneList')?.classList.remove('move-mode');
+  }
+}
+
+function setTuneListMoveMode(on) {
+  tuneListMoveMode = !!on && tuneListHasActiveCollection();
+  const btn = $('reorderBtn');
+  if (btn) {
+    btn.classList.toggle('active', tuneListMoveMode);
+    btn.setAttribute('aria-pressed', tuneListMoveMode ? 'true' : 'false');
+  }
+  $('tuneList')?.classList.toggle('move-mode', tuneListMoveMode);
+}
+
+function moveTuneByIndex(from, to) {
+  if (from === to) return false;
+  if (from < 0 || to < 0 || from >= tunes.length || to >= tunes.length) return false;
+
+  const activeId = currentIndex >= 0 ? tunes[currentIndex]?.id : null;
+
+  const [moved] = tunes.splice(from, 1);
+  tunes.splice(to, 0, moved);
+
+  const snapIdx = originalOrderSnapshot.findIndex(t => t.id === moved.id);
+  if (snapIdx >= 0) {
+    const [snapMoved] = originalOrderSnapshot.splice(snapIdx, 1);
+    originalOrderSnapshot.splice(Math.min(to, originalOrderSnapshot.length), 0, snapMoved);
+  }
+
+  if (activeId !== null) {
+    const newIdx = tunes.findIndex(t => t.id === activeId);
+    if (newIdx >= 0) currentIndex = newIdx;
+  }
+
+  viewerDirty = true;
+  tunebookShareCache = null;
+  currentTuneShareCache = null;
+  allTunesABCTTPayloadCache = null;
+
+  renderList();
+  refreshTunebookShareState();
+  refreshReorderAvailability();
+  updateSelectedNameTune();
+  return true;
+}
+
+function updateSelectedNameTune() {
+  const el = $('selectedName');
+  if (!el) return;
+  if (currentIndex >= 0 && tunes[currentIndex]) el.textContent = tunes[currentIndex].title;
+  else el.textContent = '';
+}
+
+function moveTuneByDelta(delta) {
+  if (currentIndex < 0) return;
+  const to = currentIndex + delta;
+  if (to < 0 || to >= tunes.length) return;
+  const id = tunes[currentIndex].id;
+  moveTuneByIndex(currentIndex, to);
+  requestAnimationFrame(() => {
+    const el = $('tuneList').querySelector(`.tune[data-id="${id}"]`);
+    el?.focus({ preventScroll: true });
+  });
+}
+
+function clearTuneDragIndicators() {
+  $('tuneList')?.querySelectorAll('.tune.drag-over-top,.tune.drag-over-bottom')
+    .forEach(el => el.classList.remove('drag-over-top', 'drag-over-bottom'));
+}
+
+function beginTuneDrag(event, tuneEl) {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  const id = Number(tuneEl.dataset.id);
+  const index = tunes.findIndex(t => t.id === id);
+  if (index < 0 || tunes.length < 2) return;
+
+  tuneDragState = {
+    id, index, pointerId: event.pointerId,
+    startX: event.clientX, startY: event.clientY, moved: false
+  };
+  $('tuneList').classList.add('reordering');
+  tuneEl.classList.add('dragging');
+  try { tuneEl.setPointerCapture(event.pointerId); } catch (_) {}
+}
+
+function handleTuneDragMove(event) {
+  const st = tuneDragState;
+  if (!st || event.pointerId !== st.pointerId) return;
+
+  if (!st.moved && Math.hypot(event.clientX - st.startX, event.clientY - st.startY) > 6) {
+    st.moved = true;
+  }
+  if (!st.moved) return;
+
+  event.preventDefault();
+  clearTuneDragIndicators();
+
+  const list = $('tuneList');
+  const items = [...list.querySelectorAll('.tune')];
+  const y = event.clientY;
+
+  for (const item of items) {
+    if (Number(item.dataset.id) === st.id) continue;
+    const r = item.getBoundingClientRect();
+    if (y >= r.top && y <= r.bottom) {
+      const above = y < r.top + r.height / 2;
+      item.classList.add(above ? 'drag-over-top' : 'drag-over-bottom');
+      st.targetIndex = tunes.findIndex(t => t.id === Number(item.dataset.id));
+      st.targetAbove = above;
+      break;
+    }
+  }
+  const sr = list.getBoundingClientRect();
+  if (y < sr.top + 28) list.scrollTop -= 8;
+  else if (y > sr.bottom - 28) list.scrollTop += 8;
+}
+
+function endTuneDrag(event) {
+  const st = tuneDragState;
+  if (!st || event.pointerId !== st.pointerId) return;
+  tuneDragState = null;
+  $('tuneList').classList.remove('reordering');
+  $('tuneList').querySelectorAll('.tune.dragging')
+    .forEach(el => el.classList.remove('dragging'));
+  clearTuneDragIndicators();
+
+  const dragged = $('tuneList').querySelector(`.tune[data-id="${st.id}"]`);
+  try { if (dragged?.hasPointerCapture(event.pointerId)) dragged.releasePointerCapture(event.pointerId); } catch (_) {}
+
+  if (!st.moved) {
+    const idx = tunes.findIndex(t => t.id === st.id);
+    if (idx >= 0) selectTune(idx);
+    return;
+  }
+
+  if (typeof st.targetIndex === 'number') {
+    let to = st.targetIndex;
+    if (st.index < to) to -= 1;
+    if (st.targetAbove === false && st.targetIndex > st.index) to += 1;
+    to = Math.max(0, Math.min(tunes.length - 1, to));
+    if (to !== st.index) moveTuneByIndex(st.index, to);
+  }
+}
+
+function wireTuneItemReorder(tuneEl) {
+  const id = Number(tuneEl.dataset.id);
+  const idx = tunes.findIndex(t => t.id === id);
+
+  const handle = document.createElement('span');
+  handle.className = 'tuneDragHandle';
+  handle.textContent = '⋮⋮';
+  handle.setAttribute('aria-hidden', 'true');
+  handle.title = 'Arrastar para reordenar';
+  handle.addEventListener('pointerdown', ev => {
+    ev.stopPropagation();
+    beginTuneDrag(ev, tuneEl);
+  });
+  handle.addEventListener('pointermove', handleTuneDragMove);
+  handle.addEventListener('pointerup', endTuneDrag);
+  handle.addEventListener('pointercancel', endTuneDrag);
+
+  tuneEl.addEventListener('pointerdown', ev => {
+    if (ev.target.closest('.tuneMoveButtons')) return;
+    if (ev.target.closest('.tuneDragHandle')) return;
+    beginTuneDrag(ev, tuneEl);
+  });
+  tuneEl.addEventListener('pointermove', handleTuneDragMove);
+  tuneEl.addEventListener('pointerup', endTuneDrag);
+  tuneEl.addEventListener('pointercancel', endTuneDrag);
+
+  const btns = document.createElement('span');
+  btns.className = 'tuneMoveButtons';
+
+  const up = document.createElement('button');
+  up.type = 'button';
+  up.textContent = '▲';
+  up.title = 'Mover para cima';
+  up.setAttribute('aria-label', 'Mover música para cima');
+  up.disabled = idx <= 0;
+  up.addEventListener('click', ev => {
+    ev.stopPropagation();
+    const cur = tunes.findIndex(t => t.id === id);
+    if (cur > 0) {
+      currentIndex = cur;
+      moveTuneByDelta(-1);
+    }
+  });
+
+  const down = document.createElement('button');
+  down.type = 'button';
+  down.textContent = '▼';
+  down.title = 'Mover para baixo';
+  down.setAttribute('aria-label', 'Mover música para baixo');
+  down.disabled = idx >= tunes.length - 1;
+  down.addEventListener('click', ev => {
+    ev.stopPropagation();
+    const cur = tunes.findIndex(t => t.id === id);
+    if (cur >= 0 && cur < tunes.length - 1) {
+      currentIndex = cur;
+      moveTuneByDelta(1);
+    }
+  });
+
+  btns.append(up, down);
+
+  tuneEl.prepend(handle);
+  tuneEl.append(btns);
+}
+
+document.addEventListener('click', ev => {
+  const btn = ev.target.closest?.('#reorderBtn');
+  if (!btn) return;
+  setTuneListMoveMode(!tuneListMoveMode);
+});
+
+/* ============================================================
+   renderList (com reordenação integrada)
+   ============================================================ */
+function renderList() {
+  const list=$('tuneList'),query=$('searchInput').value.toLocaleLowerCase().trim();
+  updateSourceStatus();
+  $('clearSearch').style.display = query ? 'block' : 'none';
+  list.replaceChildren();
+  const fragment=document.createDocumentFragment();
+  let found=0;
+  tunes.forEach((tune,index)=>{
+    if (!tune.title.toLocaleLowerCase().includes(query)) return;
+    const btn=document.createElement('button');
+    btn.type='button';btn.className='tune'+(index===currentIndex?' active':'');
+    btn.dataset.id=String(tune.id);
+    const title=document.createElement('span');title.className='tuneTitle';title.textContent=tune.title;
+    btn.appendChild(title);btn.title=tune.title;
+    if ($('showTuneInfo').checked && tune.info) {
+      const info=document.createElement('span');info.className='tuneInfo';info.textContent=tune.info;
+      btn.appendChild(info);
+    }
+    if (index===currentIndex) btn.setAttribute('aria-current','true');
+    btn.addEventListener('click',()=>selectTune(index));
+    wireTuneItemReorder(btn);
+    fragment.appendChild(btn);found++;
+  });
+  list.appendChild(fragment);
+  if (!found) {
+    const empty=document.createElement('div');empty.className='emptyList';
+    empty.textContent = tunes.length ? 'No matching tune titles.' : 'Open one or more ABC files, or drop them here.';
+    list.appendChild(empty);
+  }
+  refreshReorderAvailability();
+}
+
+function appendABC(text,{replace=false,source='ABC file'}={}) {
+  const parts=splitTunes(text);
+  if (!parts.length) throw new Error(`No ABC tunes were found in ${source}.`);
+  if (replace) {
+    closeABCModal();tunebookShareLoading=false;
+    if($('shareModal'))setModal('shareModal',false);
+    if($('lessonLinkModal'))setModal('lessonLinkModal',false);
+    tunes=[];currentIndex=-1;$('searchInput').value='';
+    collectionSourceNames=[source];
+    collectionSourceLabel=viewerSourceLabel(source);
+  }
+  const initial=tunes.length;
+  const initialOriginal=replace?[]:originalOrderSnapshot.map(snapshotTune);
+  for (const part of parts) tunes.push(makeTuneRecord(part,tunes.length));
+  rememberOriginalOrder(initialOriginal.concat(tunes.slice(initial)));
+  if(replace)viewerDirty=false;
+  invalidateTunebookShareCache();
+  renderList();
+  if (currentIndex<0) selectTune(0);
+  return tunes.length-initial;
+}
+
+function stopOldPlayer() {
+  playing=false;lastSystemTop=null;
+  if (player) {try {player.pause();} catch (_) {} player=null;}
+  if (playbackCursor) {playbackCursor.remove();playbackCursor=null;}
+}
+
+function syncABCModalToCurrentTune() {
+  const overlay = $('abcModalOverlay');
+  if (!overlay || overlay.hidden) return false;
+  if (studentLessonMode || currentIndex < 0 || !tunes[currentIndex]) {
+    closeABCModal();
+    return false;
+  }
+
+  const source = normalizeABC(tunes[currentIndex].abc);
+  const match = /^[ \t]*X[ \t]*:/m.exec(source);
+  if (!match) {
+    closeABCModal();
+    return false;
+  }
+
+  const xStart = match.index + match[0].indexOf('X');
+  const tuneABC = source.slice(xStart);
+  if (!/^[ \t]*X[ \t]*:/.test(tuneABC)) {
+    closeABCModal();
+    return false;
+  }
+
+  cancelABCEditTimer();
+  abcEditListPending = false;
+  clearABCEditWarning();
+  abcEditTuneId = tunes[currentIndex].id;
+  abcEditFilePrefix = source.slice(0, xStart);
+  abcEditLastValid = tuneABC;
+  abcEditComposing = false;
+
+  $('abcModalText').value = tuneABC;
+  $('abcModalTitle').textContent = 'ABC — ' + tunes[currentIndex].title;
+  updateABCModalNavButtons();
+  $('abcModalText').scrollTop = 0;
+  $('abcModalText').scrollLeft = 0;
+  return true;
+}
+
+function updateABCModalNavButtons() {
+  const prevBtn = $('abcModalPrevBtn');
+  const nextBtn = $('abcModalNextBtn');
+  const isOpen = !$('abcModalOverlay')?.hidden;
+  const hasTunes = Array.isArray(tunes) && tunes.length > 0 && currentIndex >= 0;
+
+  if (prevBtn) {
+    prevBtn.disabled = !isOpen || !hasTunes || currentIndex <= 0;
+  }
+  if (nextBtn) {
+    nextBtn.disabled = !isOpen || !hasTunes || currentIndex >= tunes.length - 1;
+  }
+}
+
+function stepABCModalTune(delta) {
+  if ($('abcModalOverlay')?.hidden) return;
+  if (!Array.isArray(tunes) || !tunes.length || currentIndex < 0) return;
+
+  commitABCEdit();
+  if (cancelABCEditTimer() && currentIndex >= 0 && tunes[currentIndex]) {
+    refreshTunebookShareState();
+    void rebuild();
+  }
+
+  const targetIndex = currentIndex + delta;
+  if (targetIndex < 0 || targetIndex >= tunes.length) return;
+  selectTune(targetIndex);
+}
+
+function selectTune(index) {
+  if (index < 0 || index >= tunes.length) return;
+  const abcModalWasOpen = !$('abcModalOverlay').hidden;
+  if (!abcModalWasOpen) closeABCModal();
+  currentIndex = index;
+  syncTransposeButtonState();
+  $('viewABCBtn').disabled = false;
+  $('tempoBtn').disabled = false;
+  renderList();
+  refreshTunebookShareState();
+  $('selectedName').textContent = tunes[index].title;
+  $('scoreScroll').scrollTop = 0;
+  if (abcModalWasOpen) syncABCModalToCurrentTune();
+  void rebuild();
+}
+const NEW_TUNE_ABC = 'X:1\nT:New Tune\nC:Traditional\nM:4/4\nL:1/4\nQ:1/4=90\nK:C\nCDEF| GABc|\n';
+
+function addNewTune(){
+  if (typeof studentLessonMode !== 'undefined' && studentLessonMode) return;
+  if (typeof tunebookShareLoading !== 'undefined' && tunebookShareLoading) return;
+
+  generation++;
+  stopOldPlayer();
+
+  const audioEl = $('audio');
+  if (audioEl) audioEl.replaceChildren();
+
+  closeABCModal();
+
+  const record = makeTuneRecord(NEW_TUNE_ABC, tunes.length);
+  if (!collectionSourceLabel) collectionSourceLabel = 'New tunebook';
+  tunes.push(record);
+  originalOrderSnapshot.push(snapshotTune(record));
+  originalOrderGeneration++;
+  viewerDirty = true;
+
+  const search = $('searchInput');
+  if (search) search.value = '';
+
+  fileLoadSerial++;
+  invalidateTunebookShareCache();
+  selectTune(tunes.length - 1);
+
+  const list = $('tuneList');
+  if (list) list.scrollTop = list.scrollHeight;
+
+  openABCModal();
+
+  const field = $('abcModalText');
+  if (field) {
+    const position = field.value.indexOf('T:New Tune');
+    if (position >= 0) {
+      field.setSelectionRange(position + 2, position + 'T:New Tune'.length);
+    }
+  }
+}
+
+async function deleteSelectedTune(){
+  if(studentLessonMode||tunebookShareLoading||currentIndex<0||!tunes[currentIndex])return;
+  const selected=tunes[currentIndex];
+  const message='Delete "'+selected.title+'" from this tunebook?<br/><br/>This cannot be undone.';
+  let confirmed=false;
+  try{
+    if(window.DayPilot?.Modal?.confirm){
+      const result=await DayPilot.Modal.confirm(message,{top:Math.min(125,Math.max(12,window.innerHeight*.08)),width:Math.min(490,window.innerWidth-24),scrollWithPage:false});
+      confirmed=!!(result&&!result.canceled&&result.result);
+    }else confirmed=window.confirm(message);
+  }catch(error){console.warn('Unable to confirm tune deletion:',error);return;}
+  if(!confirmed||studentLessonMode||tunebookShareLoading)return;
+  const index=tunes.findIndex(item=>item.id===selected.id);
+  if(index<0||index!==currentIndex)return;
+  generation++;stopOldPlayer();$('audio').replaceChildren();
+  closeABCModal();
+  fileLoadSerial++;
+  tunes.splice(index,1);
+  originalOrderSnapshot=originalOrderSnapshot.filter(item=>item.id!==selected.id);
   originalOrderGeneration++;
   viewerDirty=true;
   invalidateTunebookShareCache();
@@ -3074,7 +4327,6 @@ $('addTuneBtn').addEventListener('click',addNewTune);
 $('abcModalAddTuneBtn').addEventListener('click',addNewTune);
 $('deleteTuneBtn').addEventListener('click',()=>{void deleteSelectedTune();});
 $('clearTunesBtn').addEventListener('click',()=>{void clearAllTunes();});
-
 function tabParam(mode) {
   const params={responsive:'resize',expandToWidest:true,add_classes:true,selectionColor:'#ee0000',disallowTablatureOnly:true};
   const tab=(instrument,tuning,label,extra={})=>({instrument,tuning,label,highestNote:"f'",...extra});
@@ -3551,6 +4803,8 @@ async function enablePlayback() {
 }
 
 function fileNameOK(file){return /\.(?:abc|txt)$/i.test(file.name)||(!file.name&&file.type==='text/plain');}
+
+
 
 async function addFiles(files) {
   if(files.length)closeABCModal({flushRedraw:true});
@@ -4222,221 +5476,1846 @@ function installTunebookShareUI(){
   });
   $('shareCurrentDialogBtn').addEventListener('click',()=>{
     if($('shareCurrentDialogBtn').disabled)return;
-    const url=buildCurrentTuneShareURL();
-    if(!shareLinkFits(url)){reportError('The selected tune is too large to share as a link.');return;}
-    showShareLinkDialog('current',url);
+    const link=buildCurrentTuneShareURL();
+    if(!shareLinkFits(link)){reportError('This tune is too large to share as a link.');return;}
+    showShareLinkDialog('current',link);
   });
   $('shareAllDialogBtn').addEventListener('click',()=>{
     if($('shareAllDialogBtn').disabled)return;
-    const url=buildTunebookShareURL();
-    if(!shareLinkFits(url)){reportError('The tunebook is too large to share as a link.');return;}
-    showShareLinkDialog('all',url);
+    const link=buildTunebookShareURL();if(!shareLinkFits(link)){reportError('The tunebook is too large to share as a link.');return;}
+    showShareLinkDialog('all',link);
+  });
+  const configureLesson=(scope)=>{
+    lessonScope=scope;
+    setModal('shareModal',false);refreshTunebookShareState();setModal('lessonModal',true);
+  };
+  $('configureCurrentLessonBtn').addEventListener('click',()=>{
+    if(!$('configureCurrentLessonBtn').disabled)configureLesson('current');
+  });
+  $('configureLessonBtn').addEventListener('click',()=>{
+    if(!$('configureLessonBtn').disabled)configureLesson('all');
   });
   $('openCurrentInABCTTShareBtn').addEventListener('click',()=>{if(!$('openCurrentInABCTTShareBtn').disabled)openABCTTFromSharing('current');});
   $('openAllInABCTTShareBtn').addEventListener('click',()=>{if(!$('openAllInABCTTShareBtn').disabled)openABCTTFromSharing('all');});
-  $('openCurrentInToolBtn').addEventListener('click',()=>{if(!$('openCurrentInToolBtn').disabled)openABCTTFromSharing('current');});
-  $('openAllInToolBtn').addEventListener('click',()=>{if(!$('openAllInToolBtn').disabled)openABCTTFromSharing('all');});
-  $('configureCurrentLessonBtn').addEventListener('click',()=>{
-    if($('configureCurrentLessonBtn').disabled)return;
-    lessonScope='current';setModal('shareModal',false);setModal('lessonModal',true);restoreLessonDraft();refreshTunebookShareState();
-  });
-  $('configureLessonBtn').addEventListener('click',()=>{
-    if($('configureLessonBtn').disabled)return;
-    lessonScope='all';setModal('shareModal',false);setModal('lessonModal',true);restoreLessonDraft();refreshTunebookShareState();
-  });
+  $('openCurrentInToolBtn').addEventListener('click',()=>{if(!$('openCurrentInToolBtn').disabled)ViewerExternal_Open('current');});
+  $('openAllInToolBtn').addEventListener('click',()=>{if(!$('openAllInToolBtn').disabled)ViewerExternal_Open('all');});
   $('lessonCloseBtn').addEventListener('click',()=>setModal('lessonModal',false));
+  restoreLessonDraft();
+  $('lessonTitleInput').addEventListener('input',saveLessonDraft);
+  $('lessonInstructionsInput').addEventListener('input',saveLessonDraft);
   $('lessonSaveConfigBtn').addEventListener('click',async()=>{
-    if($('lessonSaveConfigBtn').disabled)return;
-    saveLessonDraft();
     try{
-      const config=lessonConfigObject();
-      const filename=await askLessonFileName('Save lesson configuration as:',config.title||'lesson');
-      if(filename)await saveLessonText(filename,JSON.stringify(config,null,2),'application/json;charset=utf-8');
+      const filename=await askLessonFileName('Save lesson file name:',$('lessonTitleInput').value||'saved_lesson');
+      if(filename)await saveLessonText(filename,JSON.stringify(lessonConfigObject(),null,2));
     }catch(e){reportError('Unable to save lesson configuration: '+(e?.message||e));}
   });
   $('lessonLoadConfigBtn').addEventListener('click',()=>$('lessonConfigFile').click());
+  if(IS_IOS)$('lessonConfigFile').removeAttribute('accept');
   $('lessonConfigFile').addEventListener('change',async ev=>{
-    const file=ev.target.files?.[0];ev.target.value='';
-    if(!file)return;
-    try{await loadLessonConfigFile(file);}catch(e){reportError('Unable to load lesson configuration: '+(e?.message||e));}
+    const file=ev.target.files?.[0];ev.target.value='';if(!file)return;
+    try{await loadLessonConfigFile(file);}catch(e){reportError('Unable to load lesson: '+(e?.message||e));}
   });
   $('lessonShareBtn').addEventListener('click',()=>{
-    if($('lessonShareBtn').disabled)return;
-    saveLessonDraft();
     try{
-      const url=lessonShareURL($('lessonTitleInput').value,$('lessonInstructionsInput').value);
-      if(!shareLinkFits(url)){reportError('The lesson link is too long to share.');return;}
-      showShareLinkDialog('lesson',url);
+      saveLessonDraft();
+      const link=lessonShareURL($('lessonTitleInput').value,$('lessonInstructionsInput').value);
+      if(!shareLinkFits(link)){reportError('This lesson is too large for a share link. Save a Lesson Configuration instead.');return;}
+      showShareLinkDialog('lesson',link);
     }catch(e){reportError('Unable to create lesson link: '+(e?.message||e));}
   });
-  $('lessonLinkCloseBtn').addEventListener('click',()=>{
-    setModal('lessonLinkModal',false);
-    if(shareLinkDialogKind==='lesson')setModal('lessonModal',true);
-  });
   $('lessonCopyLinkBtn').addEventListener('click',async()=>{
-    const text=$('lessonLinkOutput').value;
-    const ok=await copyLessonText(text);
-    reportError(ok?'Link copied to clipboard.':'Unable to copy the link.');
+    const copied=await copyLessonText($('lessonLinkOutput').value);
+    if(window.DayPilot?.Modal?.alert)await DayPilot.Modal.alert(copied?'Share link copied to the clipboard.':'Unable to copy the share link.',{top:100,width:460});
+    else if(!copied)reportError('Unable to copy the share link.');
   });
   $('lessonSaveLinkBtn').addEventListener('click',async()=>{
-    try{await saveLessonText('abc-tunebook-share-link.txt',$('lessonLinkOutput').value,'text/plain;charset=utf-8');}
-    catch(e){reportError('Unable to save link: '+(e?.message||e));}
+    try{
+      const filename=await askLessonFileName('Save share link file name:',shareLinkDialogKind==='lesson'
+        ? ($('lessonTitleInput').value||'Lesson')+' Lesson Link'
+        :shareLinkDialogKind==='current'?(tunes[currentIndex]?.title||'Tune')+' Share Link':'All Tunes Share Link');
+      if(filename)await saveLessonText(filename,$('lessonLinkOutput').value+'\n');
+    }catch(e){reportError('Unable to save share link: '+(e?.message||e));}
   });
   $('lessonTestLinkBtn').addEventListener('click',()=>{
-    const url=$('lessonLinkOutput').value.trim();
-    if(url)window.open(url,'_blank','noopener,noreferrer');
+    const link=$('lessonLinkOutput').value.trim();if(link)window.open(link,'_blank','noopener');
   });
-  $('lessonOpenABCTTBtn').addEventListener('click',()=>openSharedLinkInABCTT());
+  $('lessonOpenABCTTBtn').addEventListener('click',openSharedLinkInABCTT);
+  $('lessonLinkCloseBtn').addEventListener('click',()=>setModal('lessonLinkModal',false));
   $('studentLessonStartBtn').addEventListener('click',()=>{
+    lessonIntroductionPending=false;
     setModal('studentLessonModal',false);
-    studentLessonMode=false;lessonIntroductionPending=false;
-    document.body.classList.remove('lessonMode');
-    $('enableOverlay').classList.remove('open');
-    refreshTunebookShareState();
+    if(REQUIRES_PLAYBACK_ENABLE_GESTURE&&needsGesture&&!unlocked)void enablePlayback();
+    else if(currentIndex>=0)void rebuild();
   });
-  $('studentLessonHelpBtn').addEventListener('click',()=>openInstructionsAt('studentLessonInstructionsSection'));
-}
-
-function applyIncomingLesson(params){
-  const meta=incomingLessonData(params);
-  if(!meta)return false;
-  const abc=decompressTunebookPayload(params.get('def'));
-  validateIncomingABC(abc);
-  if(params.has('format'))$('displayMode').value=params.get('format');
-  studentLessonMode=true;
-  lessonIntroductionPending=true;
-  document.body.classList.add('lessonMode');
-  $('studentLessonTitle').textContent=meta.title||'Lesson';
-  $('studentLessonInstructions').textContent=meta.instructions||'';
-  needsGesture=REQUIRES_PLAYBACK_ENABLE_GESTURE;
-  endStudentLessonForFileLoad();
-  studentLessonMode=true;lessonIntroductionPending=true;
-  document.body.classList.add('lessonMode');
-  $('studentLessonTitle').textContent=meta.title||'Lesson';
-  $('studentLessonInstructions').textContent=meta.instructions||'';
-  fileLoadSerial++;
-  appendABC(abc,{replace:true,source:'lesson link'});
-  setModal('studentLessonModal',true);
   refreshTunebookShareState();
-  return true;
 }
-
-function processIncomingParams(){
-  const params=new URLSearchParams(window.location.search);
-  if(params.get('lesson')==='1'){
-    try{if(applyIncomingLesson(params))return;}catch(e){reportError('Unable to load the lesson link: '+(e?.message||e));}
-  }
-  if(params.has('def')){
-    try{
-      const abc=decompressTunebookPayload(params.get('def'));
-      validateIncomingABC(abc);
-      if(params.has('format')&&VALID_MODES.has(params.get('format')))$('displayMode').value=params.get('format');
-      appendABC(abc,{replace:true,source:'share link'});
-    }catch(e){reportError('Unable to load shared tunebook: '+(e?.message||e));}
-  }
-}
-
-/* GitHub UI */
-(function installGitHubUI(){
-  const KEY='abc-tunebook:github-settings';
-  const ghToken=$('ghToken'),ghOwner=$('ghOwner'),ghRepo=$('ghRepo'),ghBranch=$('ghBranch'),ghFolder=$('ghFolder'),
-    ghFileSelect=$('ghFileSelect'),ghFileName=$('ghFileName'),ghStatus=$('ghStatus');
-  if(!ghToken)return;
+function loadIncomingTunebookLink(){
+  const params=new URLSearchParams(location.search),payload=params.get('def');
+  if(!payload){if(params.get('lesson')==='1')reportError('Unable to open lesson: the link is incomplete.');return;}
   try{
-    const s=JSON.parse(localStorage.getItem(KEY)||'null');
-    if(s){if(s.token)ghToken.value=s.token;if(s.owner)ghOwner.value=s.owner;if(s.repo)ghRepo.value=s.repo;if(s.branch)ghBranch.value=s.branch;if(s.folder)ghFolder.value=s.folder;}
-  }catch(_){}
-  function saveGhSettings(){
-    try{localStorage.setItem(KEY,JSON.stringify({token:ghToken.value,owner:ghOwner.value,repo:ghRepo.value,branch:ghBranch.value,folder:ghFolder.value}));}catch(_){}
+    const lesson=incomingLessonData(params);
+    const abc=validateIncomingABC(decompressTunebookPayload(payload));
+    const mode=params.get('format');
+    if(mode!==null&&!VALID_MODES.has(mode))throw new Error('The shared display mode is invalid.');
+    if(mode!==null)$('displayMode').value=mode;
+    studentLessonMode=!!lesson;
+    lessonIntroductionPending=!!lesson;
+    document.body.classList.toggle('lessonMode',studentLessonMode);
+    fileLoadSerial++;needsGesture=REQUIRES_PLAYBACK_ENABLE_GESTURE&&!unlocked;
+    appendABC(abc,{replace:true,source:lesson?'lesson link':'share link'});
+    if(lesson){
+      $('studentLessonTitle').textContent=lesson.title||'Lesson';
+      $('studentLessonInstructions').textContent=lesson.instructions;
+      setModal('studentLessonModal',true);
+      $('enableOverlay').classList.remove('open');
+    }
+    refreshTunebookShareState();
+  }catch(e){
+    studentLessonMode=false;lessonIntroductionPending=false;
+    reportError('Unable to open share/lesson link: '+(e?.message||e));
   }
-  function ghTargetInfo(){
-    const el=$('ghTargetInfo');
-    if(el)el.textContent=`${ghOwner.value}/${ghRepo.value} · ${ghBranch.value} · ${ghFolder.value}`;
+}
+installTunebookShareUI();
+if(document.readyState==='complete')loadIncomingTunebookLink();
+else window.addEventListener('load',loadIncomingTunebookLink,{once:true});
+
+function ViewerExternal_IsMobile(){
+  return IS_IOS || /Android/i.test(navigator.userAgent) ||
+    /Android/i.test(navigator.userAgentData?.platform || '') ||
+    window.innerWidth <= 760;
+}
+function ViewerExternal_Analytics(type,label){try{if(typeof gtag==='function')gtag('event',label,{event_category:type});}catch(_){}}
+
+var EXTERNAL_TOOL_FAVORITES_STORAGE_KEY = "ABCTunebookViewer_ExternalToolFavorites";
+var gExternalToolFavorites = [];
+var gExternalToolFavoritesEditSelection = null;
+var gExternalToolFavoritesMobileItem = null;
+var gExternalToolFavoritesMobileOrder = [];
+var gExternalToolsLastTab = "mytools";
+
+function ExternalToolFavorites_EnsureButtonStyles() {
+  if (document.getElementById("external-favorites-button-styles")) return;
+  var style = document.createElement("style");
+  style.id = "external-favorites-button-styles";
+  style.textContent =
+    '#external_tools_panel_mytools .external-favorites-management-button {' +
+      '-webkit-appearance:none;appearance:none;box-sizing:border-box;' +
+      'min-width:175px;height:38px;padding:6px 14px;' +
+      'background-color:#f2f2f2;color:#111;border:1px solid #aaa;' +
+      'border-radius:8px;font:11pt/1.2 Helvetica,Arial,sans-serif;' +
+      'box-shadow:0 1px 2px rgba(0,0,0,.12);cursor:pointer;' +
+      'transition:background-color .12s ease,transform .1s ease;}' +
+    '#external_tools_favorites_order.external-favorites-management-button {min-width:155px;}' +
+    '#external_tools_panel_mytools .external-favorites-management-button:focus-visible {' +
+      'outline:2px solid #226bcc;outline-offset:2px;}' +
+    '@media (hover:hover) {' +
+      '#external_tools_panel_mytools .external-favorites-management-button:hover {' +
+        'background-color:palegreen;transform:scale(1.04);}' +
+    '}';
+  document.head.appendChild(style);
+}
+
+function ExternalToolFavorites_EscapeHTML(value) {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function ExternalToolFavorites_Load() {
+  try {
+    var saved = localStorage.getItem(EXTERNAL_TOOL_FAVORITES_STORAGE_KEY);
+    if (saved === null) return;
+    var parsed = JSON.parse(saved);
+    if (Array.isArray(parsed)) {
+      gExternalToolFavorites = Array.from(new Set(parsed.filter(function(id) {
+        return typeof id === "string" && id.startsWith("external_");
+      })));
+    }
+  } catch (e) {}
+}
+
+function ExternalToolFavorites_Save() {
+  try {
+    localStorage.setItem(EXTERNAL_TOOL_FAVORITES_STORAGE_KEY, JSON.stringify(gExternalToolFavorites));
+  } catch (e) {}
+}
+
+function ExternalToolFavorites_GetCatalog() {
+  var items = [];
+  [
+    { panel: "external_tools_panel_abc", group: "Michael's Tools" },
+    { panel: "external_tools_panel_other", group: "3rd-Party Tools" }
+  ].forEach(function(source) {
+    var panel = document.getElementById(source.panel);
+    if (!panel) return;
+    panel.querySelectorAll(".external-tool > img[id]").forEach(function(img) {
+      var caption = img.parentElement.querySelector("div");
+      items.push({
+        id: img.id,
+        group: source.group,
+        label: caption ? caption.textContent.trim() : img.alt,
+        img: img
+      });
+    });
+  });
+  return items;
+}
+
+function ExternalToolFavorites_RenderPanel() {
+  var panel = document.getElementById("external_tools_favorites_grid");
+  var orderButton = document.getElementById("external_tools_favorites_order");
+  if (!panel) return;
+
+  var catalog = ExternalToolFavorites_GetCatalog();
+  var byId = new Map(catalog.map(function(item) { return [item.id, item]; }));
+  var selected = gExternalToolFavorites.filter(function(id) { return byId.has(id); });
+  if (selected.length !== gExternalToolFavorites.length) {
+    gExternalToolFavorites = selected;
+    ExternalToolFavorites_Save();
   }
-  ghTargetInfo();
-  [ghToken,ghOwner,ghRepo,ghBranch,ghFolder].forEach(el=>el?.addEventListener('change',()=>{saveGhSettings();ghTargetInfo();}));
-  async function ghApi(path,opts={}){
-    const url=`https://api.github.com/repos/${ghOwner.value}/${ghRepo.value}/${path}`;
-    const res=await fetch(url,{...opts,headers:{'Accept':'application/vnd.github+json','Authorization':'Bearer '+ghToken.value,'Content-Type':'application/json',...(opts.headers||{})}});
-    if(!res.ok){let msg=await res.text();try{const j=JSON.parse(msg);msg=j.message||msg;}catch(_){}throw new Error(`GitHub ${res.status}: ${msg}`);}
-    return res.status===204?null:res.json();
+
+  if (orderButton) orderButton.style.display = selected.length > 1 ? "inline-block" : "none";
+  panel.replaceChildren();
+
+  if (!selected.length) {
+    var empty = document.createElement("p");
+    empty.style.cssText = "grid-column:1/-1;text-align:center;font:12pt/1.5 Helvetica,Arial,sans-serif;margin:48px 10px 0;";
+    empty.textContent = "No tools selected. Click Edit My Tools to choose your favorite tools.";
+    panel.appendChild(empty);
+    return;
   }
-  function b64EncodeUnicode(str){return btoa(unescape(encodeURIComponent(str)));}
-  function b64DecodeUnicode(str){return decodeURIComponent(escape(atob(str.replace(/\n/g,''))));}
-  $('ghListBtn').addEventListener('click',async()=>{
-    try{
-      ghStatus.textContent='Listando…';
-      const folder=ghFolder.value.replace(/^\/+|\/+$/g,'');
-      const data=await ghApi(`contents/${folder}?ref=${encodeURIComponent(ghBranch.value)}`);
-      const files=(Array.isArray(data)?data:[]).filter(f=>f.type==='file'&&/\.(abc|txt)$/i.test(f.name));
-      ghFileSelect.replaceChildren(new Option('— Selecione um arquivo —',''));
-      files.forEach(f=>ghFileSelect.append(new Option(f.name,f.name)));
-      ghStatus.textContent=`${files.length} arquivo(s) encontrado(s).`;
-    }catch(e){ghStatus.textContent='Erro: '+e.message;}
+
+  selected.forEach(function(id) {
+    var item = byId.get(id);
+    var copy = item.img.parentElement.cloneNode(true);
+    var image = copy.querySelector("img");
+    image.id = "external_favorite_" + id;
+    copy.id = "external_favorite_card_" + id;
+    copy.style.cursor = "pointer";
+    copy.setAttribute("role", "button");
+    copy.setAttribute("tabindex", "0");
+    copy.setAttribute("aria-label", item.img.title || ("Open " + item.label));
+    copy.onclick = function() {
+      var original = document.getElementById(id);
+      if (original) original.click();
+    };
+    copy.onkeydown = function(event) {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        copy.click();
+      }
+    };
+    panel.appendChild(copy);
   });
-  ghFileSelect.addEventListener('change',()=>{if(ghFileSelect.value)ghFileName.value=ghFileSelect.value;});
-  $('ghSaveBtn').addEventListener('click',async()=>{
-    const name=(ghFileName.value||'').trim();
-    if(!name){ghStatus.textContent='Informe o nome do arquivo.';return;}
-    if(!tunes.length){ghStatus.textContent='Nenhuma música carregada.';return;}
-    try{
-      ghStatus.textContent='Salvando…';
-      const folder=ghFolder.value.replace(/^\/+|\/+$/g,'');
-      const path=`${folder}/${name}`;
-      let sha=null;
-      try{const existing=await ghApi(`contents/${path}?ref=${encodeURIComponent(ghBranch.value)}`);sha=existing?.sha||null;}catch(_){}
-      const body={message:`Update ${name}`,content:b64EncodeUnicode(allTunesExportABC()),branch:ghBranch.value};
-      if(sha)body.sha=sha;
-      await ghApi(`contents/${path}`,{method:'PUT',body:JSON.stringify(body)});
-      ghStatus.textContent='Salvo com sucesso.';
-    }catch(e){ghStatus.textContent='Erro: '+e.message;}
+}
+
+function ExternalToolFavorites_ClearEditSelection() {
+  if (!gExternalToolFavoritesEditSelection) return;
+  gExternalToolFavoritesEditSelection.clear();
+  document.querySelectorAll("#external_favorites_edit_list .external-favorites-edit-check").forEach(function(box) {
+    box.checked = false;
   });
-  $('ghFetchBtn').addEventListener('click',async()=>{
-    const name=(ghFileName.value||'').trim();
-    if(!name){ghStatus.textContent='Informe o nome do arquivo.';return;}
-    try{
-      ghStatus.textContent='Buscando…';
-      const folder=ghFolder.value.replace(/^\/+|\/+$/g,'');
-      const data=await ghApi(`contents/${folder}/${name}?ref=${encodeURIComponent(ghBranch.value)}`);
-      const content=b64DecodeUnicode(data.content);
-      appendABC(content,{replace:true,source:'GitHub '+name});
-      ghStatus.textContent='Carregado.';
-      setModal('githubModal',false);
-    }catch(e){ghStatus.textContent='Erro: '+e.message;}
+}
+
+function ExternalToolFavorites_EditDialog() {
+  ViewerExternal_Analytics("action", "EditExternalToolFavorites");
+  var catalog = ExternalToolFavorites_GetCatalog();
+  var current = new Set(gExternalToolFavorites);
+  gExternalToolFavoritesEditSelection = new Set(gExternalToolFavorites);
+  var mobile = ViewerExternal_IsMobile();
+  var html = '<p style="text-align:center;font-size:18pt;font-family:helvetica;margin-bottom:18px;">Edit My Tools</p>' +
+    '<p style="font:12pt/1.5 helvetica;margin-bottom:12px;">Select the external tools you want displayed on the My Tools tab.</p>' +
+    '<div id="external_favorites_edit_list" style="max-height:' + Math.max(240, window.innerHeight - 390) + 'px;overflow-y:auto;padding:4px 8px 8px 2px;">';
+
+  ["Michael's Tools", "3rd-Party Tools"].forEach(function(group) {
+    var tools = catalog.filter(function(t) { return t.group === group; });
+    if (!tools.length) return;
+    html += '<div style="font:bold 13pt helvetica;margin:18px 0 16px;">' + ExternalToolFavorites_EscapeHTML(group) + '</div>';
+    html += '<div style="display:grid;grid-template-columns:' + (mobile ? '1fr' : 'repeat(2,minmax(0,1fr))') + ';gap:9px 18px;">';
+    tools.forEach(function(tool) {
+      html += '<label style="display:flex;gap:10px;align-items:flex-start;font:11pt/1.35 helvetica;cursor:pointer;">' +
+        '<input class="external-favorites-edit-check" type="checkbox" data-tool-id="' + tool.id + '"' +
+        (current.has(tool.id) ? ' checked' : '') + ' style="flex:0 0 auto;margin-top:2px;">' +
+        '<span>' + ExternalToolFavorites_EscapeHTML(tool.label) + '</span></label>';
+    });
+    html += '</div>';
   });
-  $('ghRenameBtn').addEventListener('click',async()=>{
-    const oldName=(ghFileSelect.value||'').trim();
-    const newName=(ghFileName.value||'').trim();
-    if(!oldName||!newName||oldName===newName){ghStatus.textContent='Selecione um arquivo e informe o novo nome.';return;}
-    try{
-      ghStatus.textContent='Renomeando…';
-      const folder=ghFolder.value.replace(/^\/+|\/+$/g,'');
-      const src=await ghApi(`contents/${folder}/${oldName}?ref=${encodeURIComponent(ghBranch.value)}`);
-      const content=src.content;
-      await ghApi(`contents/${folder}/${newName}`,{method:'PUT',body:JSON.stringify({message:`Rename ${oldName} to ${newName}`,content,branch:ghBranch.value})});
-      await ghApi(`contents/${folder}/${oldName}`,{method:'DELETE',body:JSON.stringify({message:`Remove ${oldName}`,sha:src.sha,branch:ghBranch.value})});
-      ghStatus.textContent='Renomeado.';
-    }catch(e){ghStatus.textContent='Erro: '+e.message;}
+  html += '</div>';
+
+  var editPromise = DayPilot.Modal.form([{ html: html }], {}, {
+    theme: "modal_flat",
+    top: 35,
+    width: mobile ? Math.max(300, Math.min(700, window.innerWidth - 24)) : 700,
+    scrollWithPage: false,
+    autoFocus: false,
+    okText: "Save"
   });
-  $('ghDeleteBtn').addEventListener('click',async()=>{
-    const name=(ghFileName.value||'').trim();
-    if(!name){ghStatus.textContent='Informe o nome do arquivo.';return;}
-    if(!confirm(`Excluir "${name}" do GitHub?`))return;
-    try{
-      ghStatus.textContent='Excluindo…';
-      const folder=ghFolder.value.replace(/^\/+|\/+$/g,'');
-      const src=await ghApi(`contents/${folder}/${name}?ref=${encodeURIComponent(ghBranch.value)}`);
-      await ghApi(`contents/${folder}/${name}`,{method:'DELETE',body:JSON.stringify({message:`Delete ${name}`,sha:src.sha,branch:ghBranch.value})});
-      ghStatus.textContent='Excluído.';
-    }catch(e){ghStatus.textContent='Erro: '+e.message;}
+
+  var editList = document.getElementById("external_favorites_edit_list");
+  if (editList) {
+    editList.querySelectorAll(".external-favorites-edit-check").forEach(function(box) {
+      box.onchange = function() {
+        if (!gExternalToolFavoritesEditSelection) return;
+        var id = box.getAttribute("data-tool-id");
+        if (box.checked) gExternalToolFavoritesEditSelection.add(id);
+        else gExternalToolFavoritesEditSelection.delete(id);
+      };
+    });
+  }
+
+  setTimeout(function() {
+    var list = document.getElementById("external_favorites_edit_list");
+    var modal = list && list.closest(".modal_flat_main");
+    var cancel = modal && modal.querySelector(".modal_flat_cancel");
+    if (!cancel || !cancel.parentNode) return;
+    var clear = document.createElement("button");
+    clear.type = "button";
+    clear.textContent = "Clear All";
+    clear.className = "external-favorites-clear";
+    clear.onclick = function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      ExternalToolFavorites_ClearEditSelection();
+    };
+    var buttonRow = cancel.parentNode;
+    buttonRow.insertBefore(clear, cancel);
+
+    buttonRow.style.display = "flex";
+    buttonRow.style.justifyContent = "center";
+    buttonRow.style.alignItems = "center";
+    buttonRow.style.flexWrap = "nowrap";
+    buttonRow.style.gap = mobile ? "6px" : "12px";
+    buttonRow.style.whiteSpace = "nowrap";
+    buttonRow.querySelectorAll("button").forEach(function(button) {
+      button.style.boxSizing = "border-box";
+      button.style.flex = "0 1 112px";
+      button.style.width = "112px";
+      button.style.minWidth = "0";
+      button.style.maxWidth = "112px";
+      button.style.whiteSpace = "nowrap";
+      button.style.margin = "0";
+      button.style.fontSize = mobile ? "13px" : "16px";
+      button.style.padding = mobile ? "10px 3px" : "10px 12px";
+    });
+  }, 0);
+
+  editPromise.then(function(result) {
+    if (!result || result.canceled) {
+      gExternalToolFavoritesEditSelection = null;
+      return;
+    }
+    var checked = gExternalToolFavoritesEditSelection || new Set();
+    var available = new Set(catalog.map(function(t) { return t.id; }));
+    var next = gExternalToolFavorites.filter(function(id) {
+      return available.has(id) && checked.has(id);
+    });
+    catalog.forEach(function(t) {
+      if (checked.has(t.id) && next.indexOf(t.id) === -1) next.push(t.id);
+    });
+    gExternalToolFavoritesEditSelection = null;
+    gExternalToolFavorites = next;
+    ExternalToolFavorites_Save();
+    ExternalToolFavorites_RenderPanel();
   });
-  $('githubBtn')?.addEventListener('click',()=>{ghTargetInfo();setModal('githubModal',true);});
-  $('ghCloseBtn')?.addEventListener('click',()=>setModal('githubModal',false));
+}
+
+function ExternalToolFavorites_MobileSelect(item) {
+  if (gExternalToolFavoritesMobileItem) {
+    gExternalToolFavoritesMobileItem.classList.remove("draggable_tune_mobile_selected");
+  }
+  gExternalToolFavoritesMobileItem = item;
+  if (item) item.classList.add("draggable_tune_mobile_selected");
+}
+
+function ExternalToolFavorites_RefreshMobileOrder() {
+  var list = document.getElementById("external_favorites_mobile_sortable");
+  if (!list) return;
+  gExternalToolFavoritesMobileOrder = Array.from(list.children).map(function(el) {
+    return el.getAttribute("data-tool-id");
+  });
+}
+
+function ExternalToolFavorites_MobileUp() {
+  var item = gExternalToolFavoritesMobileItem;
+  if (!item || !item.previousElementSibling) return;
+  item.parentElement.insertBefore(item, item.previousElementSibling);
+  ExternalToolFavorites_RefreshMobileOrder();
+}
+
+function ExternalToolFavorites_MobileDown() {
+  var item = gExternalToolFavoritesMobileItem;
+  if (!item || !item.nextElementSibling) return;
+  var after = item.nextElementSibling.nextElementSibling;
+  if (after) item.parentElement.insertBefore(item, after);
+  else item.parentElement.appendChild(item);
+  ExternalToolFavorites_RefreshMobileOrder();
+}
+
+function ExternalToolFavorites_OrderDialog() {
+  var catalog = ExternalToolFavorites_GetCatalog();
+  var byId = new Map(catalog.map(function(t) { return [t.id, t]; }));
+  var initial = gExternalToolFavorites.filter(function(id) { return byId.has(id); });
+  if (initial.length < 2) return;
+  ViewerExternal_Analytics("action", "ReorderExternalToolFavorites");
+
+  var mobile = ViewerExternal_IsMobile();
+  var currentOrder = initial.slice();
+  var listId = mobile ? "external_favorites_mobile_sortable" : "external_favorites_desktop_sortable";
+  var html = '<p style="text-align:center;font-size:18pt;font-family:helvetica;margin-bottom:18px;">Change My Tools Order</p>' +
+    '<p style="font:12pt/1.5 helvetica;">' + (mobile
+      ? 'Select a tool, then use Move Up or Move Down to change its position on the My Tools tab:'
+      : 'Drag and drop the tools to change their order on the My Tools tab:') + '</p>' +
+    '<div id="' + listId + '" style="height:' + Math.max(220, window.innerHeight - 420) + 'px;overflow-y:auto;margin-top:12px;">';
+
+  initial.forEach(function(id) {
+    html += '<div class="' + (mobile ? 'draggable_tune_mobile' : 'draggable_tune') + ' external-favorites-sort-item"' +
+      ' data-tool-id="' + id + '"' + (mobile
+        ? ' onclick="ExternalToolFavorites_MobileSelect(this)"'
+        : ' draggable="true"') + '>' +
+      ExternalToolFavorites_EscapeHTML(byId.get(id).label) + '</div>';
+  });
+  html += '</div>';
+  if (mobile) {
+    gExternalToolFavoritesMobileItem = null;
+    gExternalToolFavoritesMobileOrder = currentOrder.slice();
+    html += '<p style="text-align:center;margin-top:36px;">' +
+      '<input id="mobile_external_favorites_order_up" class="advancedcontrols btn btn-injectcontrols-headers" ' +
+      'style="height:42px;padding:12px;margin-right:24px;white-space:nowrap;" ' +
+      'onclick="ExternalToolFavorites_MobileUp();" type="button" value="Move Up" ' +
+      'title="Moves the currently selected tool up one position">' +
+      '<input id="mobile_external_favorites_order_down" class="advancedcontrols btn btn-injectcontrols-headers" ' +
+      'style="height:42px;padding:12px;white-space:nowrap;" ' +
+      'onclick="ExternalToolFavorites_MobileDown();" type="button" value="Move Down" ' +
+      'title="Moves the currently selected tool down one position"></p>';
+  }
+
+  var promise = DayPilot.Modal.form([{ html: html }], {}, {
+    theme: mobile ? "modal_flat" : "modal_flat_wide",
+    top: 25,
+    width: mobile ? Math.max(300, Math.min(650, window.innerWidth - 24)) : 650,
+    scrollWithPage: false,
+    autoFocus: false,
+    okText: "Change Order"
+  });
+
+  var list = document.getElementById(listId);
+  if (!mobile && list) {
+    var dragging = null;
+    list.addEventListener("dragstart", function(e) {
+      dragging = e.target.closest(".external-favorites-sort-item");
+      if (!dragging) return;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", dragging.getAttribute("data-tool-id"));
+      dragging.classList.add("draggable_tune_selected");
+    });
+    list.addEventListener("dragover", function(e) {
+      if (!dragging) return;
+      e.preventDefault();
+      var target = e.target.closest(".external-favorites-sort-item");
+      if (!target || target === dragging || !list.contains(target)) return;
+      var rect = target.getBoundingClientRect();
+      var after = (e.clientY - rect.top) > rect.height / 2;
+      list.insertBefore(dragging, after ? target.nextElementSibling : target);
+      currentOrder = Array.from(list.children).map(function(el) { return el.getAttribute("data-tool-id"); });
+    });
+    list.addEventListener("dragend", function() {
+      if (dragging) dragging.classList.remove("draggable_tune_selected");
+      dragging = null;
+    });
+  }
+
+  var orderModal = list && list.closest(mobile ? ".modal_flat_main" : ".modal_flat_wide_main");
+  var ok = orderModal && orderModal.querySelector(mobile ? ".modal_flat_ok" : ".modal_flat_wide_ok");
+  if (ok) { ok.style.minWidth = "150px"; ok.style.whiteSpace = "nowrap"; }
+
+  promise.then(function(result) {
+    var next = mobile ? gExternalToolFavoritesMobileOrder.slice() : currentOrder.slice();
+    gExternalToolFavoritesMobileItem = null;
+    gExternalToolFavoritesMobileOrder = [];
+    if (!result || result.canceled || next.length !== initial.length) return;
+    if (new Set(next).size !== initial.length || next.some(function(id) { return !byId.has(id); })) return;
+    gExternalToolFavorites = next;
+    ExternalToolFavorites_Save();
+    ExternalToolFavorites_RenderPanel();
+  });
+}
+
+function ViewerExternal_Open(scope){
+  if (!tunes.length || tunebookShareLoading) return;
+  const theABC=scope==='current'?currentTuneExportABC():allTunesExportABC();
+  if (!theABC) return;
+  const isFromPlayer=scope==='current';
+  setModal('shareModal',false);
+
+  var toolCard = function(id, src, title, alt, label){
+    return '<div class="external-tool" style="box-sizing:border-box;text-align:center;width:310px;height:196px;padding:6px 8px;">' +
+      '<img id="' + id + '" src="' + src + '" title="' + title + '" alt="' + alt + '" ' +
+      'style="display:block;height:128px;max-width:290px;width:auto;object-fit:contain;cursor:pointer;margin:0 auto;">' +
+      '<div style="font-size:1.2em;line-height:1.2em;margin-top:5px;">' + label + '</div>' +
+      '</div>';
+  };
+
+  ExternalToolFavorites_Load();
+  ExternalToolFavorites_EnsureButtonStyles();
+
+  var blankCard = '<div style="width:310px;height:196px;"></div>';
+  var dialogTitle = isFromPlayer ? 'Open Tune in Another Tool' : 'Open Tunes in Another Tool';
+
+  var modal_msg =
+    '<div id="viewerExternalDialog">' +
+      '<p class="viewerExternalTitle" style="text-align:center;margin-bottom:18px;font-size:16pt;font-family:helvetica;">' +
+        dialogTitle + '&nbsp;&nbsp;' +
+        '<span style="font-size:24pt;" title="View documentation in new tab">' +
+          '<a href="https://michaeleskin.com/abctools/userguide.html#external_tools" target="_blank" ' +
+             'style="text-decoration:none;position:absolute;left:20px;top:20px" class="dialogcornerbutton">?</a>' +
+        '</span>' +
+      '</p>' +
+      '<div class="viewerExternalTabs" style="display:flex;justify-content:center;margin-bottom:14px;font-family:helvetica;">' +
+        '<button id="external_tools_tab_mytools" type="button" style="box-sizing:border-box;width:180px;height:38px;padding:0 12px;line-height:36px;border:1px solid #777;border-radius:4px 0 0 4px;background:#1b3f8b;color:white;font-size:12pt;cursor:pointer;">My Tools</button>' +
+        '<button id="external_tools_tab_abc" type="button" style="box-sizing:border-box;width:180px;height:38px;padding:0 12px;line-height:36px;border:1px solid #777;border-left:0;background:#eee;color:black;font-size:12pt;cursor:pointer;">Michael\'s Tools</button>' +
+        '<button id="external_tools_tab_other" type="button" style="box-sizing:border-box;width:180px;height:38px;padding:0 12px;line-height:36px;border:1px solid #777;border-left:0;border-radius:0 4px 4px 0;background:#eee;color:black;font-size:12pt;cursor:pointer;">3rd-Party Tools</button>' +
+      '</div>' +
+      '<div id="external_tools_panel_mytools" style="height:604px;overflow:hidden;">' +
+        '<div class="viewerExternalFavManagement" style="height:72px;box-sizing:border-box;padding-top:12px;display:flex;justify-content:center;align-items:flex-start;gap:16px;">' +
+          '<button id="external_tools_favorites_edit" type="button" class="external-favorites-management-button">Edit My Tools</button>' +
+          '<button id="external_tools_favorites_order" type="button" class="external-favorites-management-button" style="display:none;">Change Order</button>' +
+        '</div>' +
+        '<div id="external_tools_favorites_grid" class="external-tools-grid" style="display:grid;grid-template-columns:310px 310px;grid-auto-rows:196px;column-gap:32px;row-gap:8px;justify-content:center;height:532px;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;"></div>' +
+      '</div>' +
+      '<div id="external_tools_panel_abc" class="external-tools-grid" style="display:none;grid-template-columns:310px 310px;grid-auto-rows:196px;column-gap:32px;row-gap:8px;justify-content:center;height:604px;overflow-y:scroll;overflow-x:hidden;scrollbar-gutter:stable;">' +
+        toolCard('external_chord_chart', 'img/tool_chordchart_other_1.jpg', 'Open the ABC in the ABC Chord Chart Generator', 'ABC Chord Chart Generator', 'ABC Chord Chart Generator') +
+        toolCard('external_fretboard_player', 'img/tool-abc-fretboard-player-1.jpg', 'Open the ABC in the ABC Fretboard Player', 'ABC Fretboard Player', 'ABC Fretboard Player') +
+        toolCard('external_irish_fiddle_player', 'img/tool-abc-irish-fiddle-player-1.jpg', 'Open the ABC in the ABC Irish Fiddle Fingering Player', 'ABC Irish Fiddle Fingering Player', 'ABC Irish Fiddle Fingering Player') +
+        toolCard('external_tin_whistle', 'img/tool-abc-tin-whistle-player-1.jpg', 'Open the ABC in the ABC Tin Whistle Fingering Player', 'ABC Tin Whistle Fingering Player', 'ABC Tin Whistle Fingering Player') +
+        toolCard('external_scottish_bagpipe', 'img/tool-bagpipes-1.jpg', 'Open the ABC in the ABC Scottish Bagpipe Fingering Player', 'ABC Scottish Bagpipe Fingering Player', 'ABC Scottish Bagpipe Fingering Player') +
+        toolCard('external_irish_box', 'img/tool-abc-box-1.jpg', 'Open the ABC in the ABC Irish Button Box Fingering Player', 'ABC Irish Button Box Fingering Player', 'ABC Irish Button Box Fingering Player') +
+        toolCard('external_anglo_concertina', 'img/tool-abc-anglo-player-1.jpg', 'Open the ABC in the ABC Anglo Concertina Fingering Player', 'ABC Anglo Concertina Fingering Player', 'ABC Anglo Concertina Fingering Player') +
+        toolCard('external_harmonica_player', 'img/tool-abc-harmonica-player-1.jpg', 'Open the ABC in the ABC Harmonica Player', 'ABC Harmonica Player', 'ABC Harmonica Player') +
+        toolCard('external_recorder_player', 'img/tool-abc-recorder-player-1.jpg', 'Open the ABC in the ABC Recorder Fingering Player', 'ABC Recorder Fingering Player', 'ABC Recorder Fingering Player') +
+        toolCard('external_ocarina_player', 'img/tool-abc-ocarina-player-1.jpg', 'Open the ABC in the ABC Ocarina Fingering Player', 'ABC Ocarina Fingering Player', 'ABC Ocarina Fingering Player') +
+        toolCard('external_tremolo_player', 'img/tool-abc-tremolo-harmonica-player-1.jpg', 'Open the ABC in the ABC Tremolo Harmonica Player', 'ABC Tremolo Harmonica Player', 'ABC Tremolo Harmonica Player') +
+        toolCard('external_mountain_dulcimer_player', 'img/tool-abc-mountain-dulcimer-player-1.jpg', 'Open the ABC in the ABC Mountain Dulcimer Player', 'ABC Mountain Dulcimer Player', 'ABC Mountain Dulcimer Player') +
+        toolCard('external_comhaltas_player', 'img/tool-abc-comhaltas-player-1.jpg', 'Open the ABC in the ABC Comhaltas Note Names Player', 'ABC Comhaltas Note Names Player', 'ABC Comhaltas Note Names Player') +
+        toolCard('external_takadimi_player', 'img/tool-abc-takadimi-player-1.jpg', 'Open the ABC in the ABC Takadimi Player', 'ABC Takadimi Player', 'ABC Takadimi Player') +
+      '</div>' +
+      '<div id="external_tools_panel_other" class="external-tools-grid" style="display:none;grid-template-columns:310px 310px;grid-template-rows:196px 196px 196px;column-gap:32px;row-gap:8px;justify-content:center;">' +
+        toolCard('external_abc_encoder', 'img/abcencoderlogo.jpg', 'Export the tunes to Anton Zille\'s ABC Encoder for auto-formatting headers and sorting sets of tunes or ABC collections', 'N.S.S.S. ABC Encoder', 'N.S.S.S. ABC Encoder') +
+        toolCard('external_pureocarinas', 'img/pureocarinas.png', 'Open the ABC in the Pure Ocarinas Phrase-by-phrase ABC tune practice tool', 'Pure Ocarinas Phrase-by-phrase ABC practice tool', 'Phrase-by-phrase ABC practice tool') +
+        toolCard('external_abcjs', 'img/abcjs_logo.png', 'Open the ABC in the abcjs quick editor', 'abcjs quick editor', 'abcjs quick editor') +
+        blankCard + blankCard + blankCard +
+      '</div>' +
+    '</div>';
+
+  DayPilot.Modal.alert(modal_msg, {
+    theme: "modal_flat",
+    top: 25,
+    width: Math.min(750, window.innerWidth-20),
+    scrollWithPage: false
+  });
+
+  function selectExternalToolsTab(which){
+    var panels = {
+      mytools: document.getElementById("external_tools_panel_mytools"),
+      abc: document.getElementById("external_tools_panel_abc"),
+      other: document.getElementById("external_tools_panel_other")
+    };
+    var tabs = {
+      mytools: document.getElementById("external_tools_tab_mytools"),
+      abc: document.getElementById("external_tools_tab_abc"),
+      other: document.getElementById("external_tools_tab_other")
+    };
+    if (!panels.mytools || !panels.abc || !panels.other) return;
+    gExternalToolsLastTab = which;
+    Object.keys(panels).forEach(function(key) {
+      panels[key].style.display = which === key ? (key === "mytools" ? "block" : "grid") : "none";
+      if (tabs[key]) {
+        tabs[key].style.background = which === key ? "#1b3f8b" : "#eee";
+        tabs[key].style.color = which === key ? "white" : "black";
+        tabs[key].setAttribute("aria-selected", which === key ? "true" : "false");
+      }
+    });
+    if (which === "mytools") ExternalToolFavorites_RenderPanel();
+  }
+
+  var elem = document.getElementById("external_tools_tab_mytools");
+  if (elem) elem.onclick = function(){ selectExternalToolsTab("mytools"); };
+  elem = document.getElementById("external_tools_tab_abc");
+  if (elem) elem.onclick = function(){ selectExternalToolsTab("abc"); };
+  elem = document.getElementById("external_tools_tab_other");
+  if (elem) elem.onclick = function(){ selectExternalToolsTab("other"); };
+  elem = document.getElementById("external_tools_favorites_edit");
+  if (elem) elem.onclick = ExternalToolFavorites_EditDialog;
+  elem = document.getElementById("external_tools_favorites_order");
+  if (elem) elem.onclick = ExternalToolFavorites_OrderDialog;
+
+  document.querySelectorAll('#viewerExternalDialog .external-tool > img[id]').forEach(function(img){
+    img.addEventListener('click',function(){ViewerExternal_Transfer(img.id,theABC,scope);});
+  });
+  selectExternalToolsTab(['mytools','abc','other'].includes(gExternalToolsLastTab) ? gExternalToolsLastTab : 'mytools');
+}
+
+const VIEWER_EXTERNAL_BASE='https://michaeleskin.com/tools/';
+const VIEWER_EXTERNAL_TOOLS={
+  external_chord_chart:['abc_to_chord_chart.html','ABC Chord Chart Generator'],
+  external_fretboard_player:['abc-fretboard-player.html','ABC Fretboard Player'],
+  external_irish_fiddle_player:['abc-irish-fiddle-fingering-player.html','ABC Irish Fiddle Fingering Player'],
+  external_tin_whistle:['abc-tin-whistle-fingering-player.html','ABC Tin Whistle Fingering Player'],
+  external_scottish_bagpipe:['abc-scottish-bagpipe-fingering-player.html','ABC Scottish Bagpipe Fingering Player'],
+  external_irish_box:['abc-irish-box-fingering-player.html','ABC Irish Button Box Fingering Player'],
+  external_anglo_concertina:['abc-anglo-concertina-fingering-player.html','ABC Anglo Concertina Fingering Player'],
+  external_harmonica_player:['abc-harmonica-player.html','ABC Harmonica Player'],
+  external_recorder_player:['abc-recorder-fingering-player.html','ABC Recorder Fingering Player'],
+  external_ocarina_player:['abc-ocarina-fingering-player.html','ABC Ocarina Fingering Player'],
+  external_tremolo_player:['abc-tremolo-harmonica-player.html','ABC Tremolo Harmonica Player'],
+  external_mountain_dulcimer_player:['abc-mountain-dulcimer-player.html','ABC Mountain Dulcimer Player'],
+  external_comhaltas_player:['abc-comhaltas-note-names-player.html','ABC Comhaltas Note Names Player'],
+  external_takadimi_player:['abc-takadimi-player.html','ABC Takadimi Player'],
+  external_abc_encoder:['https://ns.tunebook.app/abc-encoder.html','N.S.S.S. ABC Encoder'],
+  external_pureocarinas:['https://pureocarinas.com/phrase-by-phrase-abc-tune-tool','Pure Ocarinas Phrase-by-phrase Practice'],
+  external_abcjs:['https://editor.drawthedots.com/','abcjs Quick Editor']
+};
+function ViewerExternal_Message(message){
+  DayPilot.Modal.alert('<p style="text-align:center;font:16px/1.5 Helvetica,Arial,sans-serif;">'+
+    String(message).replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</p>',
+    {theme:'modal_flat',top:150,width:Math.min(580,window.innerWidth-20),scrollWithPage:false});
+}
+function ViewerExternal_OpenLink(url,name){
+  if(url.length>=8100){ViewerExternal_Message('The ABC is too large to open in '+name+' using a share link. Try a shorter selection or use Save All Tunes to transfer the ABC file.');return;}
+  const win=window.open(url,'_blank');
+  if(!win)ViewerExternal_Message('The '+name+' window was blocked. Please allow popups for this site.');
+}
+function ViewerExternal_Transfer(id,abc,scope){
+  const tool=VIEWER_EXTERNAL_TOOLS[id];if(!tool||!abc)return;
+  const [path,name]=tool;
+  const dest=path.startsWith('http')?path:VIEWER_EXTERNAL_BASE+path;
+  ViewerExternal_Analytics('action','OpenInToolFromTunebookViewer');
+  if(id==='external_abcjs'){
+    ViewerExternal_OpenLink(dest+'?t='+encodeURIComponent(abc),name);return;
+  }
+  const thirdParty=['external_abc_encoder','external_pureocarinas'].includes(id);
+  if(scope==='current'||thirdParty){
+    if(!window.pako?.deflate){ViewerExternal_Message('The compression library is unavailable.');return;}
+    let data;
+    try{data=compressedSharePayload(abc);}catch(e){ViewerExternal_Message('Unable to prepare the ABC transfer.');return;}
+    if(!data){ViewerExternal_Message('Unable to prepare the ABC transfer.');return;}
+    const params=new URLSearchParams({def:data});
+    ViewerExternal_OpenLink(dest+'?'+params.toString(),name);return;
+  }
+  ViewerExternal_SendAll(dest,name,abc);
+}
+function ViewerExternal_SendAll(dest,name,abc){
+  if(!navigator.onLine){ViewerExternal_Message(name+' requires an internet connection.');return;}
+  if(location.hostname!=='michaeleskin.com' && location.hostname!=='www.michaeleskin.com'){
+    ViewerExternal_Message('Direct all-tune transfer is available from the official online Viewer at https://michaeleskin.com. Save the ABC file and open it manually in '+name+' when using a local copy.');
+    return;
+  }
+  const url=new URL(dest);url.searchParams.set('cb',String(Date.now()));
+  const origin=url.origin;
+  const messageId='abc-tunebook-external-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+  const payload={type:'abcjsEskinWebsiteBuilderLoadABC',messageId,abc,sourceName:'ABC Tunebook Viewer',replaceExisting:true};
+  const readyType='abcjsEskinWebsiteBuilderReady';
+  const loadedType='abcjsEskinWebsiteBuilderABCLoaded';
+  let tab=null,ready=false,attempted=false,done=false;
+  const timers=[];
+  const cleanup=()=>{window.removeEventListener('message',onMessage);timers.forEach(t=>{clearTimeout(t);clearInterval(t);});};
+  const fail=(text)=>{if(done)return;done=true;cleanup();ViewerExternal_Message(text);};
+  const send=()=>{
+    if(done)return;
+    if(!tab||tab.closed){fail('The '+name+' window closed before the tunes were transferred.');return;}
+    try{attempted=true;tab.postMessage(payload,origin);}catch(e){fail('Unable to send ABC tunes to '+name+'.');}
+  };
+  const onMessage=(event)=>{
+    if(!tab||event.source!==tab||event.origin!==origin)return;
+    const data=event.data||{};
+    if(data.type===readyType){ready=true;send();}
+    if(data.type===loadedType && data.messageId===messageId){done=true;cleanup();}
+  };
+  window.addEventListener('message',onMessage);
+  tab=window.open(url.toString(),'_blank');
+  if(!tab){cleanup();ViewerExternal_Message('The '+name+' window was blocked. Please allow popups.');return;}
+  [800,1700,3000,4700].forEach(delay=>timers.push(setTimeout(send,delay)));
+  timers.push(setInterval(()=>{if(tab?.closed&&!done)fail('The '+name+' window closed before transfer was confirmed.');},1000));
+  timers.push(setTimeout(()=>{if(!done)fail(!ready?'The '+name+' did not report that it was ready to receive ABC tunes.':'The '+name+' did not confirm that the ABC tunes loaded. If the tunes are not visible, open the saved ABC file in that tool.');},15000));
+}
+
+const GH_DEFAULTS = Object.freeze({
+  owner:  'albertinosesc',
+  repo:   'nbmaplicativos.github.oi',
+  branch: 'main',
+  folder: 'aplicativos/01/easyABC/tunes'
+});
+
+const GH = {
+  token:  localStorage.getItem('gh_token')  || '',
+  owner:  GH_DEFAULTS.owner,
+  repo:   GH_DEFAULTS.repo,
+  branch: GH_DEFAULTS.branch,
+  folder: GH_DEFAULTS.folder,
+  sha:    null,
+
+  api(p) {
+    return `https://api.github.com/repos/${this.owner}/${this.repo}/contents/${encodeURIComponent(p)}`;
+  },
+  headers() {
+    return {
+      'Authorization': `Bearer ${this.token}`,
+      'Accept': 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28'
+    };
+  },
+  b64encode(s) { return btoa(unescape(encodeURIComponent(s))); },
+  b64decode(s) { return decodeURIComponent(escape(atob(s.replace(/\s/g, '')))); },
+
+  async listFolder() {
+    const r = await fetch(`${this.api(this.folder)}?ref=${this.branch}`, { headers: this.headers() });
+    if (!r.ok) throw new Error((await r.json()).message || r.statusText);
+    const items = await r.json();
+    if (!Array.isArray(items)) throw new Error('A resposta não é uma pasta.');
+    return items.filter(i => i.type === 'file' && /\.abc$/i.test(i.name));
+  },
+
+  async getSHA(p) {
+    try {
+      const r = await fetch(`${this.api(p)}?ref=${this.branch}`, { headers: this.headers() });
+      if (!r.ok) return null;
+      return (await r.json()).sha || null;
+    } catch { return null; }
+  },
+
+  async put(p, content, message) {
+    const sha = await this.getSHA(p);
+    const body = { message, content: this.b64encode(content), branch: this.branch };
+    if (sha) body.sha = sha;
+    const r = await fetch(this.api(p), {
+      method: 'PUT',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (!r.ok) throw new Error((await r.json()).message || r.statusText);
+    return r.json();
+  },
+
+  async fetchFile(p) {
+    const r = await fetch(`${this.api(p)}?ref=${this.branch}`, { headers: this.headers() });
+    if (!r.ok) throw new Error((await r.json()).message || r.statusText);
+    const j = await r.json();
+    this.sha = j.sha;
+    return this.b64decode(j.content);
+  },
+
+  async deleteFile(p, message) {
+    const sha = await this.getSHA(p);
+    if (!sha) throw new Error('Arquivo não encontrado.');
+    const r = await fetch(this.api(p), {
+      method: 'DELETE',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, sha, branch: this.branch })
+    });
+    if (!r.ok) throw new Error((await r.json()).message || r.statusText);
+    return r.json();
+  }
+};
+
+const $gh = id => document.getElementById(id);
+
+function ghStatus(msg, ok = true) {
+  const el = $gh('ghStatus');
+  if (!el) return;
+  el.textContent = msg;
+  el.style.color = ok ? '#176b43' : '#b00';
+}
+
+function ghShowTarget() {
+  const el = $gh('ghTargetInfo');
+  if (el) el.textContent = `${GH.owner}/${GH.repo} · ${GH.branch} · ${GH.folder}/`;
+}
+
+function ghCurrentPath() {
+  const name = ($gh('ghFileName').value || '').trim();
+  if (!name) return null;
+  return `${GH.folder}/${name.replace(/^\/+/, '')}`;
+}
+
+function ghLoadConfig() {
+  GH.token = localStorage.getItem('gh_token') || '';
+  $gh('ghToken').value = GH.token;
+  ghShowTarget();
+}
+
+function ghSaveConfig() {
+  GH.token = $gh('ghToken').value.trim();
+  localStorage.setItem('gh_token', GH.token);
+}
+
+function ghCurrentABC() {
+  if (typeof tunes !== 'undefined' && Array.isArray(tunes) && tunes.length) {
+    return tunes.map(t => t.abc || '').filter(Boolean).join('\n\n');
+  }
+  return '';
+}
+
+function ghOpen() { ghLoadConfig(); ghStatus(''); $gh('githubModal').classList.add('open'); }
+function ghClose() { $gh('githubModal').classList.remove('open'); }
+
+async function ghDoList() {
+  try {
+    ghSaveConfig();
+    if (!GH.token) throw new Error('Informe o token do GitHub.');
+    ghStatus('Listando…');
+    const files = await GH.listFolder();
+    const sel = $gh('ghFileSelect');
+    sel.replaceChildren();
+    if (!files.length) {
+      sel.innerHTML = '<option value="">— Nenhum .abc na pasta —</option>';
+      ghStatus('Nenhum arquivo .abc encontrado.');
+      return;
+    }
+    files.forEach(f => {
+      const opt = document.createElement('option');
+      opt.value = f.name;
+      opt.textContent = `${f.name} (${(f.size/1024).toFixed(1)} KB)`;
+      sel.appendChild(opt);
+    });
+    sel.addEventListener('change', () => {
+      $gh('ghFileName').value = sel.value;
+    });
+    ghStatus(`✅ ${files.length} arquivo(s) encontrado(s).`);
+  } catch (e) { ghStatus('❌ ' + e.message, false); }
+}
+
+async function ghDoSave() {
+  try {
+    ghSaveConfig();
+    if (!GH.token) throw new Error('Informe o token do GitHub.');
+    const p = ghCurrentPath();
+    if (!p) throw new Error('Informe o nome do arquivo.');
+    ghStatus('Enviando…');
+    const content = ghCurrentABC();
+    if (!content.trim()) throw new Error('Nenhum tune carregado para salvar.');
+    await GH.put(p, content, `Update ${p} via EasyABC Editor`);
+    ghStatus('✅ Salvo no GitHub!');
+  } catch (e) { ghStatus('❌ ' + e.message, false); }
+}
+
+async function ghDoFetch() {
+  try {
+    ghSaveConfig();
+    if (!GH.token) throw new Error('Informe o token do GitHub.');
+    const p = ghCurrentPath();
+    if (!p) throw new Error('Informe o nome do arquivo.');
+    ghStatus('Buscando…');
+    const abc = await GH.fetchFile(p);
+    const file = new File([abc], p.split('/').pop() || 'github.abc', { type: 'text/plain' });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById('fileInput');
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    ghStatus('✅ Carregado do GitHub!');
+  } catch (e) { ghStatus('❌ ' + e.message, false); }
+}
+
+async function ghDoRename() {
+  try {
+    ghSaveConfig();
+    if (!GH.token) throw new Error('Informe o token do GitHub.');
+    const oldName = $gh('ghFileSelect').value;
+    const newName = ($gh('ghFileName').value || '').trim();
+    if (!oldName) throw new Error('Selecione o arquivo original na lista.');
+    if (!newName) throw new Error('Informe o novo nome.');
+    if (oldName === newName) throw new Error('O novo nome é igual ao antigo.');
+    const oldPath = `${GH.folder}/${oldName}`;
+    const newPath = `${GH.folder}/${newName}`;
+    ghStatus('Renomeando…');
+    const content = await GH.fetchFile(oldPath);
+    await GH.put(newPath, content, `Rename ${oldName} → ${newName}`);
+    await GH.deleteFile(oldPath, `Remove old name ${oldName}`);
+    ghStatus(`✅ Renomeado: ${oldName} → ${newName}`);
+    await ghDoList();
+  } catch (e) { ghStatus('❌ ' + e.message, false); }
+}
+
+async function ghDoDelete() {
+  try {
+    ghSaveConfig();
+    if (!GH.token) throw new Error('Informe o token do GitHub.');
+    const name = $gh('ghFileSelect').value;
+    if (!name) throw new Error('Selecione um arquivo na lista.');
+    if (!confirm(`Excluir "${name}" do GitHub? Esta ação não pode ser desfeita.`)) return;
+    const p = `${GH.folder}/${name}`;
+    ghStatus('Excluindo…');
+    await GH.deleteFile(p, `Delete ${p} via EasyABC Editor`);
+    ghStatus('✅ Excluído!');
+    await ghDoList();
+  } catch (e) { ghStatus('❌ ' + e.message, false); }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('githubBtn')?.addEventListener('click', ghOpen);
+  $gh('ghCloseBtn')?.addEventListener('click', ghClose);
+  $gh('ghListBtn')?.addEventListener('click', ghDoList);
+  $gh('ghSaveBtn')?.addEventListener('click', ghDoSave);
+  $gh('ghFetchBtn')?.addEventListener('click', ghDoFetch);
+  $gh('ghRenameBtn')?.addEventListener('click', ghDoRename);
+  $gh('ghDeleteBtn')?.addEventListener('click', ghDoDelete);
+  $gh('githubModal')?.addEventListener('click', e => {
+    if (e.target.id === 'githubModal') ghClose();
+  });
+  $gh('ghFileName').value = 'meu-tunebook.abc';
+});
+
+/* ================= Reprodução por voz (dinâmica) ================= */
+(function () {
+  let voiceSynth = null;
+  let voiceAudioCtx = null;
+  let voiceActiveBtn = null;
+
+  function stopVoicePlayback() {
+    if (voiceSynth) {
+      try { voiceSynth.stop(); } catch (_) {}
+      voiceSynth = null;
+    }
+    if (voiceAudioCtx && voiceAudioCtx.state !== 'closed') {
+      try { voiceAudioCtx.close(); } catch (_) {}
+    }
+    voiceAudioCtx = null;
+    document.querySelectorAll('#voiceButtons button[data-voice]').forEach(b => b.classList.remove('active'));
+    voiceActiveBtn = null;
+  }
+
+  function detectVoices(abc) {
+    const matches = abc.match(/^[ \t]*V[ \t]*:[ \t]*([^\r\n]+)/gm) || [];
+    const voices = [];
+    const seen = new Set();
+    matches.forEach(line => {
+      const name = line.replace(/^[ \t]*V[ \t]*:[ \t]*/, '').trim().split(/\s+/)[0];
+      if (name && !seen.has(name)) {
+        seen.add(name);
+        voices.push(name);
+      }
+    });
+    return voices;
+  }
+
+function buildButtons() {
+  const container = document.getElementById('voiceButtons');
+  if (!container) return;
+  container.replaceChildren();
+
+  if (typeof tunes === 'undefined' || !tunes.length || currentIndex < 0 || !tunes[currentIndex]) {
+    container.style.display = 'none';
+    return;
+  }
+
+  const abc = tunes[currentIndex].abc;
+  let voices = detectVoices(abc);
+  const hasExplicitVoices = voices.length > 0;
+  if (!hasExplicitVoices) voices = ['V:1'];
+  const voiceCount = voices.length;
+  const hasChords = /"[^"]+"/.test(abc);
+
+  container.style.display = '';
+
+  const addBtn = (label, mode, title) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'subtle';
+    btn.textContent = label;
+    if (title) btn.title = title;
+    btn.setAttribute('data-voice', mode);
+    btn.addEventListener('click', () => {
+      if (btn.classList.contains('active')) stopVoicePlayback();
+      else playVoice(mode, btn);
+    });
+    container.appendChild(btn);
+    return btn;
+  };
+
+  if (hasChords) {
+    addBtn('Acorde', 'chords', 'Tocar somente os acordes');
+  }
+
+  if (hasExplicitVoices && voiceCount >= 2) {
+    for (let i = 0; i < voiceCount; i++) {
+      addBtn(`Acorde+${voices[i]}`, `chords-v${i + 1}`, `Tocar acordes + ${voices[i]}`);
+    }
+  }
+
+  if (hasExplicitVoices && voiceCount >= 2) {
+    const allVoicesMode = voices.map((_, i) => i).join('-');
+    addBtn(voices.join('-'), `voices-${allVoicesMode}`, `Tocar todas as vozes (${voices.join(', ')})`);
+  }
+
+  if (hasExplicitVoices) {
+    for (let i = 0; i < voiceCount; i++) {
+      const others = [];
+      for (let j = 0; j < voiceCount; j++) if (j !== i) others.push(j);
+      addBtn(voices[i], `only-${i}-${others.join('-')}`, `Tocar somente ${voices[i]}`);
+    }
+  } else {
+    addBtn('V:1', 'only-single', 'Tocar somente a melodia');
+  }
+
+  addBtn('Play All', 'all', 'Tocar tudo (acordes + todas as vozes)');
+
+  const stopBtn = document.createElement('button');
+  stopBtn.type = 'button';
+  stopBtn.className = 'subtle';
+  stopBtn.id = 'voiceStopBtn';
+  stopBtn.textContent = 'Parar';
+  stopBtn.style.display = 'none';
+  stopBtn.addEventListener('click', stopVoicePlayback);
+  container.appendChild(stopBtn);
+}
+  async function playVoice(mode, btn) {
+    stopVoicePlayback();
+
+    if (typeof tunes === 'undefined' || !tunes.length || currentIndex < 0 || !tunes[currentIndex]) {
+      if (window.DayPilot?.Modal?.alert) {
+        await DayPilot.Modal.alert('Selecione uma música antes de tocar.', { top: 100, width: 420 });
+      } else {
+        alert('Selecione uma música antes de tocar.');
+      }
+      return;
+    }
+
+    if (!window.ABCJS?.synth?.CreateSynth) {
+      if (window.DayPilot?.Modal?.alert) {
+        await DayPilot.Modal.alert('A biblioteca de síntese não está disponível.', { top: 100, width: 420 });
+      }
+      return;
+    }
+
+    if (typeof player !== 'undefined' && player) {
+      try { player.pause(); } catch (_) {}
+    }
+
+    const abc = withInstrumentOverrides(tunes[currentIndex].abc);
+    let visualObj;
+
+    const tmp = document.createElement('div');
+    tmp.style.position = 'absolute';
+    tmp.style.left = '-99999px';
+    tmp.style.top = '0';
+    document.body.appendChild(tmp);
+    try {
+      visualObj = ABCJS.renderAbc(tmp, abc, tabParam($('displayMode').value))[0];
+    } catch (e) {
+      tmp.remove();
+      if (window.DayPilot?.Modal?.alert) await DayPilot.Modal.alert('Erro ao renderizar ABC: ' + e.message, { top: 100, width: 460 });
+      return;
+    }
+    tmp.remove();
+    if (!visualObj) return;
+
+    let options = {};
+    if (mode === 'chords') {
+      options = { voicesOff: true };
+    } else if (mode === 'all') {
+      options = {};
+      } else if (mode === 'only-single') {
+     options = { chordsOff: true };
+
+    } else if (mode.startsWith('chords-v')) {
+      const v = parseInt(mode.replace('chords-v', ''), 10) - 1;
+      const voices = detectVoices(tunes[currentIndex].abc);
+      const off = [];
+      for (let i = 0; i < voices.length; i++) if (i !== v) off.push(i);
+      options = { voicesOff: off };
+    } else if (mode.startsWith('voices-')) {
+      options = { chordsOff: true };
+    } else if (mode.startsWith('only-')) {
+  const rest = mode.slice('only-'.length);
+  const parts = rest.split('-').filter(x => x !== '');
+  const target = parseInt(parts[0], 10);
+  const voiceList = detectVoices(tunes[currentIndex].abc);
+  const off = [];
+  for (let i = 0; i < voiceList.length; i++) {
+    if (i !== target) off.push(i);
+  }
+  options = { chordsOff: true, voicesOff: off };
+}
+
+    btn.classList.add('active');
+    const stopBtn = document.getElementById('voiceStopBtn');
+    if (stopBtn) stopBtn.style.display = '';
+
+    try {
+      voiceAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      await voiceAudioCtx.resume();
+
+      voiceSynth = new ABCJS.synth.CreateSynth();
+      await voiceSynth.init({
+        audioContext: voiceAudioCtx,
+        visualObj: visualObj,
+        millisecondsPerMeasure: visualObj.millisecondsPerMeasure(),
+        options: options
+      });
+      await voiceSynth.prime();
+      await voiceSynth.start();
+    } catch (err) {
+      console.warn('Erro na reprodução por voz:', err);
+      stopVoicePlayback();
+      if (window.DayPilot?.Modal?.alert) {
+        await DayPilot.Modal.alert('Não foi possível iniciar a reprodução: ' + (err?.message || err), { top: 100, width: 460 });
+      }
+    }
+  }
+
+  function initVoiceButtons() {
+    buildButtons();
+
+    const container = document.getElementById('voiceButtons');
+    if (!container) return;
+
+    const score = document.getElementById('score');
+    if (score && !score.__voiceObserved) {
+      const observer = new MutationObserver(() => {
+        setTimeout(buildButtons, 30);
+      });
+      observer.observe(score, { childList: true });
+      score.__voiceObserved = true;
+    }
+
+    const displayMode = document.getElementById('displayMode');
+    if (displayMode) displayMode.addEventListener('change', () => setTimeout(buildButtons, 50));
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initVoiceButtons);
+  } else {
+    initVoiceButtons();
+  }
 })();
 
-installTunebookShareUI();
-processIncomingParams();
-refreshTunebookShareState();
+/* ================= 1. Modal ABC: Inserção rápida, Compassos, Status e Atalhos ================= */
+const ABC_LAST_GH_FILE_KEY = 'abc-tunebook:last-gh-file';
+const BOOK_LOOP_KEY = 'abc-tunebook:play-book-loop';
+const BOOK_CLICK_KEY = 'abc-tunebook:play-book-click';
+
+let abcLastSavedGitHubLabel = '';
+let abcHasUnsavedChanges = false;
+let onBookTuneSelectedCallback = null;
+
+function countABCMeasures(abcText) {
+  const normalized = normalizeABC(abcText || '');
+  const lines = normalized.split('\n').filter(line => {
+    const t = line.trim();
+    if (!t || t.startsWith('%')) return false;
+    return !/^[A-Za-z]\s*:/.test(t);
+  });
+  const body = lines.join('\n');
+  const cleaned = body
+    .replace(/\|\|/g, '|')
+    .replace(/:\|+/g, '|')
+    .replace(/\|+:/g, '|')
+    .replace(/\[[12]/g, '');
+  const bars = cleaned.split('|').map(s => s.trim()).filter(Boolean);
+  return bars.length;
+}
+
+function updateABCModalStatusBar() {
+  const statusEl = $('abcModalMetaStatus');
+  if (!statusEl) return;
+
+  const text = $('abcModalText')?.value || '';
+  const measures = countABCMeasures(text);
+  const saveState = abcHasUnsavedChanges
+    ? 'Alterações não salvas no GitHub'
+    : (abcLastSavedGitHubLabel ? `Salvo no GitHub às ${abcLastSavedGitHubLabel}` : 'Sem alterações pendentes');
+
+  statusEl.textContent = `Compassos: ${measures} · ${saveState}`;
+  statusEl.style.color = abcHasUnsavedChanges ? '#9a4b00' : '#176b43';
+}
+
+function markABCEditedState() {
+  abcHasUnsavedChanges = true;
+  updateABCModalStatusBar();
+}
+
+function markABCSavedToGitHubState() {
+  const now = new Date();
+  abcLastSavedGitHubLabel = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  abcHasUnsavedChanges = false;
+  updateABCModalStatusBar();
+}
+
+function insertABCSnippet(snippet) {
+  const textarea = $('abcModalText');
+  if (!textarea || textarea.readOnly || abcEditTuneId === null) return;
+
+  const start = textarea.selectionStart ?? textarea.value.length;
+  const end = textarea.selectionEnd ?? textarea.value.length;
+  const nextValue = textarea.value.slice(0, start) + snippet + textarea.value.slice(end);
+
+  if (typeof guardABCEdit === 'function') {
+    const issue = abcEditStructureIssue(nextValue);
+    if (issue) {
+      showABCEditWarning(issue);
+      return;
+    }
+  }
+
+  textarea.value = nextValue;
+  const caretPos = start + snippet.length;
+  textarea.focus();
+  textarea.setSelectionRange(caretPos, caretPos);
+
+  commitABCEdit();
+  markABCEditedState();
+  updateABCModalStatusBar();
+}
+
+async function saveCurrentTuneOrBookQuickToGitHub() {
+  commitABCEdit();
+  if (typeof ghSaveConfig === 'function') ghSaveConfig();
+
+  const token = (typeof GH !== 'undefined' && GH.token) ? GH.token : (localStorage.getItem('gh_token') || '');
+  const fileNameInput = $gh('ghFileName');
+  const savedFileName = localStorage.getItem(ABC_LAST_GH_FILE_KEY) || '';
+  const currentFileName = (fileNameInput?.value || '').trim() || savedFileName;
+
+  if (!token) {
+    if (typeof ghOpen === 'function') ghOpen();
+    ghStatus('Informe o token do GitHub para salvar com Ctrl+S.', false);
+    return;
+  }
+
+  if (!currentFileName) {
+    if (typeof ghOpen === 'function') ghOpen();
+    ghStatus('Escolha ou informe o nome do arquivo .abc no GitHub.', false);
+    return;
+  }
+
+  if (fileNameInput && !fileNameInput.value.trim()) {
+    fileNameInput.value = currentFileName;
+  }
+  localStorage.setItem(ABC_LAST_GH_FILE_KEY, currentFileName);
+
+  const path = `${GH.folder}/${currentFileName.replace(/^\/+/, '')}`;
+  const content = typeof ghCurrentABC === 'function' ? ghCurrentABC() : '';
+  if (!content.trim()) {
+    updateABCModalStatusBar();
+    return;
+  }
+
+  const prevText = $('abcModalMetaStatus')?.textContent || '';
+  if ($('abcModalMetaStatus')) $('abcModalMetaStatus').textContent = 'Enviando para o GitHub…';
+
+  try {
+    await GH.put(path, content, `Update ${path} via EasyABC Editor`);
+    markABCSavedToGitHubState();
+  } catch (err) {
+    if ($('abcModalMetaStatus')) {
+      $('abcModalMetaStatus').textContent = `${prevText} · Erro: ${err?.message || err}`;
+      $('abcModalMetaStatus').style.color = '#b00';
+    }
+  }
+}
+
+document.querySelectorAll('#abcQuickInsertBar .abcInsertBtn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const snippet = btn.getAttribute('data-insert') || '';
+    if (snippet) insertABCSnippet(snippet);
+  });
+});
+
+$('abcModalText')?.addEventListener('input', () => {
+  markABCEditedState();
+  updateABCModalStatusBar();
+});
+
+$('abcModalText')?.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault();
+    void saveCurrentTuneOrBookQuickToGitHub();
+    return;
+  }
+  if (event.altKey && event.key === 'ArrowLeft') {
+    event.preventDefault();
+    stepABCModalTune(-1);
+    return;
+  }
+  if (event.altKey && event.key === 'ArrowRight') {
+    event.preventDefault();
+    stepABCModalTune(1);
+  }
+});
+
+/* ================= 2. Botão Imprimir / PDF ================= */
+$('printScoreBtn')?.addEventListener('click', () => {
+  if (currentIndex < 0 || !tunes[currentIndex]) {
+    reportError('Selecione uma música antes de imprimir ou gerar PDF.');
+    return;
+  }
+  window.print();
+});
+
+/* ================= 3. Clique leve durante as 4 bolinhas iniciais ================= */
+function playFourCountClicks(audioCtx, totalMs = 4000) {
+  if (!audioCtx) return;
+  const steps = 4;
+  const intervalMs = totalMs / steps;
+
+  for (let i = 0; i < steps; i++) {
+    const delaySec = (i * intervalMs) / 1000;
+    const startAt = audioCtx.currentTime + delaySec;
+
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(i === 0 ? 1050 : 820, startAt);
+
+    gain.gain.setValueAtTime(0.0001, startAt);
+    gain.gain.exponentialRampToValueAtTime(0.08, startAt + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.055);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc.start(startAt);
+    osc.stop(startAt + 0.06);
+  }
+}
+
+
+
+/* ================= Helpers de BPM para contagem (4 bolinhas e cliques) ================= */
+function getEffectiveCountdownBPM(visualObj, abcText = '') {
+  let baseBpm = 120;
+
+  if (visualObj && typeof visualObj.getBpm === 'function') {
+    const bpmFromObj = Number(visualObj.getBpm());
+    if (bpmFromObj > 0) baseBpm = bpmFromObj;
+  } else if (visualObj?.meta?.tempo) {
+    const bpmFromMeta = Number(visualObj.meta.tempo);
+    if (bpmFromMeta > 0) baseBpm = bpmFromMeta;
+  } else if (abcText) {
+    const match = abcText.match(/^Q\s*:\s*(?:[^=\r\n]+=)?\s*(\d+(?:\.\d+)?)/m);
+    if (match && Number(match[1]) > 0) {
+      baseBpm = Number(match[1]);
+    }
+  }
+
+  const speedFactor = (typeof tempoPercent === 'number' && tempoPercent > 0)
+    ? (tempoPercent / 100)
+    : 1;
+
+  return Math.max(10, Math.min(400, baseBpm * speedFactor));
+}
+
+function getFourBeatsDurationMs(bpm) {
+  return 4 * (60000 / bpm);
+}
+
+function renderTempVisualObjForCurrentTune() {
+  if (!Array.isArray(tunes) || currentIndex < 0 || !tunes[currentIndex]) {
+    return { abc: '', visualObj: null };
+  }
+
+  const rawAbc = tunes[currentIndex].abc || '';
+  const abc = typeof withInstrumentOverrides === 'function'
+    ? withInstrumentOverrides(rawAbc)
+    : rawAbc;
+
+  const tmp = document.createElement('div');
+  tmp.style.cssText = 'position:absolute;left:-99999px;';
+  document.body.appendChild(tmp);
+
+  let visualObj = null;
+  try {
+    const mode = (typeof $ === 'function' && $('displayMode')) ? $('displayMode').value : 'noten';
+    const opts = typeof tabParam === 'function' ? tabParam(mode) : {};
+    visualObj = ABCJS.renderAbc(tmp, abc, opts)[0] || null;
+  } catch (e) {
+    console.warn('Erro ao ler BPM do visualObj:', e);
+  } finally {
+    tmp.remove();
+  }
+
+  return { abc, visualObj };
+}
+
+function playFourCountClicks(ctx, totalMs) {
+  if (!ctx || !(totalMs > 0)) return;
+
+  const beatSec = (totalMs / 4) / 1000;
+  const startAt = ctx.currentTime + 0.02;
+
+  for (let i = 0; i < 4; i++) {
+    const t = startAt + (i * beatSec);
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(i === 0 ? 1100 : 880, t);
+
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.18, t + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(t);
+    osc.stop(t + 0.05);
+  }
+}
+
+/* ================= Reprodução única com contagem sincronizada por BPM ================= */
+window.playAllWithCallback = async function (onEnded, options = {}) {
+  const {
+    startDelayMs = 0,
+    endDelayMs = 0,
+    shouldContinue = () => true,
+    onCountdownStep = null,
+    playClickDuringCountdown = false
+  } = options;
+
+  if (!tunes.length || currentIndex < 0 || !tunes[currentIndex] || !shouldContinue()) {
+    if (typeof onEnded === 'function') onEnded();
+    return null;
+  }
+
+  if (window.voiceSynth) {
+    try { window.voiceSynth.stop(); } catch (_) {}
+    window.voiceSynth = null;
+  }
+  if (window.voiceAudioCtx && window.voiceAudioCtx.state !== 'closed') {
+    try { await window.voiceAudioCtx.close(); } catch (_) {}
+  }
+  window.voiceAudioCtx = null;
+
+  if (typeof player !== 'undefined' && player) {
+    try { player.pause(); } catch (_) {}
+  }
+
+  let finished = false;
+  let cancelled = false;
+  let timerId = null;
+  let stepTimerId = null;
+
+  const clearTimers = () => {
+    if (timerId) { clearTimeout(timerId); timerId = null; }
+    if (stepTimerId) { clearInterval(stepTimerId); stepTimerId = null; }
+  };
+
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    clearTimers();
+    if (typeof onCountdownStep === 'function') onCountdownStep(0);
+    if (typeof onEnded === 'function') onEnded();
+  };
+
+  const { abc, visualObj } = renderTempVisualObjForCurrentTune();
+  if (!visualObj) {
+    done();
+    return null;
+  }
+
+  const effectiveBpm = getEffectiveCountdownBPM(visualObj, abc);
+  const beatMs = 60000 / effectiveBpm;
+  const alignedStartMs = startDelayMs > 0 ? getFourBeatsDurationMs(effectiveBpm) : 0;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+
+  if (alignedStartMs > 0) {
+    if (playClickDuringCountdown && AudioCtx) {
+      try {
+        const clickCtx = new AudioCtx();
+        await clickCtx.resume();
+        playFourCountClicks(clickCtx, alignedStartMs);
+        setTimeout(() => {
+          if (clickCtx.state !== 'closed') clickCtx.close().catch(() => {});
+        }, alignedStartMs + 300);
+      } catch (_) {}
+    }
+
+    const totalSteps = 4;
+    let currentStep = 1;
+
+    if (typeof onCountdownStep === 'function') onCountdownStep(currentStep);
+
+    await new Promise(resolve => {
+      stepTimerId = setInterval(() => {
+        if (cancelled || !shouldContinue()) {
+          clearTimers();
+          resolve();
+          return;
+        }
+        currentStep++;
+        if (currentStep <= totalSteps) {
+          if (typeof onCountdownStep === 'function') onCountdownStep(currentStep);
+        } else {
+          clearInterval(stepTimerId);
+          stepTimerId = null;
+        }
+      }, beatMs);
+
+      timerId = setTimeout(() => {
+        clearTimers();
+        resolve();
+      }, alignedStartMs);
+    });
+
+    if (typeof onCountdownStep === 'function') onCountdownStep(0);
+
+    if (cancelled || !shouldContinue()) {
+      done();
+      return null;
+    }
+  }
+
+  try {
+    window.voiceAudioCtx = new AudioCtx();
+    await window.voiceAudioCtx.resume();
+
+    if (cancelled || !shouldContinue()) {
+      done();
+      return null;
+    }
+
+    const synth = new ABCJS.synth.CreateSynth();
+    window.voiceSynth = synth;
+
+    const tempoFactor = (typeof tempoPercent === 'number' && tempoPercent > 0) ? (tempoPercent / 100) : 1;
+    const meter = typeof visualObj.getMeter === 'function' ? visualObj.getMeter() : null;
+    const beatsPerMeasure = (meter && meter.num && meter.den)
+      ? (meter.num * (4 / meter.den))
+      : 4;
+    const msPerMeasure = beatMs * beatsPerMeasure;
+
+    await synth.init({
+      audioContext: window.voiceAudioCtx,
+      visualObj,
+      millisecondsPerMeasure: msPerMeasure,
+      options: {}
+    });
+    await synth.prime();
+    await synth.start();
+
+    const synthSeconds = Number(synth.duration);
+    const visualSeconds = typeof visualObj.getTotalTime === 'function' ? Number(visualObj.getTotalTime()) : 0;
+    const durationMs = synthSeconds > 0
+      ? synthSeconds * 1000
+      : visualSeconds > 0
+        ? (visualSeconds * 1000) / tempoFactor
+        : 8000;
+
+    timerId = setTimeout(() => {
+      if (cancelled || !shouldContinue()) {
+        done();
+        return;
+      }
+      if (endDelayMs > 0) {
+        timerId = setTimeout(done, endDelayMs);
+      } else {
+        done();
+      }
+    }, Math.ceil(durationMs) + 250);
+
+    return () => {
+      cancelled = true;
+      finished = true;
+      clearTimers();
+      if (typeof onCountdownStep === 'function') onCountdownStep(0);
+      try { synth.stop(); } catch (_) {}
+      if (window.voiceAudioCtx && window.voiceAudioCtx.state !== 'closed') {
+        window.voiceAudioCtx.close().catch(() => {});
+      }
+      window.voiceAudioCtx = null;
+      window.voiceSynth = null;
+    };
+  } catch (err) {
+    console.warn('playAllWithCallback error:', err);
+    done();
+    return null;
+  }
+};
+
+/* ================= Play Book ================= */
+(function () {
+  const TUNE_GAP_MS = 4000;
+  let bookActive = false;
+  let bookLoopEnabled = false;
+  let bookClickEnabled = false;
+  let bookTimer = null;
+  let cancelCurrentPlayback = null;
+  let dotElements = [];
+
+  try { bookLoopEnabled = localStorage.getItem(BOOK_LOOP_KEY) === 'true'; } catch (_) {}
+  try { bookClickEnabled = localStorage.getItem(BOOK_CLICK_KEY) === 'true'; } catch (_) {}
+
+  function ensureCountdownDots() {
+    const playBtn = document.getElementById('playBookBtn');
+    if (!playBtn) return [];
+
+    let holder = document.getElementById('bookCountdownDots');
+    if (!holder) {
+      holder = document.createElement('span');
+      holder.id = 'bookCountdownDots';
+      holder.setAttribute('aria-hidden', 'true');
+      Object.assign(holder.style, {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '5px',
+        marginLeft: '4px',
+        verticalAlign: 'middle'
+      });
+      playBtn.insertAdjacentElement('afterend', holder);
+    }
+
+    if (holder.children.length !== 4) {
+      holder.replaceChildren();
+      dotElements = [];
+      for (let i = 0; i < 4; i++) {
+        const dot = document.createElement('span');
+        Object.assign(dot.style, {
+          width: '9px',
+          height: '9px',
+          borderRadius: '50%',
+          display: 'inline-block',
+          backgroundColor: '#cfd6d2',
+          border: '1px solid #8c9992',
+          transition: 'transform 140ms ease, background-color 140ms ease'
+        });
+        holder.appendChild(dot);
+        dotElements.push(dot);
+      }
+    }
+
+    return dotElements;
+  }
+
+  function setCountdownStep(step) {
+    const dots = ensureCountdownDots();
+    dots.forEach((dot, idx) => {
+      const active = idx < step;
+      dot.style.backgroundColor = active ? '#176b43' : '#cfd6d2';
+      dot.style.borderColor = active ? '#176b43' : '#8c9992';
+      dot.style.transform = active ? 'scale(1.2)' : 'scale(1)';
+    });
+  }
+
+  function clearBookTimers() {
+    if (bookTimer) {
+      clearTimeout(bookTimer);
+      bookTimer = null;
+    }
+    if (typeof cancelCurrentPlayback === 'function') {
+      cancelCurrentPlayback();
+      cancelCurrentPlayback = null;
+    }
+    setCountdownStep(0);
+  }
+
+  function stopBook() {
+    bookActive = false;
+    clearBookTimers();
+    const btn = document.getElementById('playBookBtn');
+    if (btn) btn.textContent = '▶ Tocar livro';
+    if (window.voiceSynth) {
+      try { window.voiceSynth.stop(); } catch (_) {}
+      window.voiceSynth = null;
+    }
+    if (window.voiceAudioCtx && window.voiceAudioCtx.state !== 'closed') {
+      window.voiceAudioCtx.close().catch(() => {});
+      window.voiceAudioCtx = null;
+    }
+    if (typeof stopOldPlayer === 'function') stopOldPlayer();
+  }
+
+  function nextTune() {
+    if (!bookActive) return;
+    const isLast = currentIndex + 1 >= tunes.length;
+    if (isLast) {
+      if (!bookLoopEnabled) {
+        stopBook();
+        return;
+      }
+      selectTune(0);
+    } else {
+      selectTune(currentIndex + 1);
+    }
+    bookTimer = setTimeout(playCurrentVoice, 200);
+  }
+
+  async function playCurrentVoice() {
+    if (!bookActive) return;
+    clearBookTimers();
+
+    const { abc, visualObj } = renderTempVisualObjForCurrentTune();
+    const effectiveBpm = getEffectiveCountdownBPM(visualObj, abc);
+    const countdownMs = getFourBeatsDurationMs(effectiveBpm);
+
+    cancelCurrentPlayback = await window.playAllWithCallback(
+      () => {
+        if (!bookActive) return;
+        nextTune();
+      },
+      {
+        startDelayMs: countdownMs,
+        endDelayMs: TUNE_GAP_MS,
+        shouldContinue: () => bookActive,
+        onCountdownStep: setCountdownStep,
+        playClickDuringCountdown: bookClickEnabled
+      }
+    );
+  }
+
+  function restartFromSelectedTune() {
+    if (!bookActive) return;
+    clearBookTimers();
+    bookTimer = setTimeout(() => {
+      if (bookActive) void playCurrentVoice();
+    }, 150);
+  }
+
+  onBookTuneSelectedCallback = () => {
+    if (bookActive) restartFromSelectedTune();
+  };
+
+  function startBook() {
+    if (!tunes.length) {
+      if (window.DayPilot?.Modal?.alert) DayPilot.Modal.alert('Nenhuma música carregada.', { top: 100, width: 400 });
+      else alert('Nenhuma música carregada.');
+      return;
+    }
+    ensureCountdownDots();
+    bookActive = true;
+    const btn = document.getElementById('playBookBtn');
+    if (btn) btn.textContent = '⏹ Parar livro';
+    if (currentIndex < 0) selectTune(0);
+    void playCurrentVoice();
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    ensureCountdownDots();
+
+    const btn = document.getElementById('playBookBtn');
+    if (btn) {
+      btn.addEventListener('click', () => {
+        if (bookActive) stopBook();
+        else startBook();
+      });
+    }
+
+    const loopCb = document.getElementById('bookLoopCheckbox');
+    if (loopCb) {
+      loopCb.checked = bookLoopEnabled;
+      loopCb.addEventListener('change', () => {
+        bookLoopEnabled = !!loopCb.checked;
+        try { localStorage.setItem(BOOK_LOOP_KEY, String(bookLoopEnabled)); } catch (_) {}
+      });
+    }
+
+    const clickCb = document.getElementById('bookClickCheckbox');
+    if (clickCb) {
+      clickCb.checked = bookClickEnabled;
+      clickCb.addEventListener('change', () => {
+        bookClickEnabled = !!clickCb.checked;
+        try { localStorage.setItem(BOOK_CLICK_KEY, String(bookClickEnabled)); } catch (_) {}
+      });
+    }
+  });
+})();
+
+/* ================= Atalhos rápidos de teclado no modal ABC ================= */
+(function () {
+  const ABC_KEY_MAP = {
+    '\\': '|',
+    ']': '|]',
+
+    'z': 'C,',
+    'x': 'D,',
+    'c': 'E,',
+    'v': 'F,',
+    'b': 'G,',
+    'n': 'A,',
+    'm': 'B,',
+
+    'a': 'C',
+    's': 'D',
+    'd': 'E',
+    'f': 'F',
+    'g': 'G',
+    'h': 'A',
+    'j': 'B',
+
+    'q': 'c',
+    'w': 'd',
+    'e': 'e',
+    'r': 'f',
+    't': 'g',
+    'y': 'a',
+    'u': 'b',
+
+    '´': '_',
+    '~': '^'
+  };
+
+  let abcShortcutsEnabled = false;
+
+  function insertTextAtCursor(textarea, text) {
+    if (!textarea) return;
+    const start = textarea.selectionStart ?? textarea.value.length;
+    const end = textarea.selectionEnd ?? textarea.value.length;
+
+    if (typeof textarea.setRangeText === 'function') {
+      textarea.setRangeText(text, start, end, 'end');
+    } else {
+      const before = textarea.value.slice(0, start);
+      const after = textarea.value.slice(end);
+      textarea.value = before + text + after;
+      const pos = start + text.length;
+      textarea.selectionStart = textarea.selectionEnd = pos;
+    }
+
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function updateShortcutButtonUI() {
+    const btn = document.getElementById('abcShortcutToggleBtn');
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', String(abcShortcutsEnabled));
+    btn.textContent = abcShortcutsEnabled ? 'Atalhos: ON' : 'Atalhos: OFF';
+    btn.style.backgroundColor = abcShortcutsEnabled ? '#176b43' : '#fff';
+    btn.style.color = abcShortcutsEnabled ? '#fff' : '#1f3329';
+    btn.style.borderColor = abcShortcutsEnabled ? '#0d4c2f' : '#9fb0a7';
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const toggleBtn = document.getElementById('abcShortcutToggleBtn');
+    const textarea = document.getElementById('abcModalText');
+
+    updateShortcutButtonUI();
+
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', () => {
+        abcShortcutsEnabled = !abcShortcutsEnabled;
+        updateShortcutButtonUI();
+        if (textarea) textarea.focus();
+      });
+    }
+
+    if (textarea) {
+      textarea.addEventListener('keydown', (event) => {
+        if (!abcShortcutsEnabled) return;
+        if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+
+        const key = event.key;
+        const mapped = ABC_KEY_MAP[key] ?? ABC_KEY_MAP[key.toLowerCase()];
+        if (!mapped) return;
+
+        event.preventDefault();
+        insertTextAtCursor(textarea, mapped);
+      });
+    }
+  });
+})();
 </script>
 </body>
 </html>
