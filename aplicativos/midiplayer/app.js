@@ -25,8 +25,8 @@ let loopEndTime = 0;
 let midiDuration = 0;
 let scheduled = [];
 
-// Use os samples reais (sons/) — som bonito.
-// Se os arquivos NÃO existirem, troque para true para ter síntese de emergência.
+// false = usa samples reais (Salamander Grand Piano)
+// true  = usa síntese (osciladores) — sempre funciona, som feio
 const USE_SYNTH_FALLBACK = false;
 
 // Mapeamento de bateria (canal 9)
@@ -256,7 +256,7 @@ function buildTrackUI() {
 }
 
 // ============================================================
-// Samplers — samples reais (sons/)
+// Samplers — samples reais
 // ============================================================
 function getDrumNoteName(midiNote) {
     return DRUM_MAPPING[midiNote]?.[0] || "C1";
@@ -359,6 +359,41 @@ function loadSampler(track, index) {
     samplers[index] = sampler;
     volumeNodes[index] = vol;
     return sampler;
+}
+
+// ============================================================
+// Pré-carregamento dos samplers
+// ============================================================
+async function prepareSamplers() {
+    if (!midiData) return;
+
+    const selectedTracks = Array.from(
+        document.querySelectorAll('#trackList input[type="checkbox"]:checked')
+    ).map(el => parseInt(el.dataset.track));
+
+    console.log(`🎹 Preparando samplers para ${selectedTracks.length} faixa(s)`);
+
+    selectedTracks.forEach(i => {
+        const track = midiData.tracks[i];
+        if (!track || track.notes.length === 0) {
+            console.log(`🎹 Faixa ${i} vazia, ignorada`);
+            return;
+        }
+        if (track.channel === 9) {
+            console.log(`🥁 Faixa ${i} é bateria (canal 9)`);
+            loadDrumSampler(i);
+        } else {
+            console.log(`🎹 Faixa ${i} é instrumento (${track.instrument?.name || "desconhecido"})`);
+            loadSampler(track, i);
+        }
+    });
+
+    try {
+        await Tone.loaded();
+        console.log("✅ Todos os samples carregados com sucesso");
+    } catch (err) {
+        console.warn("⚠️ Alguns samples falharam ao carregar:", err);
+    }
 }
 
 // ============================================================
