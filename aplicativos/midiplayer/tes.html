@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VanBasco MIDI Studio</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/tone@15.1.22/build/Tone.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tonejs/midi@2.0.28/build/Midi.js"></script>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{background:#090d16;color:#e5edf9;font-family:Inter,system-ui,sans-serif}
+.panel{background:#111827;border:1px solid #24324d;border-radius:14px}.subpanel{background:#162033;border:1px solid #24324d;border-radius:10px}
+.btn{border:1px solid #34445f;background:#1b2940;border-radius:9px;padding:7px 11px;font-size:13px;transition:.15s}.btn:hover{border-color:#38bdf8;background:#223550}.btn.primary{background:#075985;border-color:#0ea5e9}.btn.active{background:#064e3b;border-color:#34d399;color:#a7f3d0}
+input[type=range]{accent-color:#38bdf8;width:100%}input[type=number]{background:#0b1322;border:1px solid #34445f;border-radius:7px;padding:5px;width:65px}
+.track{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:6px;align-items:center;padding:8px;border-bottom:1px solid #24324d}.track:last-child{border:0}
+.trackname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.tiny{font-size:11px;color:#9fb0ca}.chord-cell{min-height:75px;background:#0d1728;border:1px solid #263954;border-radius:8px;padding:5px;cursor:pointer;text-align:center}.chord-cell:hover{border-color:#38bdf8;background:#13243a}.chord-cell.current{border:2px solid #38bdf8;background:#123653;box-shadow:0 0 0 2px #38bdf855,0 0 18px #0ea5e966;transform:translateY(-2px)}.chord-cell.upcoming{border:2px solid #fbbf24;background:#352b16;box-shadow:0 0 12px #fbbf2444}.chord-cell.current .beat{color:#7dd3fc;font-weight:800}.chord-cell.current .chord{color:#fff}.beat{font-size:10px;color:#8295b2}.chord{font-weight:700;color:#fbbf24;font-size:14px;margin-top:8px}.barlabel{font-size:10px;color:#8da2c2;margin:0 0 4px 3px}.badge{font-size:11px;padding:4px 8px;border-radius:20px;background:#173047;color:#7dd3fc}.badge.next{background:#332a16;color:#fcd34d}
+#appHeader{position:sticky;top:0;z-index:30;background:#090d16ee;backdrop-filter:blur(14px);border-bottom:1px solid #24324d}
+#leftSidebarDrawer{z-index:20}#leftStageCol{transition:padding .2s}
+@media(max-width:767px){#leftSidebarDrawer{position:relative!important;left:auto!important;top:auto!important;bottom:auto!important;max-height:none!important;width:100%!important;margin-bottom:12px}#leftStageCol{padding-left:0!important}}
+::-webkit-scrollbar{width:7px}::-webkit-scrollbar-thumb{background:#34445f;border-radius:8px}
+</style></head>
+<body>
+<header id="appHeader" class="px-4 py-3">
+ <div class="max-w-[1600px] mx-auto">
+  <div class="flex flex-wrap items-center gap-3">
+   <button id="btnToggleLeftSidebar" class="btn" title="Mostrar/esconder mixer">☰</button>
+   <div class="min-w-[190px] flex-1"><div class="font-bold tracking-wide text-lg">VanBasco <span class="text-sky-400">MIDI Studio</span></div><div id="songInfo" class="tiny">Nenhuma música carregada</div></div>
+   <label class="btn primary cursor-pointer">Abrir .MID / .KAR<input id="fileInput" type="file" accept=".mid,.midi,.kar,audio/midi" multiple hidden></label>
+   <button id="demoBtn" class="btn">▶ Demo</button>
+  </div>
+  <div class="mt-3 grid grid-cols-1 lg:grid-cols-[150px_1fr_auto] gap-3 items-center">
+   <div class="text-sm tabular-nums"><span id="currentTime">00:00</span> <span class="text-slate-500">/</span> <span id="totalTime">00:00</span></div>
+   <input id="seekSlider" type="range" min="0" max="1000" value="0">
+   <div class="flex flex-wrap gap-2 items-center">
+    <button id="stopBtn" class="btn">■ Parar</button><button id="playBtn" class="btn primary">▶ Tocar</button><button id="loopBtn" class="btn">↻ Loop</button>
+   </div>
+  </div>
+  <div class="mt-3 flex flex-wrap gap-x-5 gap-y-2 items-center text-xs">
+   <div class="flex items-center gap-2"><span class="text-slate-400">Tom</span><button id="transposeDown" class="btn">−</button><b id="transposeValue" class="w-8 text-center text-sky-300">0</b><button id="transposeUp" class="btn">+</button><button id="transposeReset" class="btn">0</button></div>
+   <div class="flex items-center gap-2 min-w-[220px]"><span class="text-slate-400">Tempo</span><input id="tempoSlider" type="range" min="60" max="150" value="100" class="w-28"><b id="tempoValue" class="w-20 text-sky-300">100% · — BPM</b></div>
+   <div class="flex items-center gap-2 min-w-[170px]"><span class="text-slate-400">Volume mestre</span><input id="masterVolume" type="range" min="0" max="100" value="80" class="w-24"><b id="masterValue">80%</b></div>
+  </div>
+ </div>
+</header>
+
+<main class="max-w-[1600px] mx-auto p-4">
+ <aside id="leftSidebarDrawer" class="panel p-3 md:fixed md:left-5 md:bottom-4 md:w-[17.5rem] md:overflow-y-auto">
+  <div class="flex justify-between items-center mb-2"><h2 class="font-semibold text-sm">Mixer de faixas</h2><span id="trackCount" class="tiny">0 faixas</span></div>
+  <div id="trackList" class="subpanel overflow-hidden min-h-16"><div class="p-3 tiny">Carregue um arquivo MIDI para listar as faixas.</div></div>
+  <div class="flex justify-between items-center mt-4 mb-2"><h2 class="font-semibold text-sm">Playlist</h2><button id="playlistToggle" class="btn">−</button></div>
+  <div id="playlistContent" class="subpanel p-2 space-y-1"><div class="tiny p-2">A playlist aparecerá aqui.</div></div>
+ </aside>
+ <section id="leftStageCol" class="md:pl-[19rem] lg:pl-[21rem] xl:pl-[22rem]">
+  <div class="panel p-4">
+   <div class="flex flex-wrap justify-between gap-3 items-center">
+    <div><h2 class="font-semibold">Cifras · Grade de compassos</h2><p class="tiny mt-1">Acordes detectados nas batidas; clique em uma célula para posicionar.</p></div>
+    <div class="flex gap-2 items-center flex-wrap"><span class="badge">Tocando agora: <b id="nowChord">—</b></span><span class="badge next">Próximo: <b id="nextChord">—</b></span></div>
+   </div>
+   <div class="flex flex-wrap gap-3 items-center mt-4 text-xs">
+    <label class="flex items-center gap-2">Compassos/linha <input id="barsPerLine" type="number" min="1" max="32" value="4"></label>
+    <div class="flex items-center gap-1"><span>Zoom</span><button id="zoomOut" class="btn">−</button><input id="zoomValue" type="number" min="40" max="300" value="100"><span>%</span><button id="zoomIn" class="btn">+</button><button id="fitWidth" class="btn">⤢ Largura</button></div>
+    <button id="minimizeGrid" class="btn">— Minimizar</button><button id="expandGrid" class="btn">⛶ Expandir</button>
+   </div>
+   <div id="chordGridWrap" class="mt-4 overflow-x-auto"><div id="chordGrid" class="space-y-3"><div class="tiny p-4 text-center">Carregue uma música para visualizar as cifras.</div></div></div>
+  </div>
+  <div class="panel p-4 mt-4">
+   <div class="flex justify-between items-center"><h3 class="font-semibold text-sm">Informações MIDI</h3><span id="status" class="tiny">Pronto</span></div>
+   <div id="midiDetails" class="tiny mt-2">Samples locais: sons/piano, sons/guitarra, sons/baixo (MP3) e sons/bateria (WAV).</div>
+  </div>
+ </section>
+</main>
+<script>
+(() => {
+'use strict';
+const $=id=>document.getElementById(id);
+const storeKey='vanbasco-midi-studio-v1';
+let prefs={sidebar:true,playlistMin:false,transpose:0,tempo:100,master:80,zoom:100,bars:4};
+try{prefs={...prefs,...JSON.parse(localStorage.getItem(storeKey)||'{}')}}catch{}
+let playlist=[],currentIndex=-1,midi=null,tracks=[],events=[],duration=0,baseBpm=120,playing=false,loop=false,expanded=false,gridMin=false;
+let masterGain=null,scheduled=[],samplers=[],transportStarted=false,position=0,raf=null;
+const noteNames=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const fmt=s=>{s=Math.max(0,Math.floor(s||0));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
+function save(){localStorage.setItem(storeKey,JSON.stringify(prefs))}
+function clamp(n,a,b){return Math.max(a,Math.min(b,n))}
+function pitchName(n){return noteNames[((n%12)+12)%12]+(Math.floor(n/12)-1)}
+function midiNum(n){return n.midi??0}
+function setSidebar(){const show=prefs.sidebar&&!expanded;$('leftSidebarDrawer').style.display=show?'block':'none';$('leftStageCol').classList.toggle('md:pl-[19rem]',show);$('leftStageCol').classList.toggle('lg:pl-[21rem]',show);$('leftStageCol').classList.toggle('xl:pl-[22rem]',show);$('btnToggleLeftSidebar').classList.toggle('active',show);layoutSidebar()}
+function layoutSidebar(){if(innerWidth>=768){const h=$('appHeader').getBoundingClientRect().bottom+12;const el=$('leftSidebarDrawer');el.style.top=h+'px';el.style.maxHeight=`calc(100vh - ${h+16}px)`}}
+function applyPrefs(){ $('tempoSlider').value=prefs.tempo;$('tempoValue').textContent=`${prefs.tempo}% · ${Math.round(baseBpm*prefs.tempo/100)} BPM`;$('masterVolume').value=prefs.master;$('masterValue').textContent=prefs.master+'%';$('transposeValue').textContent=(prefs.transpose>0?'+':'')+prefs.transpose;$('zoomValue').value=prefs.zoom;$('barsPerLine').value=prefs.bars;setSidebar();$('playlistContent').style.display=prefs.playlistMin?'none':'block';$('playlistToggle').textContent=prefs.playlistMin?'+':'−';if(masterGain)masterGain.volume.value=prefs.master===0?-Infinity:20*Math.log10(prefs.master/100)}
+function instrumentFolder(track){const s=((track.name||'')+' '+(track.instrument?.name||'')).toLowerCase();if(track.instrument?.percussion||track.channel===9)return 'sons/bateria/';if(/bass|baixo|contrabaixo/.test(s))return 'sons/baixo/';if(/guitar|violão|violao|guitarra/.test(s))return 'sons/guitarra/';return 'sons/piano/'}
+// O index.html fica ao lado da pasta "sons". Portanto, os caminhos são relativos.
+const SOUND_ROOT='sons/';
+const DRUM_MAP={36:'C1',38:'D1',42:'F#1',46:'A#1',49:'C#2'};
+function buildSampler(track,index){const folder=instrumentFolder(track);let urls={};
+ if(folder.includes('bateria')) urls={'C1':'kick.wav','D1':'snare.wav','F#1':'hihat.wav','A#1':'openhat.wav','C#2':'crash.wav'};
+ else {for(let n=21;n<=108;n++){const note=pitchName(n);urls[note]=note.replace('#','s')+'.mp3';}}
+ const vol=new Tone.Volume(0).connect(masterGain);let sampler;
+ try{sampler=new Tone.Sampler({urls,baseUrl:SOUND_ROOT+folder.replace(/^sons\\//,''),release:.35,attack:.005,onerror:e=>{console.warn('Falha ao carregar sample:',folder,e);$('status').textContent='Verifique os endereços dos samples no GitHub';}}).connect(vol);}
+ catch(e){console.warn(e)}
+ return {sampler,vol,folder,muted:false,solo:false,hidden:false,gain:100};
+}
+function stopTransport(){if(Tone.Transport.state!=='stopped')Tone.Transport.stop();Tone.Transport.cancel();scheduled=[];playing=false;position=0;$('playBtn').textContent='▶ Tocar';updateClock();if(raf)cancelAnimationFrame(raf)}
+function clearAudio(){stopTransport();samplers.forEach(s=>{try{s.sampler?.dispose();s.vol?.dispose()}catch{}});samplers=[];if(masterGain){masterGain.dispose();masterGain=null}}
+function parseMidi(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>{try{resolve(new Midi(r.result))}catch(e){reject(e)}};r.onerror=reject;r.readAsArrayBuffer(file)})}
+async function loadFile(file,add=true){try{const parsed=await parseMidi(file);const item={name:file.name,midi:parsed};if(add){playlist.push(item);renderPlaylist()}await loadItem(item);return true}catch(e){$('status').textContent='Erro ao ler MIDI: '+e.message;return false}}
+async function loadItem(item){clearAudio();midi=item.midi;currentIndex=playlist.indexOf(item);baseBpm=midi.header.tempos[0]?.bpm||120;duration=midi.duration||0;tracks=midi.tracks;events=[];masterGain=new Tone.Volume(prefs.master===0?-Infinity:20*Math.log10(prefs.master/100)).toDestination();
+ samplers=tracks.map((t,i)=>buildSampler(t,i));tracks.forEach((t,i)=>{t.notes.forEach(note=>events.push({track:i,note,time:note.time,duration:note.duration,velocity:note.velocity,pitch:note.midi,drum:t.instrument?.percussion||t.channel===9}))});
+ events.sort((a,b)=>a.time-b.time);$('songInfo').textContent=`${item.name} · ${Math.round(baseBpm)} BPM · ${tracks.length} faixas`;$('totalTime').textContent=fmt(duration);$('trackCount').textContent=tracks.length+' faixas';$('status').textContent='MIDI carregado';$('midiDetails').textContent=`${midi.header.name||item.name} · ${midi.header.timeSignatures[0]?.timeSignature.join('/')||'4/4'} · ${events.length} notas · ${duration.toFixed(1)} s`;
+ renderTracks();renderPlaylist();applyPrefs();buildGrid();$('seekSlider').value=0;position=0;updateClock(); }
+function renderPlaylist(){$('playlistContent').innerHTML='';playlist.forEach((p,i)=>{const b=document.createElement('button');b.className='w-full text-left rounded-lg px-2 py-2 text-xs '+(i===currentIndex?'bg-sky-950 text-sky-200':'hover:bg-slate-700');b.textContent=(i===currentIndex?'♫ ':'')+p.name;b.onclick=()=>loadItem(p);$('playlistContent').append(b)});if(!playlist.length)$('playlistContent').innerHTML='<div class="tiny p-2">A playlist aparecerá aqui.</div>'}
+function renderTracks(){$('trackList').innerHTML='';tracks.forEach((t,i)=>{const s=samplers[i],row=document.createElement('div');row.className='track';const name=document.createElement('div');name.className='trackname';name.title=t.name||`Faixa ${i+1}`;name.textContent=t.name||t.instrument?.name||`Faixa ${i+1}`;const mute=document.createElement('button');mute.className='btn';mute.textContent=s.muted?'Som':'Mudo';mute.onclick=()=>{s.muted=!s.muted;s.vol.mute=s.muted;mute.classList.toggle('active',s.muted)};const solo=document.createElement('button');solo.className='btn';solo.textContent='S';solo.title='Solo';solo.onclick=()=>{s.solo=!s.solo;const any=samplers.some(x=>x.solo);samplers.forEach(x=>x.vol.mute=x.muted||(any&&!x.solo));solo.classList.toggle('active',s.solo)};const hide=document.createElement('button');hide.className='btn';hide.textContent='✕';hide.title='Esconder trilha';hide.onclick=()=>{s.hidden=!s.hidden;hide.classList.toggle('active',s.hidden);row.style.opacity=s.hidden?'.35':'1';s.vol.mute=s.hidden||s.muted};const range=document.createElement('input');range.type='range';range.min=0;range.max=100;range.value=100;range.style.gridColumn='1 / -1';range.oninput=()=>{s.gain=+range.value;s.vol.volume.value=s.gain===0?-Infinity:20*Math.log10(s.gain/100)};row.append(name,mute,solo,hide,range);$('trackList').append(row)})}
+function beatsPerBar(){return midi?.header.timeSignatures[0]?.timeSignature[0]||4}
+function beatSeconds(){const sig=midi?.header.timeSignatures[0]?.timeSignature||[4,4];return 60/baseBpm*4/(sig[1]||4)}
+function chordAt(t){const active=events.filter(e=>!e.drum&&e.time<=t+.025&&e.time+e.duration>t+.025);const pitches=[...new Set(active.map(e=>((e.pitch+prefs.transpose)%12+12)%12))].sort((a,b)=>a-b);if(pitches.length<2)return '';return identifyChord(pitches)}
+function identifyChord(p){const patterns=[['', [0,4,7]],['m',[0,3,7]],['7',[0,4,7,10]],['m7',[0,3,7,10]],['7M',[0,4,7,11]],['dim',[0,3,6]],['sus4',[0,5,7]]];for(let root of p){const rel=p.map(x=>(x-root+12)%12).sort((a,b)=>a-b);for(const [suffix,ints] of patterns)if(ints.every(x=>rel.includes(x))&&rel.length<=ints.length+1)return noteNames[root]+suffix}return ''}
+function buildGrid(){if(!midi)return;const beats=beatsPerBar(),spb=beatSeconds(),bars=Math.ceil(duration/(spb*beats)),per=clamp(+prefs.bars||4,1,32),zoom=clamp(+prefs.zoom||100,40,300);$('chordGrid').innerHTML='';$('chordGrid').style.minWidth=zoom+'%';for(let start=0;start<bars;start+=per){const line=document.createElement('div');line.className='grid gap-2';line.style.gridTemplateColumns=`repeat(${per},minmax(${Math.round(105*zoom/100)}px,1fr))`;for(let b=start;b<Math.min(start+per,bars);b++){const bar=document.createElement('div'),lab=document.createElement('div');lab.className='barlabel';lab.textContent='Compasso '+(b+1);bar.append(lab);const cells=document.createElement('div');cells.className='grid gap-1';cells.style.gridTemplateColumns=`repeat(${beats},minmax(0,1fr))`;let previous='';for(let beat=0;beat<beats;beat++){const time=(b*beats+beat)*spb,ch=chordAt(time),cell=document.createElement('button');cell.className='chord-cell';cell.dataset.time=String(time);cell.innerHTML=`<div class="beat">${beat+1}</div><div class="chord">${ch&&ch!==previous?ch:' '}</div>`;cell.title=`Compasso ${b+1}, batida ${beat+1} · ${fmt(time)}`;cell.onclick=()=>seek(time);if(ch)previous=ch;cells.append(cell)}bar.append(cells);line.append(bar)}$('chordGrid').append(line)}}
+function schedule(){Tone.Transport.cancel();Tone.Transport.bpm.value=baseBpm;const scale=prefs.tempo/100;events.forEach(e=>{const s=samplers[e.track];if(!s||s.hidden||e.drum&&s.muted)return;const t=e.time/scale,d=e.duration/scale;Tone.Transport.schedule(time=>{if(!s.muted&&!s.hidden){const pitch=e.drum?(DRUM_MAP[e.pitch]||pitchName(e.pitch)):Tone.Frequency(e.pitch+prefs.transpose,'midi');try{s.sampler?.triggerAttackRelease(pitch,Math.max(.04,d),time,e.velocity)}catch(err){}}},t)});Tone.Transport.loop=loop;Tone.Transport.loopEnd=duration/scale+'s'}
+async function play(){if(!midi)return;if(!playing){
+ await Tone.start();
+ $('status').textContent='Carregando samples locais…';
+ try{await Tone.loaded()}catch(err){console.warn('Alguns samples não foram encontrados:',err)}
+ $('status').textContent='Reproduzindo';
+ schedule();Tone.Transport.seconds=position/(prefs.tempo/100);Tone.Transport.start();
+ playing=true;$('playBtn').textContent='Ⅱ Pausar';tick();
+ }else{position=Tone.Transport.seconds*prefs.tempo/100;Tone.Transport.pause();playing=false;$('playBtn').textContent='▶ Tocar';if(raf)cancelAnimationFrame(raf)}}
+function tick(){if(!playing)return;position=Tone.Transport.seconds*prefs.tempo/100;if(position>=duration){if(loop){position=0;Tone.Transport.seconds=0}else{stopTransport();return}}updateClock();updateChordBadges();$('seekSlider').value=duration?position/duration*1000:0;raf=requestAnimationFrame(tick)}
+function updateClock(){$('currentTime').textContent=fmt(position);$('seekSlider').value=duration?position/duration*1000:0;updateChordBadges()}
+function updateChordBadges(){const bs=beatSeconds(),beat=Math.floor(position/bs)*bs,nextBeat=beat+bs;$('nowChord').textContent=chordAt(beat)||'—';let next=chordAt(nextBeat);if(!next){for(let t=nextBeat;t<Math.min(duration,nextBeat+bs*8);t+=bs){next=chordAt(t);if(next)break}}$('nextChord').textContent=next||'—';
+ document.querySelectorAll('.chord-cell[data-time]').forEach(cell=>{const t=+cell.dataset.time;cell.classList.toggle('current',Math.abs(t-beat)<bs*.5);cell.classList.toggle('upcoming',Math.abs(t-nextBeat)<bs*.5);});}
+function seek(t){position=clamp(t,0,duration);if(playing){Tone.Transport.pause();Tone.Transport.seconds=position/(prefs.tempo/100);Tone.Transport.start()}updateClock()}
+$('btnToggleLeftSidebar').onclick=()=>{prefs.sidebar=!prefs.sidebar;save();setSidebar()};
+$('fileInput').onchange=async e=>{for(const f of e.target.files)await loadFile(f);e.target.value=''};
+$('demoBtn').onclick=()=>loadDemo();
+$('playBtn').onclick=play;$('stopBtn').onclick=stopTransport;$('loopBtn').onclick=()=>{loop=!loop;$('loopBtn').classList.toggle('active',loop);if(playing)schedule()};
+$('seekSlider').oninput=e=>seek(+e.target.value/1000*duration);
+$('transposeDown').onclick=()=>changeTranspose(-1);$('transposeUp').onclick=()=>changeTranspose(1);$('transposeReset').onclick=()=>{prefs.transpose=0;afterTranspose()};
+function changeTranspose(n){prefs.transpose=clamp(prefs.transpose+n,-24,24);afterTranspose()}function afterTranspose(){save();$('transposeValue').textContent=(prefs.transpose>0?'+':'')+prefs.transpose;buildGrid();updateChordBadges();if(playing){const p=position; schedule();Tone.Transport.seconds=p/(prefs.tempo/100);Tone.Transport.start()}}
+$('tempoSlider').oninput=e=>{prefs.tempo=+e.target.value;save();$('tempoValue').textContent=`${prefs.tempo}% · ${Math.round(baseBpm*prefs.tempo/100)} BPM`;if(playing){const p=position;schedule();Tone.Transport.seconds=p/(prefs.tempo/100);Tone.Transport.start()}};
+$('masterVolume').oninput=e=>{prefs.master=+e.target.value;save();$('masterValue').textContent=prefs.master+'%';if(masterGain)masterGain.volume.value=prefs.master===0?-Infinity:20*Math.log10(prefs.master/100)};
+$('barsPerLine').onchange=e=>{prefs.bars=clamp(+e.target.value||4,1,32);e.target.value=prefs.bars;save();buildGrid()};
+function setZoom(v){prefs.zoom=clamp(v,40,300);$('zoomValue').value=prefs.zoom;save();buildGrid()}
+$('zoomIn').onclick=()=>setZoom(prefs.zoom+10);$('zoomOut').onclick=()=>setZoom(prefs.zoom-10);$('zoomValue').onchange=e=>setZoom(+e.target.value);$('fitWidth').onclick=()=>setZoom(100);
+$('playlistToggle').onclick=()=>{prefs.playlistMin=!prefs.playlistMin;save();$('playlistContent').style.display=prefs.playlistMin?'none':'block';$('playlistToggle').textContent=prefs.playlistMin?'+':'−'};
+$('minimizeGrid').onclick=()=>{gridMin=!gridMin;$('chordGridWrap').style.display=gridMin?'none':'block';$('minimizeGrid').textContent=gridMin?'＋ Mostrar':'— Minimizar'};
+$('expandGrid').onclick=()=>{expanded=!expanded;$('expandGrid').textContent=expanded?'🗗 Restaurar Lateral':'⛶ Expandir';setSidebar()};
+window.addEventListener('resize',layoutSidebar);
+function loadDemo(){const demo=new Midi();demo.header.name='Demo VanBasco';demo.header.setTempo(110);demo.header.timeSignatures=[{ticks:0,timeSignature:[4,4],measures:0}];const t=demo.addTrack();t.name='Piano · Acompanhamento';t.instrument.number=0;const progression=[[60,64,67],[57,60,64],[53,57,60],[55,59,62],[60,64,67],[65,69,72],[55,59,62],[60,64,67]];progression.forEach((ch,i)=>ch.forEach(n=>t.addNote({midi:n,time:i*2,duration:1.8,velocity:.65})));const bass=demo.addTrack();bass.name='Baixo';bass.instrument.number=32;progression.forEach((ch,i)=>bass.addNote({midi:ch[0]-12,time:i*2,duration:1.7,velocity:.6}));const item={name:'Demo - Progressão em Dó',midi:demo};playlist.push(item);loadItem(item)}
+function init(){applyPrefs();loadDemo();$('status').textContent='Samples locais: sons/';}init();
+})();
+</script>
+</body></html>
