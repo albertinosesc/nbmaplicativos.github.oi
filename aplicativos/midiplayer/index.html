@@ -1797,6 +1797,19 @@
       return `./sons/drums/${relativePath}`;
     }
 
+    function canFetchRelativeUrl(url) {
+      try {
+        if (!url) return false;
+        if (window.location.protocol === 'about:' || window.location.protocol === 'data:' || window.location.protocol === 'blob:') {
+          return false;
+        }
+        new URL(url, window.location.href);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
     function getActiveDrumUrls() {
       const kit = { ...DEFAULT_DRUM_KIT, ...(appState.prefs.drumKit || {}) };
       const urls = {};
@@ -1810,16 +1823,19 @@
     async function previewDrumSample(relativePath, slotId) {
       await ensureAudioContext();
       const url = getDrumSampleUrl(relativePath);
-      try {
-        const resp = await fetch(url, { cache: 'no-store' });
-        if (resp.ok && !(resp.headers.get('content-type') || '').toLowerCase().includes('text/html')) {
-          const player = new Tone.Player(url).connect(appState.masterGain || Tone.Destination);
-          await Tone.loaded();
-          player.start();
-          setTimeout(() => player.dispose(), 2000);
-          return;
-        }
-      } catch (_) {}
+      if (canFetchRelativeUrl(url)) {
+        try {
+          const resp = await fetch(url, { cache: 'no-store' });
+          if (resp.ok && !(resp.headers.get('content-type') || '').toLowerCase().includes('text/html')) {
+            const arrayBuf = await resp.arrayBuffer();
+            const audioBuf = await Tone.context.rawContext.decodeAudioData(arrayBuf.slice(0));
+            const player = new Tone.Player(audioBuf).connect(appState.masterGain || Tone.Destination);
+            player.start();
+            setTimeout(() => player.dispose(), 2000);
+            return;
+          }
+        } catch (_) {}
+      }
       const fallback = createFallbackSynth('bateria');
       fallback.connect(appState.masterGain || Tone.Destination);
       const midiMap = { kick: 36, snare: 38, clap: 39, closedHat: 42, openHat: 46, crash: 49, ride: 51, perc: 37 };
@@ -1898,10 +1914,9 @@
       const combinedName = `${track.name || ''} ${(track.instrument && track.instrument.name) || ''} ${(track.instrument && track.instrument.family) || ''}`.toLowerCase();
       const isDrum = Boolean(
         track.channel === 9 ||
+        track.channel === 10 ||
         (track.instrument && track.instrument.percussion) ||
-        combinedName.includes('drum') ||
-        combinedName.includes('bateria') ||
-        combinedName.includes('percuss')
+        /\b(drum|drums|bateria|percuss|perc|kit|snare|kick|hihat|hi-hat|hat|cymbal)\b/i.test(combinedName)
       );
 
       if (isDrum) {
@@ -2014,6 +2029,7 @@
 
       await Promise.all(
         entries.map(async ([noteKey, url]) => {
+          if (!canFetchRelativeUrl(url)) return;
           try {
             const resp = await fetch(url, { cache: 'no-store' });
             if (resp.ok) {
@@ -2069,6 +2085,52 @@
               fallbackSynth,
               volumeNode,
               isSamplerReady: () => false,
+            });
+            resolve();
+            return;
+          }
+
+          if (info.isDrum) {
+            const drumBuffers = {};
+            await Promise.all(
+              Object.entries(verifiedUrls).map(async ([noteKey, url]) => {
+                try {
+                  const resp = await fetch(url, { cache: 'no-store' });
+                  if (!resp.ok) return;
+                  const arrayBuf = await resp.arrayBuffer();
+                  const decoded = await Tone.context.rawContext.decodeAudioData(arrayBuf.slice(0));
+                  drumBuffers[noteKey] = decoded;
+                } catch (_) {}
+              })
+            );
+
+            const loadedDrumCount = Object.keys(drumBuffers).length;
+            if (loadedDrumCount > 0) {
+              localSampleLoadedCount += 1;
+            }
+
+            appState.trackAudioNodes.push({
+              trackIndex,
+              category: info.category,
+              folder: info.folder,
+              isDrum: true,
+              sampler: loadedDrumCount > 0 ? {
+                triggerAttackRelease: (noteKey, _dur, time, vel) => {
+                  const buf = drumBuffers[noteKey] || drumBuffers['C1'];
+                  if (!buf) return;
+                  const src = new Tone.Player(buf).connect(volumeNode);
+                  src.volume.value = vel > 0 ? Tone.gainToDb(Math.max(0.05, Math.min(1, vel))) : -60;
+                  src.start(time);
+                  src.onstop = () => {
+                    try { src.dispose(); } catch (_) {}
+                  };
+                },
+                dispose: () => {},
+                loaded: true,
+              } : null,
+              fallbackSynth,
+              volumeNode,
+              isSamplerReady: () => loadedDrumCount > 0,
             });
             resolve();
             return;
@@ -2925,6 +2987,41 @@
       applyLayoutState();
 
       ensureDemoInPlaylist();
+
+      // Diagnóstico automático dos caminhos de áudio no console
+      window.diagnosticarSons = async function diagnosticarSons() {
+        const drumUrls = getActiveDrumUrls();
+        console.group('🔍 Diagnóstico de Sons - VanBasco MIDI Studio');
+        console.log('Pasta base bateria:', './sons/drums/');
+        console.log('URL atual da página:', window.location.href);
+
+        if (window.location.protocol === 'about:' || window.location.protocol === 'data:' || window.location.protocol === 'blob:') {
+          console.info('ℹ️ Ambiente de preview/sandbox detectado: URLs relativas (./sons/drums/) não podem ser carregadas via fetch aqui. O sintetizador de bateria integrado será usado automaticamente.');
+          console.groupEnd();
+          return;
+        }
+
+        for (const [note, url] of Object.entries(drumUrls)) {
+          if (!canFetchRelativeUrl(url)) {
+            console.warn(`⚠️ [IGNORADO] ${note} -> ${url} (URL relativa inválida neste contexto)`);
+            continue;
+          }
+          try {
+            const resp = await fetch(url, { cache: 'no-store' });
+            const ct = (resp.headers.get('content-type') || '').toLowerCase();
+            const ok = resp.ok && !ct.includes('text/html');
+            if (ok) {
+              console.log(`✅ [OK] ${note} -> ${url} (HTTP ${resp.status})`);
+            } else {
+              console.warn(`❌ [FALHA] ${note} -> ${url} (HTTP ${resp.status}, tipo: ${ct || 'desconhecido'})`);
+            }
+          } catch (err) {
+            console.error(`❌ [ERRO] ${note} -> ${url}`, err.message || err);
+          }
+        }
+        console.groupEnd();
+      };
+      window.diagnosticarSons();
 
       try {
         const snapshotRaw = localStorage.getItem(PROJECT_SNAPSHOT_STORAGE_KEY);
