@@ -321,20 +321,32 @@ function loadSampler(track, index) {
 
     if (USE_SYNTH_FALLBACK) return createInstrumentSynth(index);
 
+    // Notas que o Salamander Grand Piano realmente possui no repositório
+    // do Tone.js. O Tone.Sampler faz resampling automático das notas
+    // ausentes a partir destas, então não é necessário ter todas as notas.
+    const SALAMANDER_NOTES = [
+        "A0", "C1", "Ds1", "Fs1",
+        "A1", "C2", "Ds2", "Fs2",
+        "A2", "C3", "Ds3", "Fs3",
+        "A3", "C4", "Ds4", "Fs4",
+        "A4", "C5", "Ds5", "Fs5",
+        "A5", "C6", "Ds6", "Fs6",
+        "A6", "C7", "Ds7", "Fs7",
+        "A7", "C8"
+    ];
+
     const urls = {};
-    const uniqueNotes = new Set(track.notes.map(n => n.name));
-    uniqueNotes.forEach(noteName => {
-        const fileNameNote = noteName.replace("#", "s");
-        urls[noteName] = `${fileNameNote}.mp3`;
+    SALAMANDER_NOTES.forEach(noteName => {
+        urls[noteName] = `${noteName}.mp3`;
     });
 
-    // Use CDN pública do Salamander Grand Piano (oficial do Tone.js)
-    // Não depende de arquivos locais em sons/
+    console.log(`🎹 [${index}] Carregando Sampler com ${SALAMANDER_NOTES.length} amostras`);
+
     const sampler = new Tone.Sampler({
         urls,
         baseUrl: "https://tonejs.github.io/audio/salamander/",
         release: 1,
-        onload: () => console.log(`🎹 [${index}] Sampler carregado`),
+        onload: () => console.log(`🎹 [${index}] Sampler carregado com sucesso`),
         onerror: (err) => {
             console.error(`🎹 [${index}] falhou:`, err);
             try { sampler.dispose(); } catch (e) {}
@@ -347,28 +359,6 @@ function loadSampler(track, index) {
     samplers[index] = sampler;
     volumeNodes[index] = vol;
     return sampler;
-}
-
-async function prepareSamplers() {
-    if (!midiData) return;
-
-    const selectedTracks = Array.from(
-        document.querySelectorAll('#trackList input[type="checkbox"]:checked')
-    ).map(el => parseInt(el.dataset.track));
-
-    selectedTracks.forEach(i => {
-        const track = midiData.tracks[i];
-        if (!track || track.notes.length === 0) return;
-        if (track.channel === 9) loadDrumSampler(i);
-        else loadSampler(track, i);
-    });
-
-    try {
-        await Tone.loaded();
-        console.log("✅ Samples carregados");
-    } catch (err) {
-        console.warn("⚠️ Alguns samples falharam:", err);
-    }
 }
 
 // ============================================================
