@@ -51,6 +51,10 @@ button:hover {
     background: #075985;
 }
 
+.stop {
+    background: #7f1d1d;
+}
+
 input {
     accent-color: #38bdf8;
 }
@@ -60,6 +64,7 @@ input {
     grid-template-columns: 110px repeat(8, 1fr);
     gap: 5px;
     align-items: center;
+    overflow-x: auto;
 }
 
 .cell {
@@ -81,28 +86,14 @@ input {
     font-size: 13px;
 }
 
-#status {
-    overflow-wrap: anywhere;
+.instrumentos {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
 }
 
-@media(max-width: 550px) {
-    body {
-        padding: 8px;
-    }
-
-    .panel {
-        padding: 12px;
-    }
-
-    .grid {
-        grid-template-columns: 75px repeat(8, minmax(25px, 1fr));
-        gap: 2px;
-    }
-
-    .cell {
-        padding: 2px;
-        height: 38px;
-    }
+#status {
+    overflow-wrap: anywhere;
 }
 </style>
 </head>
@@ -114,7 +105,7 @@ input {
     <div class="panel">
         <h1>🥁 Teste de Bateria</h1>
         <p class="muted">
-            Samples locais da pasta sons/bateria/
+            Samples carregados da pasta audio/drums/
         </p>
     </div>
 
@@ -122,11 +113,13 @@ input {
 
         <h2>1. Testar os instrumentos</h2>
 
-        <button onclick="testar('kick')">Kick</button>
-        <button onclick="testar('snare')">Snare</button>
-        <button onclick="testar('hihat')">Hi-hat</button>
-        <button onclick="testar('openhat')">Open Hat</button>
-        <button onclick="testar('crash')">Crash</button>
+        <div class="instrumentos">
+            <button onclick="testar('kick')">Kick</button>
+            <button onclick="testar('snare')">Snare</button>
+            <button onclick="testar('hihat')">Hi-hat</button>
+            <button onclick="testar('openhat')">Open Hat</button>
+            <button onclick="testar('crash')">Crash</button>
+        </div>
 
     </div>
 
@@ -151,17 +144,10 @@ input {
 
         <br>
 
-        <button class="play" onclick="tocar()">
-            ▶ Tocar
-        </button>
+        <button class="play" onclick="tocar()">▶ Tocar</button>
+        <button class="stop" onclick="parar()">■ Parar</button>
 
-        <button onclick="parar()">
-            ■ Parar
-        </button>
-
-        <p id="status" class="muted">
-            Aguardando.
-        </p>
+        <p id="status" class="muted">Aguardando.</p>
 
     </div>
 
@@ -170,14 +156,14 @@ input {
 <script>
 
 // ========================================
-// 1. CONFIGURAÇÃO DOS ARQUIVOS
+// PASTA DOS SONS
 // ========================================
 
-// Pasta sons/bateria na mesma pasta do HTML.
+const pasta = './audio/drums/';
 
-const pasta = './sons/bateria/';
-
-// Nomes exatos dos arquivos WAV.
+// ========================================
+// ARQUIVOS DE ÁUDIO
+// ========================================
 
 const arquivos = {
     kick: 'kick.wav',
@@ -187,7 +173,9 @@ const arquivos = {
     crash: 'crash.wav'
 };
 
-// Nomes apresentados na tela.
+// ========================================
+// NOMES DOS INSTRUMENTOS
+// ========================================
 
 const nomes = {
     kick: 'Kick',
@@ -198,18 +186,15 @@ const nomes = {
 };
 
 // ========================================
-// 2. VARIÁVEIS
+// VARIÁVEIS
 // ========================================
 
 let sons = {};
 let carregado = false;
 let carregando = false;
-
 let tocando = false;
 let evento = null;
 let passo = 0;
-
-// Instrumentos utilizados.
 
 const instrumentos = [
     'kick',
@@ -220,35 +205,19 @@ const instrumentos = [
 ];
 
 // ========================================
-// 3. PADRÃO INICIAL DA BATERIA
+// PADRÃO INICIAL DA BATERIA
 // ========================================
 
 const padrao = {
-
-    kick: [
-        1,0,1,0,1,0,1,0
-    ],
-
-    snare: [
-        0,1,0,1,0,1,0,1
-    ],
-
-    hihat: [
-        1,1,1,1,1,1,1,1
-    ],
-
-    openhat: [
-        0,0,0,0,0,0,0,0
-    ],
-
-    crash: [
-        0,0,0,0,0,0,0,0
-    ]
-
+    kick:    [1,0,1,0,1,0,1,0],
+    snare:   [0,1,0,1,0,1,0,1],
+    hihat:   [1,1,1,1,1,1,1,1],
+    openhat: [0,0,0,0,0,0,0,0],
+    crash:   [0,0,0,0,0,0,0,0]
 };
 
 // ========================================
-// 4. CARREGAR OS SONS
+// CARREGAR SONS
 // ========================================
 
 async function carregarSons() {
@@ -259,7 +228,7 @@ async function carregarSons() {
 
     if (carregando) {
         while (carregando) {
-            await new Promise(resolve => setTimeout(resolve, 50));
+            await new Promise(resolve => setTimeout(resolve, 100));
         }
 
         if (carregado) return;
@@ -267,91 +236,89 @@ async function carregarSons() {
 
     carregando = true;
 
-    document.getElementById('status').textContent =
-        'Carregando sons...';
+    const status = document.getElementById('status');
+
+    status.textContent = 'Verificando arquivos de bateria...';
 
     try {
 
-        // Verificar se todos os arquivos estão definidos.
+        const encontrados = [];
+
+        // Verifica os arquivos antes de criar os players
 
         for (const nome of instrumentos) {
 
             const arquivo = arquivos[nome];
 
-            if (
-                typeof arquivo !== 'string' ||
-                arquivo.trim() === ''
-            ) {
-                throw new Error(
-                    'Arquivo não definido para: ' + nome
-                );
+            if (!arquivo) {
+                console.error('Arquivo não definido:', nome);
+                continue;
             }
-
-            // Construir o endereço completo.
 
             const endereco = new URL(
                 pasta + arquivo,
                 document.baseURI
             ).href;
 
-            console.log(
-                'Instrumento:',
-                nome,
-                'Arquivo:',
-                endereco
-            );
+            console.log('Verificando:', nome, endereco);
 
-            // Criar o player.
+            const resposta = await fetch(endereco);
 
-            const player = new Tone.Player(
-                endereco
-            ).toDestination();
+            if (!resposta.ok) {
+                console.error(
+                    'Arquivo não encontrado:',
+                    nome,
+                    resposta.status,
+                    endereco
+                );
 
-            sons[nome] = player;
+                continue;
+            }
+
+            encontrados.push({
+                nome: nome,
+                endereco: endereco
+            });
+        }
+
+        if (encontrados.length === 0) {
+            throw new Error('Nenhum arquivo de bateria foi encontrado.');
+        }
+
+        status.textContent = 'Carregando instrumentos...';
+
+        // Cria os players somente para arquivos encontrados
+
+        for (const item of encontrados) {
+
+            sons[item.nome] = new Tone.Player({
+                url: item.endereco,
+                onload: () => {
+                    console.log('Carregado:', item.nome);
+                },
+                onerror: erro => {
+                    console.error('Erro no áudio:', item.nome, erro);
+                }
+            }).toDestination();
 
         }
 
-        // Carregar todos os arquivos.
+        // Aguarda os carregamentos iniciados pelos construtores
 
-        await Promise.all(
-
-            instrumentos.map(async nome => {
-
-                const player = sons[nome];
-
-                if (!player) {
-                    throw new Error(
-                        'Player não encontrado: ' + nome
-                    );
-                }
-
-                await player.load();
-
-            })
-
-        );
+        await Tone.loaded();
 
         carregado = true;
 
-        document.getElementById('status').textContent =
-            'Todos os sons foram carregados!';
+        const quantidade = Object.keys(sons).length;
+
+        status.textContent =
+            quantidade + ' instrumentos carregados com sucesso!';
 
     } catch (erro) {
 
-        carregado = false;
-
-        document.getElementById('status').textContent =
-            'Erro ao carregar: ' + erro.message;
+        status.textContent = 'Erro ao carregar: ' + erro.message;
 
         console.error('Erro no carregamento:', erro);
-
-        // Liberar os players em caso de falha.
-
-        Object.values(sons).forEach(player => {
-            player.dispose();
-        });
-
-        sons = {};
 
         throw erro;
 
@@ -360,11 +327,10 @@ async function carregarSons() {
         carregando = false;
 
     }
-
 }
 
 // ========================================
-// 5. TESTAR INDIVIDUALMENTE
+// TESTAR UM INSTRUMENTO
 // ========================================
 
 async function testar(nome) {
@@ -375,17 +341,11 @@ async function testar(nome) {
 
         if (!sons[nome]) {
             throw new Error(
-                'Instrumento não encontrado: ' + nome
+                'O instrumento ' + nomes[nome] + ' não foi encontrado.'
             );
         }
 
-        const player = sons[nome];
-
-        if (player.state === 'started') {
-            player.stop();
-        }
-
-        player.start();
+        sons[nome].start();
 
         document.getElementById('status').textContent =
             'Testando: ' + nomes[nome];
@@ -398,11 +358,10 @@ async function testar(nome) {
         console.error(erro);
 
     }
-
 }
 
 // ========================================
-// 6. CRIAR GRADE
+// CRIAR GRADE DO SEQUENCIADOR
 // ========================================
 
 function criarGrade() {
@@ -411,7 +370,7 @@ function criarGrade() {
 
     grade.innerHTML = '';
 
-    // Cabeçalho.
+    // Cabeçalho
 
     const vazio = document.createElement('div');
 
@@ -422,16 +381,14 @@ function criarGrade() {
         const el = document.createElement('div');
 
         el.textContent = i;
-
         el.style.textAlign = 'center';
-
         el.className = 'muted';
 
         grade.appendChild(el);
 
     }
 
-    // Instrumentos.
+    // Instrumentos
 
     instrumentos.forEach(nome => {
 
@@ -476,7 +433,7 @@ function criarGrade() {
 }
 
 // ========================================
-// 7. BPM
+// MOSTRAR BPM
 // ========================================
 
 function mostrarBpm() {
@@ -490,6 +447,10 @@ function mostrarBpm() {
 
 }
 
+// ========================================
+// REINICIAR SEQUENCIADOR
+// ========================================
+
 function iniciarNovamente() {
 
     parar();
@@ -499,7 +460,7 @@ function iniciarNovamente() {
 }
 
 // ========================================
-// 8. TOCAR SEQUENCIADOR
+// TOCAR SEQUENCIADOR
 // ========================================
 
 async function tocar() {
@@ -511,7 +472,6 @@ async function tocar() {
         await carregarSons();
 
         Tone.Transport.stop();
-
         Tone.Transport.cancel();
 
         const bpm = Number(
@@ -528,16 +488,11 @@ async function tocar() {
 
                 instrumentos.forEach(nome => {
 
-                    if (padrao[nome][passo]) {
-
-                        const player = sons[nome];
-
-                        if (player && player.loaded) {
-
-                            player.start(tempo);
-
-                        }
-
+                    if (
+                        padrao[nome][passo] &&
+                        sons[nome]
+                    ) {
+                        sons[nome].start(tempo);
                     }
 
                 });
@@ -573,21 +528,19 @@ async function tocar() {
 }
 
 // ========================================
-// 9. ATUALIZAR GRADE
+// ATUALIZAR GRADE
 // ========================================
 
 function atualizarGrade() {
 
     requestAnimationFrame(() => {
-
         criarGrade();
-
     });
 
 }
 
 // ========================================
-// 10. PARAR
+// PARAR
 // ========================================
 
 function parar() {
@@ -601,20 +554,10 @@ function parar() {
     }
 
     Tone.Transport.stop();
-
     Tone.Transport.cancel();
 
     tocando = false;
-
     passo = 0;
-
-    Object.values(sons).forEach(player => {
-
-        if (player.state === 'started') {
-            player.stop();
-        }
-
-    });
 
     criarGrade();
 
@@ -624,7 +567,7 @@ function parar() {
 }
 
 // ========================================
-// 11. INICIALIZAÇÃO
+// INICIAR
 // ========================================
 
 criarGrade();
