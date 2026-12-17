@@ -9,6 +9,9 @@ const MIDI_FOLDER = "aplicativos/01/leitor-midi/mid";
 const API_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${MIDI_FOLDER}`;
 const RAW_BASE = `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/${GITHUB_BRANCH}/${MIDI_FOLDER}`;
 
+// Caminho absoluto para a pasta de samples do app antigo (onde os arquivos existem)
+const SAMPLES_BASE = "/nbmaplicativos.github.oi/aplicativos/midiplayer/sons";
+
 // ============================================================
 // Estado
 // ============================================================
@@ -25,7 +28,7 @@ let loopEndTime = 0;
 let midiDuration = 0;
 let scheduled = [];
 
-// false = usa samples reais (Salamander Grand Piano)
+// false = usa samples reais (som bonito, igual ao app antigo)
 // true  = usa síntese (osciladores) — sempre funciona, som feio
 const USE_SYNTH_FALLBACK = false;
 
@@ -256,7 +259,7 @@ function buildTrackUI() {
 }
 
 // ============================================================
-// Samplers — samples reais
+// Samplers — samples reais (pasta do app antigo)
 // ============================================================
 function getDrumNoteName(midiNote) {
     return DRUM_MAPPING[midiNote]?.[0] || "C1";
@@ -299,7 +302,7 @@ function loadDrumSampler(index) {
 
     const sampler = new Tone.Sampler({
         urls,
-        baseUrl: "sons/bateria/",
+        baseUrl: `${SAMPLES_BASE}/bateria/`,
         release: 0.2,
         onload: () => console.log(`🥁 Bateria [${index}] carregada`),
         onerror: (err) => {
@@ -321,34 +324,29 @@ function loadSampler(track, index) {
 
     if (USE_SYNTH_FALLBACK) return createInstrumentSynth(index);
 
-    // Notas que o Salamander Grand Piano realmente possui no repositório
-    // do Tone.js. O Tone.Sampler faz resampling automático das notas
-    // ausentes a partir destas, então não é necessário ter todas as notas.
-    const SALAMANDER_NOTES = [
-        "A0", "C1", "Ds1", "Fs1",
-        "A1", "C2", "Ds2", "Fs2",
-        "A2", "C3", "Ds3", "Fs3",
-        "A3", "C4", "Ds4", "Fs4",
-        "A4", "C5", "Ds5", "Fs5",
-        "A5", "C6", "Ds6", "Fs6",
-        "A6", "C7", "Ds7", "Fs7",
-        "A7", "C8"
-    ];
-
     const urls = {};
-    SALAMANDER_NOTES.forEach(noteName => {
-        urls[noteName] = `${noteName}.mp3`;
+    const uniqueNotes = new Set(track.notes.map(n => n.name));
+    uniqueNotes.forEach(noteName => {
+        // Chave = nome da nota no padrão Tone.js (com #)
+        // Valor = nome do arquivo (com s no lugar de #)
+        const fileNameNote = noteName.replace("#", "s");
+        urls[noteName] = `${fileNameNote}.mp3`;
     });
 
-    console.log(`🎹 [${index}] Carregando Sampler com ${SALAMANDER_NOTES.length} amostras`);
+    const lower = (track.name || "").toLowerCase();
+    const baseFolder = lower.includes("guitar") ? "guitarra"
+                     : (lower.includes("bass") || lower.includes("baixo")) ? "baixo"
+                     : "piano";
+
+    console.log(`🎹 [${index}] Carregando Sampler (${baseFolder}) com ${uniqueNotes.size} notas`);
 
     const sampler = new Tone.Sampler({
         urls,
-        baseUrl: "https://tonejs.github.io/audio/salamander/",
+        baseUrl: `${SAMPLES_BASE}/${baseFolder}/`,
         release: 1,
-        onload: () => console.log(`🎹 [${index}] Sampler carregado com sucesso`),
+        onload: () => console.log(`🎹 [${index}] (${baseFolder}) carregado`),
         onerror: (err) => {
-            console.error(`🎹 [${index}] falhou:`, err);
+            console.error(`🎹 [${index}] (${baseFolder}) falhou:`, err);
             try { sampler.dispose(); } catch (e) {}
             createInstrumentSynth(index);
         }
