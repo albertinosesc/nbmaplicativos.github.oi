@@ -1712,56 +1712,119 @@
         }
       }
 
-      function renderSheetMusic() {
-        if (!el.sheetMusicArea) return;
-        if (!state.song || !window.ABCJS) {
-          el.sheetMusicArea.innerHTML = `<div class="p-4 text-center text-xs font-mono text-slate-600">Carregue uma música para visualizar a partitura.</div>`;
-          return;
-        }
+     function renderSheetMusic() {
+  if (!el.sheetMusicArea) return;
+  if (!state.song || !window.ABCJS) {
+    el.sheetMusicArea.innerHTML = `<div class="p-4 text-center text-xs font-mono text-slate-600">Carregue uma música para visualizar a partitura.</div>`;
+    return;
+  }
 
-        const mode = state.sheetMode || 'full';
-        const tr = state.song.tracks[state.selectedSheetTrack] || state.song.tracks[0];
-        const abcNotesMap = ['C', '^C', 'D', '_E', 'E', 'F', '^F', 'G', '_A', 'A', '_B', 'B'];
-        const barsPerLine = Math.max(1, Math.min(16, Number(state.sheetBarsPerLine) || 4));
-        const timeline = buildBarChordsTimeline().slice(0, 24);
+  const mode = state.sheetMode || 'full';
+  const tr = state.song.tracks[state.selectedSheetTrack] || state.song.tracks[0];
+  const abcNotesMap = ['C', '^C', 'D', '_E', 'E', 'F', '^F', 'G', '_A', 'A', '_B', 'B'];
+  const barsPerLine = Math.max(1, Math.min(16, Number(state.sheetBarsPerLine) || 4));
+  const timeline = buildBarChordsTimeline().slice(0, 24);
 
-        let body = '';
+  // BPM da música (para converter segundos em "beats" de 1/4)
+  const bpm = state.song.bpm || 120;
+  const secPerBeat = 60 / bpm;          // segundos por semínima
+  const secPerBar = secPerBeat * 4;     // segundos por compasso 4/4
 
-        timeline.forEach((barObj, bIdx) => {
-          const chordLabel = mode === 'notes' ? '' : (barObj.chord ? `"${barObj.chord}"` : '');
-          const isLast = bIdx === timeline.length - 1;
-          const endOfLine = (bIdx + 1) % barsPerLine === 0;
-          const barEnd = isLast ? '|]' : (endOfLine ? '|\n' : '| ');
+  // Converte uma duração em segundos para a string de duração ABC
+  // usando L:1/8 como unidade base (colcheia). Ex.: 1/4 -> "2", 1/8 -> "1",
+  // 3/8 -> "3", 1/2 -> "4", 3/4 -> "6", 1/16 -> "1/2", etc.
+  function durationToAbc(sec) {
+    if (!isFinite(sec) || sec <= 0) return '1';
+    const eighthSec = secPerBeat / 2; // duração de uma colcheia
+    let units = sec / eighthSec;      // quantas colcheias
+    // Arredonda para frações úteis (inteiro, metade, terço)
+    const rounded = Math.round(units * 4) / 4;
+    if (Math.abs(rounded - Math.round(rounded)) < 1e-6) {
+      return String(Math.max(1, Math.round(rounded)));
+    }
+    if (Math.abs(rounded * 2 - Math.round(rounded * 2)) < 1e-6) {
+      const n = Math.round(rounded * 2);
+      return n === 1 ? '1/2' : `${n}/2`;
+    }
+    // Fallback: usa fração simples
+    const num = Math.max(1, Math.round(rounded * 4));
+    return `${num}/4`;
+  }
 
-          if (mode === 'chords') {
-            body += `${chordLabel}z4 ${barEnd}`;
-            return;
-          }
+  // Duração ABC de uma pausa que completa o compasso
+  function restDurationAbc(sec) {
+    if (!isFinite(sec) || sec <= 0) return '';
+    const eighthSec = secPerBeat / 2;
+    const units = Math.round((sec / eighthSec) * 4) / 4;
+    if (units >= 8) return 'z8';
+    if (units >= 4) return 'z4';
+    if (units >= 2) return 'z2';
+    return 'z';
+  }
 
-          const barNotes = (tr ? tr.notes : [])
-            .filter(n => n.time >= barObj.startSec - 0.05 && n.time < barObj.endSec - 0.02)
-            .slice(0, 4);
+  let body = '';
 
-          if (barNotes.length === 0) {
-            body += `${chordLabel}z4 ${barEnd}`;
-          } else {
-            const notesStr = barNotes.map((n, nIdx) => {
-              const m = Math.max(48, Math.min(84, n.midi + state.pitchOffset));
-              const pc = ((m % 12) + 12) % 12;
-              const oct = Math.floor(m / 12) - 1;
-              let abcN = abcNotesMap[pc];
-              if (oct >= 5) abcN = abcN.toLowerCase() + "'".repeat(oct - 5);
-              else if (oct <= 3) abcN = abcN + ','.repeat(4 - oct);
-              return `${nIdx === 0 ? chordLabel : ''}${abcN}`;
-            }).join('');
-            body += `${notesStr} ${barEnd}`;
-          }
-        });
+  timeline.forEach((barObj, bIdx) => {
+    const chordLabel = mode === 'notes' ? '' : (barObj.chord ? `"${barObj.chord}"` : '');
+    const isLast = bIdx === timeline.length - 1;
+    const endOfLine = (bIdx + 1) % barsPerLine === 0;
+    const barEnd = isLast ? '|]' : (endOfLine ? '|\n' : '| ');
 
-        const abc = `X:1\nT:${(state.song.title || 'Partitura').replace(/[^\w\s-]/g, '')}\nM:4/4\nL:1/4\nK:C\n${body}`;
-        el.sheetMusicArea.innerHTML = '';
-        window.ABCJS.renderAbc(el.sheetMusicArea, abc, { responsive: 'resize', staffwidth: 720 });
+    if (mode === 'chords') {
+      body += `${chordLabel}z8 ${barEnd}`;
+      return;
+    }
+
+    // Pega TODAS as notas do compasso (não só 4)
+    const barNotes = (tr ? tr.notes : [])
+      .filter(n => n.time >= barObj.startSec - 0.05 && n.time < barObj.endSec - 0.02)
+      .sort((a, b) => a.time - b.time);
+
+    if (barNotes.length === 0) {
+      body += `${chordLabel}z8 ${barEnd}`;
+      return;
+    }
+
+    // Monta a sequência de notas do compasso, respeitando o tempo real
+    // e preenchendo lacunas com pausas.
+    let cursor = barObj.startSec;
+    let barStr = '';
+    let firstNote = true;
+
+    barNotes.forEach(n => {
+      const noteStart = Math.max(n.time, cursor);
+      const gap = noteStart - cursor;
+      if (gap > secPerBeat * 0.1) {
+        barStr += restDurationAbc(gap);
       }
+      const durSec = Math.max(0.05, Math.min(n.duration, barObj.endSec - noteStart));
+      const m = Math.max(48, Math.min(84, n.midi + state.pitchOffset));
+      const pc = ((m % 12) + 12) % 12;
+      const oct = Math.floor(m / 12) - 1;
+      let abcN = abcNotesMap[pc];
+      if (oct >= 5) abcN = abcN.toLowerCase() + "'".repeat(oct - 5);
+      else if (oct <= 3) abcN = abcN + ','.repeat(4 - oct);
+
+      const durAbc = durationToAbc(durSec);
+      barStr += `${firstNote ? chordLabel : ''}${abcN}${durAbc}`;
+      firstNote = false;
+      cursor = noteStart + durSec;
+    });
+
+    // Completa o compasso com pausa se sobrou tempo
+    const remaining = barObj.endSec - cursor;
+    if (remaining > secPerBeat * 0.1) {
+      barStr += restDurationAbc(remaining);
+    }
+
+    body += `${barStr} ${barEnd}`;
+  });
+
+  // L:1/8 (colcheia) como unidade base para suportar frações
+  const abc = `X:1\nT:${(state.song.title || 'Partitura').replace(/[^\w\s-]/g, '')}\nM:4/4\nL:1/8\nK:C\n${body}`;
+  el.sheetMusicArea.innerHTML = '';
+  window.ABCJS.renderAbc(el.sheetMusicArea, abc, { responsive: 'resize', staffwidth: 720 });
+}
 
       function renderMixer() {
         if (!el.mixerPanel) return;
