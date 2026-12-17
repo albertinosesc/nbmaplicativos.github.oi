@@ -328,18 +328,15 @@ function loadSampler(track, index) {
         urls[noteName] = `${fileNameNote}.mp3`;
     });
 
-    const lower = (track.name || "").toLowerCase();
-    const baseFolder = lower.includes("guitar") ? "guitarra"
-                     : (lower.includes("bass") || lower.includes("baixo")) ? "baixo"
-                     : "piano";
-
+    // Use CDN pública do Salamander Grand Piano (oficial do Tone.js)
+    // Não depende de arquivos locais em sons/
     const sampler = new Tone.Sampler({
         urls,
-        baseUrl: `sons/${baseFolder}/`,
+        baseUrl: "https://tonejs.github.io/audio/salamander/",
         release: 1,
-        onload: () => console.log(`🎹 [${index}] (${baseFolder}) carregado`),
+        onload: () => console.log(`🎹 [${index}] Sampler carregado`),
         onerror: (err) => {
-            console.error(`🎹 [${index}] (${baseFolder}) falhou:`, err);
+            console.error(`🎹 [${index}] falhou:`, err);
             try { sampler.dispose(); } catch (e) {}
             createInstrumentSynth(index);
         }
