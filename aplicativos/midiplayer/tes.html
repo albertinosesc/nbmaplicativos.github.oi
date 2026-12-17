@@ -90,12 +90,35 @@ function instrumentFolder(track){const s=((track.name||'')+' '+(track.instrument
 // O index.html fica ao lado da pasta "sons". Portanto, os caminhos são relativos.
 const SOUND_ROOT='sons/';
 const DRUM_MAP={36:'C1',38:'D1',42:'F#1',46:'A#1',49:'C#2'};
-function buildSampler(track,index){const folder=instrumentFolder(track);let urls={};
- if(folder.includes('bateria')) urls={'C1':'kick.wav','D1':'snare.wav','F#1':'hihat.wav','A#1':'openhat.wav','C#2':'crash.wav'};
- else {for(let n=21;n<=108;n++){const note=pitchName(n);urls[note]=note.replace('#','s')+'.mp3';}}
- const vol=new Tone.Volume(0).connect(masterGain);let sampler;
- try{sampler=new Tone.Sampler({urls,baseUrl:SOUND_ROOT+folder.replace(/^sons\\//,''),release:.35,attack:.005,onerror:e=>{console.warn('Falha ao carregar sample:',folder,e);$('status').textContent='Verifique os endereços dos samples no GitHub';}}).connect(vol);}
- catch(e){console.warn(e)}
+function buildSampler(track,index){
+ const folder=instrumentFolder(track);
+ const isDrum=folder.includes('bateria');
+ const urls={};
+ // Carrega somente os samples realmente utilizados pela faixa. Isso evita
+ // dezenas/centenas de downloads simultâneos e impede que a página congele.
+ const usedNotes=[...new Set((track.notes||[]).map(n=>n.midi))];
+ if(isDrum){
+   usedNotes.forEach(n=>{if(DRUM_MAP[n])urls[DRUM_MAP[n]]=
+     ({36:'kick.wav',38:'snare.wav',42:'hihat.wav',46:'openhat.wav',49:'crash.wav'})[n];});
+ }else{
+   usedNotes.forEach(n=>{const key=pitchName(n);urls[key]=key.replace('#','s')+'.mp3';});
+ }
+ const vol=new Tone.Volume(0).connect(masterGain);
+ let sampler=null;
+ if(Object.keys(urls).length){
+   try{
+     sampler=new Tone.Sampler({
+       urls,
+       baseUrl:folder,
+       release:.35,
+       attack:.005,
+       onerror:error=>{
+         console.warn('Sample não encontrado:',folder,error);
+         $('status').textContent='Sample ausente em '+folder;
+       }
+     }).connect(vol);
+   }catch(error){console.error('Erro ao criar sampler:',error);}
+ }
  return {sampler,vol,folder,muted:false,solo:false,hidden:false,gain:100};
 }
 function stopTransport(){if(Tone.Transport.state!=='stopped')Tone.Transport.stop();Tone.Transport.cancel();scheduled=[];playing=false;position=0;$('playBtn').textContent='▶ Tocar';updateClock();if(raf)cancelAnimationFrame(raf)}
@@ -113,11 +136,11 @@ function beatSeconds(){const sig=midi?.header.timeSignatures[0]?.timeSignature||
 function chordAt(t){const active=events.filter(e=>!e.drum&&e.time<=t+.025&&e.time+e.duration>t+.025);const pitches=[...new Set(active.map(e=>((e.pitch+prefs.transpose)%12+12)%12))].sort((a,b)=>a-b);if(pitches.length<2)return '';return identifyChord(pitches)}
 function identifyChord(p){const patterns=[['', [0,4,7]],['m',[0,3,7]],['7',[0,4,7,10]],['m7',[0,3,7,10]],['7M',[0,4,7,11]],['dim',[0,3,6]],['sus4',[0,5,7]]];for(let root of p){const rel=p.map(x=>(x-root+12)%12).sort((a,b)=>a-b);for(const [suffix,ints] of patterns)if(ints.every(x=>rel.includes(x))&&rel.length<=ints.length+1)return noteNames[root]+suffix}return ''}
 function buildGrid(){if(!midi)return;const beats=beatsPerBar(),spb=beatSeconds(),bars=Math.ceil(duration/(spb*beats)),per=clamp(+prefs.bars||4,1,32),zoom=clamp(+prefs.zoom||100,40,300);$('chordGrid').innerHTML='';$('chordGrid').style.minWidth=zoom+'%';for(let start=0;start<bars;start+=per){const line=document.createElement('div');line.className='grid gap-2';line.style.gridTemplateColumns=`repeat(${per},minmax(${Math.round(105*zoom/100)}px,1fr))`;for(let b=start;b<Math.min(start+per,bars);b++){const bar=document.createElement('div'),lab=document.createElement('div');lab.className='barlabel';lab.textContent='Compasso '+(b+1);bar.append(lab);const cells=document.createElement('div');cells.className='grid gap-1';cells.style.gridTemplateColumns=`repeat(${beats},minmax(0,1fr))`;let previous='';for(let beat=0;beat<beats;beat++){const time=(b*beats+beat)*spb,ch=chordAt(time),cell=document.createElement('button');cell.className='chord-cell';cell.dataset.time=String(time);cell.innerHTML=`<div class="beat">${beat+1}</div><div class="chord">${ch&&ch!==previous?ch:' '}</div>`;cell.title=`Compasso ${b+1}, batida ${beat+1} · ${fmt(time)}`;cell.onclick=()=>seek(time);if(ch)previous=ch;cells.append(cell)}bar.append(cells);line.append(bar)}$('chordGrid').append(line)}}
-function schedule(){Tone.Transport.cancel();Tone.Transport.bpm.value=baseBpm;const scale=prefs.tempo/100;events.forEach(e=>{const s=samplers[e.track];if(!s||s.hidden||e.drum&&s.muted)return;const t=e.time/scale,d=e.duration/scale;Tone.Transport.schedule(time=>{if(!s.muted&&!s.hidden){const pitch=e.drum?(DRUM_MAP[e.pitch]||pitchName(e.pitch)):Tone.Frequency(e.pitch+prefs.transpose,'midi');try{s.sampler?.triggerAttackRelease(pitch,Math.max(.04,d),time,e.velocity)}catch(err){}}},t)});Tone.Transport.loop=loop;Tone.Transport.loopEnd=duration/scale+'s'}
+function schedule(){Tone.Transport.cancel();Tone.Transport.bpm.value=baseBpm;const scale=prefs.tempo/100;events.forEach(e=>{const s=samplers[e.track];if(!s||!s.sampler||s.hidden||e.drum&&s.muted)return;const t=e.time/scale,d=e.duration/scale;Tone.Transport.schedule(time=>{if(!s.muted&&!s.hidden){const pitch=e.drum?(DRUM_MAP[e.pitch]||pitchName(e.pitch)):Tone.Frequency(e.pitch+prefs.transpose,'midi');try{s.sampler?.triggerAttackRelease(pitch,Math.max(.04,d),time,e.velocity)}catch(err){}}},t)});Tone.Transport.loop=loop;Tone.Transport.loopEnd=duration/scale+'s'}
 async function play(){if(!midi)return;if(!playing){
  await Tone.start();
  $('status').textContent='Carregando samples locais…';
- try{await Tone.loaded()}catch(err){console.warn('Alguns samples não foram encontrados:',err)}
+ try{await Promise.race([Tone.loaded(),new Promise(resolve=>setTimeout(resolve,7000))])}catch(err){console.warn('Falha no carregamento de samples:',err)}
  $('status').textContent='Reproduzindo';
  schedule();Tone.Transport.seconds=position/(prefs.tempo/100);Tone.Transport.start();
  playing=true;$('playBtn').textContent='Ⅱ Pausar';tick();
