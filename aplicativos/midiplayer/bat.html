@@ -1,0 +1,350 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teste de Bateria MIDI</title>
+<script src="https://cdn.jsdelivr.net/npm/tone@15.1.22/build/Tone.js"></script>
+
+<style>
+body {
+    background: #090d16;
+    color: #e5edf9;
+    font-family: Arial, sans-serif;
+    padding: 25px;
+}
+.container {
+    max-width: 750px;
+    margin: auto;
+}
+.panel {
+    background: #111827;
+    border: 1px solid #24324d;
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 18px;
+}
+button {
+    background: #1b2940;
+    color: white;
+    border: 1px solid #34445f;
+    border-radius: 8px;
+    padding: 10px 14px;
+    cursor: pointer;
+}
+button:hover {
+    border-color: #38bdf8;
+}
+.play {
+    background: #075985;
+}
+input {
+    accent-color: #38bdf8;
+}
+.grid {
+    display: grid;
+    grid-template-columns: 110px repeat(8, 1fr);
+    gap: 5px;
+    align-items: center;
+}
+.cell {
+    height: 42px;
+    padding: 3px;
+}
+.cell.active {
+    background: #075985;
+    border-color: #38bdf8;
+}
+.cell.current {
+    outline: 2px solid #fbbf24;
+}
+.muted {
+    color: #94a3b8;
+    font-size: 13px;
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<div class="panel">
+    <h1>🥁 Teste de Bateria</h1>
+    <p class="muted">Samples locais da pasta sons/bateria/</p>
+</div>
+
+<div class="panel">
+    <h2>1. Testar os instrumentos</h2>
+
+    <button onclick="testar('kick')">Kick</button>
+    <button onclick="testar('snare')">Snare</button>
+    <button onclick="testar('hihat')">Hi-hat</button>
+    <button onclick="testar('openhat')">Open Hat</button>
+    <button onclick="testar('crash')">Crash</button>
+</div>
+
+<div class="panel">
+    <h2>2. Sequenciador de bateria</h2>
+
+    <p>
+        BPM:
+        <input type="range" id="bpm"
+               min="50" max="180" value="100"
+               oninput="mostrarBpm()">
+        <strong id="bpmValor">100</strong>
+    </p>
+
+    <div class="grid" id="grade"></div>
+
+    <br>
+
+    <button class="play" onclick="tocar()">▶ Tocar</button>
+    <button onclick="parar()">■ Parar</button>
+
+    <p id="status" class="muted">Aguardando.</p>
+</div>
+
+</div>
+
+<script>
+const pasta = 'sons/bateria/';
+
+const arquivos = {
+    kick: 'kick.wav',
+    snare: 'snare.wav',
+    hihat: 'hihat.wav',
+    openhat: 'openhat.wav',
+    crash: 'crash.wav'
+};
+
+const nomes = {
+    kick: 'Kick',
+    snare: 'Snare',
+    hihat: 'Hi-hat',
+    openhat: 'Open Hat',
+    crash: 'Crash'
+};
+
+let sons = {};
+let carregado = false;
+let tocando = false;
+let evento = null;
+let passo = 0;
+
+const instrumentos = [
+    'kick',
+    'snare',
+    'hihat',
+    'openhat',
+    'crash'
+];
+
+// Padrão inicial: quatro compassos de batidas em 4/4
+const padrao = {
+    kick:    [1,0,1,0,1,0,1,0],
+    snare:   [0,1,0,1,0,1,0,1],
+    hihat:   [1,1,1,1,1,1,1,1],
+    openhat: [0,0,0,0,0,0,0,0],
+    crash:   [0,0,0,0,0,0,0,0]
+};
+
+async function carregarSons() {
+
+    await Tone.start();
+
+    if (carregado) return;
+
+    document.getElementById('status').textContent =
+        'Carregando sons...';
+
+    for (const nome of instrumentos) {
+
+        const player = new Tone.Player(
+            pasta + arquivos[nome]
+        ).toDestination();
+
+        sons[nome] = player;
+    }
+
+    await Promise.all(
+        Object.values(sons).map(s => s.load())
+    );
+
+    carregado = true;
+
+    document.getElementById('status').textContent =
+        'Todos os sons foram carregados!';
+}
+
+async function testar(nome) {
+
+    try {
+        await carregarSons();
+        sons[nome].start();
+
+    } catch (erro) {
+
+        document.getElementById('status').textContent =
+            'Erro: ' + erro.message;
+
+        console.error(erro);
+    }
+}
+
+function criarGrade() {
+
+    const grade = document.getElementById('grade');
+
+    grade.innerHTML = '';
+
+    // Cabeçalho
+    const vazio = document.createElement('div');
+    grade.appendChild(vazio);
+
+    for (let i = 1; i <= 8; i++) {
+
+        const el = document.createElement('div');
+        el.textContent = i;
+        el.style.textAlign = 'center';
+        el.className = 'muted';
+
+        grade.appendChild(el);
+    }
+
+    instrumentos.forEach(nome => {
+
+        const label = document.createElement('div');
+        label.textContent = nomes[nome];
+
+        grade.appendChild(label);
+
+        for (let i = 0; i < 8; i++) {
+
+            const botao = document.createElement('button');
+
+            botao.className = 'cell';
+
+            if (padrao[nome][i]) {
+                botao.classList.add('active');
+            }
+
+            if (tocando && passo === i) {
+                botao.classList.add('current');
+            }
+
+            botao.textContent =
+                padrao[nome][i] ? '●' : '';
+
+            botao.onclick = () => {
+
+                padrao[nome][i] =
+                    padrao[nome][i] ? 0 : 1;
+
+                criarGrade();
+            };
+
+            grade.appendChild(botao);
+        }
+    });
+}
+
+function mostrarBpm() {
+
+    document.getElementById('bpmValor').textContent =
+        document.getElementById('bpm').value;
+
+    if (tocando) iniciarNovamente();
+}
+
+function iniciarNovamente() {
+
+    parar();
+    tocar();
+}
+
+async function tocar() {
+
+    if (tocando) return;
+
+    try {
+
+        await carregarSons();
+
+        Tone.Transport.stop();
+        Tone.Transport.cancel();
+
+        const bpm = Number(
+            document.getElementById('bpm').value
+        );
+
+        Tone.Transport.bpm.value = bpm;
+
+        passo = 0;
+
+        evento = Tone.Transport.scheduleRepeat(
+            (tempo) => {
+
+                instrumentos.forEach(nome => {
+
+                    if (padrao[nome][passo]) {
+                        sons[nome].start(tempo);
+                    }
+                });
+
+                passo = (passo + 1) % 8;
+
+                atualizarGrade();
+            },
+            '8n'
+        );
+
+        Tone.Transport.start();
+
+        tocando = true;
+
+        document.getElementById('status').textContent =
+            'Bateria tocando · ' + bpm + ' BPM';
+
+        criarGrade();
+
+    } catch (erro) {
+
+        document.getElementById('status').textContent =
+            'Erro ao iniciar: ' + erro.message;
+
+        console.error(erro);
+    }
+}
+
+function atualizarGrade() {
+
+    requestAnimationFrame(() => {
+        criarGrade();
+    });
+}
+
+function parar() {
+
+    if (evento !== null) {
+        Tone.Transport.clear(evento);
+        evento = null;
+    }
+
+    Tone.Transport.stop();
+    Tone.Transport.cancel();
+
+    tocando = false;
+    passo = 0;
+
+    criarGrade();
+
+    document.getElementById('status').textContent =
+        'Reprodução parada.';
+}
+
+criarGrade();
+
+</script>
+</body>
+</html>
