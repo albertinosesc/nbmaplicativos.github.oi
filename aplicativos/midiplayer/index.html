@@ -789,11 +789,14 @@
       }
 
       function detectChordFromMidis(midis) {
-        if (!midis || midis.length === 0) return '';
+        if (!midis || midis.length < 2) return '';
         const names = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
         const sortedMidis = [...midis].sort((a, b) => a - b);
         const bassPc = ((sortedMidis[0] % 12) + 12) % 12;
         const pcs = new Set(sortedMidis.map(m => ((m % 12) + 12) % 12));
+
+        // Exige pelo menos 2 notas de altura diferente para considerar um acorde
+        if (pcs.size < 2) return '';
 
         // Padrões de acordes em semitons a partir da fundamental
         const templates = [
@@ -827,7 +830,21 @@
           }
         }
 
-        return bestChord || names[bassPc];
+        // Se não casou tríade completa mas há pelo menos 2 notas, monta acorde simples a partir do baixo
+        if (!bestChord) {
+          const pcArr = Array.from(pcs).sort((a, b) => a - b);
+          const secondPc = pcArr.find(p => p !== bassPc);
+          if (secondPc !== undefined) {
+            const diff = (secondPc - bassPc + 12) % 12;
+            if (diff === 3 || diff === 4) {
+              bestChord = names[bassPc] + (diff === 3 ? 'm' : '');
+            } else {
+              bestChord = names[bassPc];
+            }
+          }
+        }
+
+        return bestChord;
       }
 
       // =====================================================================
@@ -842,10 +859,19 @@
         const barSec = secPerBeat * num;
         const totalBars = Math.max(1, Math.min(128, Math.ceil(state.duration / barSec)));
 
-        const allNotes = [];
-        state.song.tracks.forEach(tr => {
-          if (!tr.isDrum && !tr.muted) tr.notes.forEach(n => allNotes.push(n));
+        // Usa preferencialmente faixas de harmonia/acordes/baixo; se não houver, usa não-percussão
+        const chordTracks = state.song.tracks.filter(tr => {
+          if (tr.isDrum || tr.muted) return false;
+          const n = String(tr.name || '').toLowerCase();
+          const inst = String(tr.instrumentName || '').toLowerCase();
+          return /acorde|chord|harm|comp|base|baixo|bass|piano|guitar|violao|violão/.test(`${n} ${inst}`);
         });
+        const sourceTracks = chordTracks.length > 0
+          ? chordTracks
+          : state.song.tracks.filter(tr => !tr.isDrum && !tr.muted);
+
+        const allNotes = [];
+        sourceTracks.forEach(tr => tr.notes.forEach(n => allNotes.push(n)));
 
         let lastDisplayedChord = '';
         const bars = [];
@@ -856,8 +882,11 @@
           for (let beat = 0; beat < num; beat++) {
             const beatStart = startSec + beat * secPerBeat;
             const beatEnd = beatStart + secPerBeat;
-            const notesInBeat = allNotes.filter(n => n.time >= beatStart - 0.05 && n.time < beatEnd - 0.02);
-            const rawChord = notesInBeat.length > 0 ? detectChordFromMidis(notesInBeat.map(n => n.midi + state.pitchOffset)) : '';
+            // Considera notas que soam ou iniciam na batida (janela um pouco maior para pegar acordes arpejados/sustentados)
+            const notesInBeat = allNotes.filter(n => n.time < beatEnd - 0.02 && (n.time + n.duration) > beatStart + 0.03);
+            const rawChord = notesInBeat.length >= 2
+              ? detectChordFromMidis(notesInBeat.map(n => n.midi + state.pitchOffset))
+              : '';
 
             // Só exibe a cifra se for diferente da última cifra exibida (sem repetir)
             let displayChord = '';
