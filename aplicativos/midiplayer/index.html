@@ -1,82 +1,1326 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" class="dark">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Leitor MIDI</title>
-    <link rel="stylesheet" href="midi2.css">
-    <script src="https://cdn.jsdelivr.net/npm/@tonejs/midi@2.0.28"></script>
-    <script src="https://cdn.jsdelivr.net/npm/tone@14.7.77/build/Tone.min.js"></script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VanBasco MIDI Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tonejs/midi@2.0.28"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace']
+          },
+          colors: {
+            stage: {
+              bg: '#090d16', panel: '#111827', card: '#162033',
+              border: '#24324d', accent: '#38bdf8', accent2: '#a855f7'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0b101b; }
+    ::-webkit-scrollbar-thumb { background: #263552; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3b507a; }
+
+    input[type="range"].stage-slider { -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; }
+    input[type="range"].stage-slider::-webkit-slider-runnable-track { height: 6px; border-radius: 999px; background: #22304c; }
+    input[type="range"].stage-slider::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border-radius: 999px;
+      background: #38bdf8; margin-top: -5px; border: 2px solid #090d16;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+    }
+
+    .chords-paper { background: #ffffff; color: #111827; }
+    .panel-minimized-body { display: none !important; }
+    .sheet-maximized-side { width: 100% !important; max-width: 100% !important; }
+    .sidebar-scroll { scrollbar-width: thin; scrollbar-color: #263552 #0b101b; }
+
+    .chord-active-pill {
+      background: linear-gradient(135deg, rgba(250, 204, 21, 0.24), rgba(249, 115, 22, 0.24));
+      border: 1px solid rgba(250, 204, 21, 0.65); color: #fde047;
+      box-shadow: 0 0 18px rgba(250, 204, 21, 0.2);
+    }
+
+    /* Grade de cifras com linhas de batida */
+    .chord-bar {
+      display: flex;
+      align-items: stretch;
+      border: 2px solid #cbd5e1;
+      border-radius: 10px;
+      overflow: hidden;
+      min-height: 78px;
+      background: #f8fafc;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .chord-bar:hover { border-color: #f59e0b; }
+    .chord-bar.active { border-color: #f59e0b; background: #fef3c7; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.15); }
+
+    .chord-cell {
+      flex: 1 1 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 4px;
+      font-weight: 800;
+      font-size: 1rem;
+      color: #be123c;
+      border-right: 1px solid #cbd5e1;
+      transition: background 0.15s ease, color 0.15s ease, font-size 0.15s ease;
+      text-align: center;
+      line-height: 1.1;
+      cursor: pointer;
+    }
+    .chord-cell:last-child { border-right: none; }
+    .chord-bar.active .chord-cell {
+      color: #78350f;
+      font-size: 1.15rem;
+    }
+    .chord-cell.current-beat {
+      background: #fde68a;
+      color: #78350f;
+      font-weight: 900;
+      font-size: 1.25rem;
+    }
+    .chord-cell.empty { color: #94a3b8; font-weight: 400; font-size: 0.7rem; }
+  </style>
 </head>
-<body>
-    <header>
-        <h1>🎵 Leitor MIDI</h1>
-    </header>
-
-    <main>
-        <!-- Busca no GitHub -->
-        <section class="card">
-            <h2>Buscar MIDI no repositório</h2>
-            <div class="search-row">
-                <input type="text" id="searchInput" placeholder="Digite o nome ou número (ex: 001, bach, chopin...)" autocomplete="off">
-                <button id="btnSearch">🔍 Carregar</button>
+<body class="bg-stage-bg text-slate-100 font-sans min-h-screen flex flex-col selection:bg-sky-500/30 selection:text-sky-200">
+  <!-- HEADER -->
+  <header id="appHeader" class="sticky top-0 z-30 bg-stage-panel/95 backdrop-blur border-b border-stage-border">
+    <div class="w-full px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <button id="btnToggleLeftSidebar" type="button" title="Mostrar ou ocultar barra lateral"
+                class="px-3 py-2 rounded-xl bg-stage-card hover:bg-slate-800 border border-stage-border text-xs sm:text-sm font-bold text-sky-300 transition flex items-center gap-1.5 shrink-0">
+          <span>☰</span>
+          <span id="toggleSidebarLabel" class="hidden sm:inline">Esconder Lateral</span>
+        </button>
+        <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-sky-400 via-indigo-500 to-fuchsia-600 flex items-center justify-center shadow-lg shadow-sky-500/20 font-extrabold text-slate-950 text-lg shrink-0">♪</div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-lg font-extrabold tracking-tight text-white truncate">VanBasco MIDI Studio</h1>
+            <span class="hidden md:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30">.MID / .KAR</span>
+          </div>
+          <p id="songSubtitle" class="text-xs text-slate-400 truncate max-w-[210px] sm:max-w-md lg:max-w-xl">Carregue um arquivo .mid ou .kar</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <label for="midiFileInput" class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-[0.99] text-slate-950 font-bold text-xs sm:text-sm transition shadow-md shadow-sky-500/20">
+          <span>📂</span><span>Abrir .MID / .KAR</span>
+        </label>
+        <input id="midiFileInput" type="file" accept=".mid,.midi,.kar,audio/midi,audio/x-midi" multiple class="hidden" />
+        <button id="btnLoadDemo" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-stage-card hover:bg-slate-800 border border-stage-border text-xs sm:text-sm font-semibold text-slate-200 transition">
+          <span>✨</span><span>Demo</span>
+        </button>
+      </div>
+    </div>
+    <div class="bg-stage-bg/90 border-t border-stage-border/80">
+      <div class="w-full px-3 sm:px-5 py-2 flex flex-col gap-2">
+        <div class="flex items-center gap-3">
+          <span id="timeCurrent" class="font-mono text-xs text-sky-300 w-12 text-right">00:00</span>
+          <input id="seekSlider" type="range" min="0" max="100" value="0" step="0.1" class="stage-slider flex-1" aria-label="Posição" />
+          <span id="timeTotal" class="font-mono text-xs text-slate-400 w-12">00:00</span>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div class="flex items-center gap-2">
+            <button id="btnStop" type="button" title="Parar" class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-stage-card hover:bg-slate-800 border border-stage-border flex items-center justify-center text-slate-200 transition active:scale-95">■</button>
+            <button id="btnPlayPause" type="button" title="Tocar / Pausar" class="px-3.5 sm:px-4 h-9 sm:h-10 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold flex items-center justify-center gap-2 transition active:scale-95 shadow-md shadow-emerald-500/20">
+              <span id="playIcon">▶</span><span id="playLabel" class="text-xs sm:text-sm uppercase tracking-wider">Tocar</span>
+            </button>
+            <button id="btnLoop" type="button" title="Repetir" class="h-9 sm:h-10 px-3 rounded-xl bg-stage-card hover:bg-slate-800 border border-stage-border flex items-center gap-1.5 text-xs font-semibold text-slate-300 transition">
+              <span>🔁</span><span class="hidden sm:inline">Loop</span>
+            </button>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 sm:gap-4 w-full sm:w-auto justify-between sm:justify-end">
+            <div class="flex items-center gap-1.5 bg-stage-card border border-stage-border rounded-xl px-2.5 py-1">
+              <span class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Tom</span>
+              <button id="btnKeyDown" type="button" class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm font-bold text-sky-300 transition">-</button>
+              <span id="keyValue" class="font-mono text-xs sm:text-sm font-bold text-white min-w-[38px] text-center">0 st</span>
+              <button id="btnKeyUp" type="button" class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm font-bold text-sky-300 transition">+</button>
+              <button id="btnKeyReset" type="button" title="Resetar tom" class="px-1.5 h-7 rounded-lg hover:bg-slate-800 text-[11px] font-mono text-slate-400 hover:text-slate-200">0</button>
             </div>
-            <div id="searchSuggestions" class="suggestions"></div>
-            <div id="searchStatus" class="status"></div>
-        </section>
-
-        <!-- Upload local -->
-        <section class="card">
-            <h2>Ou carregue um arquivo do seu computador</h2>
-            <div class="upload-row">
-                <input type="file" id="midiFile" accept=".mid,.midi">
-                <span id="uploadStatus" class="status"></span>
+            <div class="flex items-center gap-2 bg-stage-card border border-stage-border rounded-xl px-2.5 py-1">
+              <span class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Tempo</span>
+              <input id="tempoSlider" type="range" min="60" max="150" value="100" step="1" class="stage-slider w-16 sm:w-24" />
+              <span id="tempoValue" class="font-mono text-xs sm:text-sm font-bold text-amber-300 min-w-[40px] text-right">100%</span>
+              <span id="bpmValue" class="font-mono text-[11px] text-slate-400 hidden xl:inline">(120 BPM)</span>
             </div>
-        </section>
-
-        <!-- Player -->
-        <section class="card" id="playerCard" style="display:none;">
-            <h2>🎚️ Player</h2>
-
-            <div class="player-controls">
-                <button id="btnPlay">▶️ Tocar</button>
-                <button id="btnPause">⏸️ Pausar</button>
-                <button id="btnStop">⏹️ Parar</button>
-                <label class="loop-toggle">
-                    <input type="checkbox" id="loopToggle"> 🔁 Loop
-                </label>
+            <div class="flex items-center gap-2 bg-stage-card border border-stage-border rounded-xl px-2.5 py-1">
+              <span class="text-sm">🔊</span>
+              <input id="masterVolumeSlider" type="range" min="0" max="100" value="85" step="1" class="stage-slider w-16 sm:w-20" />
+              <span id="masterVolumeValue" class="font-mono text-xs text-slate-300 w-9 text-right">85%</span>
             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
 
-            <div class="sliders">
-                <label>Velocidade: <span id="speedValue">100</span>%
-                    <input type="range" id="sliderSpeed" min="50" max="200" value="100">
-                </label>
-                <label>Transposição: <span id="transposeValue">0</span> semitons
-                    <input type="range" id="sliderTranspose" min="-12" max="12" value="0">
-                </label>
+  <!-- MAIN -->
+  <main class="flex-1 w-full px-3 sm:px-5 py-3 sm:py-4 flex flex-col gap-3 sm:gap-4">
+    <div id="mainSplitGrid" class="flex flex-col md:flex-row gap-3 sm:gap-4 items-start w-full relative">
+      <!-- SIDEBAR -->
+      <aside id="leftSidebarDrawer" class="w-full md:w-72 lg:w-80 xl:w-[21rem] shrink-0 flex flex-col gap-3 sm:gap-4 md:fixed md:left-5 md:bottom-4 z-20 md:overflow-y-auto md:pr-1 sidebar-scroll">
+        <div class="bg-stage-panel border border-stage-border rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2 shadow-lg sticky top-0 z-10">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300">Barra Lateral</span>
+          <button id="btnHideLeftSidebar" type="button" title="Esconder barra lateral"
+                  class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 hover:text-rose-200 border border-slate-700 text-xs font-bold text-slate-200 transition">✕</button>
+        </div>
+
+        <div id="mixerCard" class="bg-stage-panel border border-stage-border rounded-2xl overflow-hidden shadow-xl flex flex-col">
+          <div class="px-3.5 py-2.5 bg-stage-card/70 border-b border-stage-border flex items-center justify-between gap-2">
+            <h2 class="text-xs sm:text-sm font-bold uppercase tracking-wider text-indigo-300">🎚️ Mixer de Faixas</h2>
+            <div class="flex items-center gap-1">
+              <button id="btnRestoreAllTracks" type="button" title="Restaurar todas as trilhas escondidas"
+                      class="text-[11px] font-semibold text-emerald-300 hover:text-emerald-200 px-2 py-1 rounded-lg hover:bg-slate-800 transition">↺ Restaurar</button>
+              <button id="btnUnmuteAll" type="button" class="text-[11px] font-semibold text-sky-300 hover:text-sky-200 px-2 py-1 rounded-lg hover:bg-slate-800 transition">Ativar</button>
             </div>
+          </div>
+          <div id="mixerPanel" class="p-3 space-y-2.5">
+            <div class="text-center py-8 px-4 text-xs text-slate-400">Nenhuma faixa carregada ainda.</div>
+          </div>
+        </div>
 
-            <div id="progressBar">
-                <div id="loopRange"></div>
-                <div id="progress"></div>
-                <div id="progressIndicator"></div>
+        <div id="playlistCard" class="bg-stage-panel border border-stage-border rounded-2xl overflow-hidden shadow-xl flex flex-col">
+          <div class="px-3.5 py-2.5 bg-stage-card/70 border-b border-stage-border flex items-center justify-between gap-2">
+            <h2 class="text-xs sm:text-sm font-bold uppercase tracking-wider text-sky-300">📃 Playlist (<span id="playlistCount">0</span>)</h2>
+            <button id="btnCollapsePlaylist" type="button" title="Minimizar Playlist"
+                    class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition">—</button>
+          </div>
+          <div id="playlistPanel" class="p-3 space-y-2">
+            <div class="text-center py-8 px-4 text-xs text-slate-400">Playlist vazia.</div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- STAGE -->
+      <section id="leftStageCol" class="flex-1 min-w-0 w-full flex flex-col gap-3 sm:gap-4 transition-all duration-150 md:pl-[19rem] lg:pl-[21rem] xl:pl-[22rem]">
+        <!-- CIFRAS -->
+        <div id="visualizerContainer" class="bg-stage-panel border border-stage-border rounded-2xl overflow-hidden shadow-xl flex flex-col">
+          <div class="px-4 py-2.5 bg-stage-card/70 border-b border-stage-border flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-200">🎸 Cifras</span>
             </div>
-
-            <div id="loopControls" style="display:none;">
-                <label>Início do Loop: <span id="loopStartValue">0.00</span>s
-                    <input type="range" id="loopStartSlider" min="0" max="0" value="0" step="0.01">
-                </label>
-                <label>Fim do Loop: <span id="loopEndValue">0.00</span>s
-                    <input type="range" id="loopEndSlider" min="0" max="0" value="0" step="0.01">
-                </label>
+            <div class="flex items-center gap-2 flex-wrap">
+              <div class="flex flex-wrap items-center justify-between gap-2 bg-stage-bg/70 border border-stage-border/70 rounded-xl px-3 py-2">
+                <div class="flex items-center gap-2 flex-wrap text-xs">
+                  <span class="text-slate-400 font-semibold">Tocando agora:</span>
+                  <span id="chordsCurrentBadge" class="chord-active-pill font-mono text-sm px-2.5 py-0.5 rounded-full font-bold">--</span>
+                  <span class="text-slate-400 font-semibold ml-1">Próximo:</span>
+                  <span id="chordsNextBadge" class="px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700 font-mono text-xs font-bold">--</span>
+                </div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <label for="chordsBarsPerLineInput" class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">Compassos/linha:</label>
+                  <input id="chordsBarsPerLineInput" type="number" min="1" max="32" value="4" class="w-16 px-2 py-1 rounded-lg bg-stage-card border border-stage-border text-xs font-mono text-slate-100 text-center focus:outline-none focus:border-sky-400" />
+                  <div class="flex items-center gap-1.5">
+                    <button id="btnChordsZoomOut" type="button" title="Diminuir zoom"
+                            class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition">−</button>
+                    <input id="chordsZoomValue" type="number" min="40" max="300" step="5" value="100"
+                           class="w-16 px-2 py-1 rounded-lg bg-stage-card border border-stage-border text-xs font-mono text-slate-100 text-center focus:outline-none focus:border-sky-400" />
+                    <button id="btnChordsZoomIn" type="button" title="Aumentar zoom"
+                            class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition">+</button>
+                    <button id="btnChordsFitWidth" type="button" title="Ajustar à largura"
+                            class="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-xs font-semibold transition">⤢ Largura</button>
+                  </div>
+                </div>
+              </div>
+              <button id="btnMinimizeSheet" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition">—</button>
+              <button id="btnFullscreenViz" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition">⛶ Expandir</button>
             </div>
+          </div>
+          <div id="vizBodyWrap" class="p-3 sm:p-4 min-h-[190px] flex flex-col justify-between relative">
+            <div class="rounded-xl border border-slate-300 chords-paper overflow-auto max-h-[360px] p-4 shadow-inner">
+              <div id="chordsZoomWrap" class="origin-top-left">
+                <div id="chordsBoxesArea" class="min-h-[180px]"></div>
+              </div>
+            </div>
+          </div>
+          <div id="vizResizeHandle" title="Arraste para redimensionar"
+               class="h-2.5 bg-stage-card/80 hover:bg-sky-500/30 border-t border-stage-border cursor-ns-resize flex items-center justify-center select-none transition">
+            <div class="w-12 h-1 rounded-full bg-slate-600"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
 
-            <div id="trackList"></div>
-        </section>
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
-        <div id="status">Aguardando arquivo MIDI...</div>
-    </main>
+  <script>
+    (function () {
+      'use strict';
 
-    <script src="app.js"></script>
+      const STORAGE_KEY = 'vanbasco-midi-state-v2';
+      function loadPersisted() { try { const raw = localStorage.getItem(STORAGE_KEY); return raw ? JSON.parse(raw) : {}; } catch { return {}; } }
+      function savePersisted() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            isLeftSidebarOpen: state.isLeftSidebarOpen,
+            isPlaylistCollapsed: state.isPlaylistCollapsed,
+            pitchOffset: state.pitchOffset,
+            tempoScale: state.tempoScale,
+            masterVolume: state.masterVolume,
+            chordsZoom: state.chordsZoom,
+            barsPerLine: state.barsPerLine
+          }));
+        } catch {}
+      }
+      const persisted = loadPersisted();
+
+      const state = {
+        song: null, playlist: [], currentSongIndex: -1,
+        isPlaying: false, isLooping: false,
+        pitchOffset: persisted.pitchOffset ?? 0,
+        tempoScale: persisted.tempoScale ?? 1.0,
+        masterVolume: persisted.masterVolume ?? 0.85,
+        duration: 0, currentTime: 0,
+        barsPerLine: persisted.barsPerLine ?? 4,
+        isPlaylistCollapsed: persisted.isPlaylistCollapsed ?? false,
+        isLeftSidebarOpen: persisted.isLeftSidebarOpen ?? true,
+        isSheetMinimized: false,
+        isSheetSideMaximized: false,
+        chordsZoom: persisted.chordsZoom ?? 1.0,
+        activeNotes: new Set(),
+        hiddenTracks: new Set()
+      };
+
+      const el = {
+        btnToggleLeftSidebar: document.getElementById('btnToggleLeftSidebar'),
+        btnHideLeftSidebar: document.getElementById('btnHideLeftSidebar'),
+        leftSidebarDrawer: document.getElementById('leftSidebarDrawer'),
+        btnRestoreAllTracks: document.getElementById('btnRestoreAllTracks'),
+        songSubtitle: document.getElementById('songSubtitle'),
+        midiFileInput: document.getElementById('midiFileInput'),
+        btnLoadDemo: document.getElementById('btnLoadDemo'),
+        timeCurrent: document.getElementById('timeCurrent'),
+        timeTotal: document.getElementById('timeTotal'),
+        seekSlider: document.getElementById('seekSlider'),
+        btnStop: document.getElementById('btnStop'),
+        btnPlayPause: document.getElementById('btnPlayPause'),
+        playIcon: document.getElementById('playIcon'),
+        playLabel: document.getElementById('playLabel'),
+        btnLoop: document.getElementById('btnLoop'),
+        btnKeyDown: document.getElementById('btnKeyDown'),
+        btnKeyUp: document.getElementById('btnKeyUp'),
+        btnKeyReset: document.getElementById('btnKeyReset'),
+        keyValue: document.getElementById('keyValue'),
+        tempoSlider: document.getElementById('tempoSlider'),
+        tempoValue: document.getElementById('tempoValue'),
+        bpmValue: document.getElementById('bpmValue'),
+        masterVolumeSlider: document.getElementById('masterVolumeSlider'),
+        masterVolumeValue: document.getElementById('masterVolumeValue'),
+        visualizerContainer: document.getElementById('visualizerContainer'),
+        vizBodyWrap: document.getElementById('vizBodyWrap'),
+        vizResizeHandle: document.getElementById('vizResizeHandle'),
+        leftStageCol: document.getElementById('leftStageCol'),
+        chordsBoxesArea: document.getElementById('chordsBoxesArea'),
+        chordsBarsPerLineInput: document.getElementById('chordsBarsPerLineInput'),
+        chordsCurrentBadge: document.getElementById('chordsCurrentBadge'),
+        chordsNextBadge: document.getElementById('chordsNextBadge'),
+        btnMinimizeSheet: document.getElementById('btnMinimizeSheet'),
+        btnFullscreenViz: document.getElementById('btnFullscreenViz'),
+        playlistCount: document.getElementById('playlistCount'),
+        mixerPanel: document.getElementById('mixerPanel'),
+        playlistPanel: document.getElementById('playlistPanel'),
+        btnUnmuteAll: document.getElementById('btnUnmuteAll'),
+        btnCollapsePlaylist: document.getElementById('btnCollapsePlaylist'),
+        toastContainer: document.getElementById('toastContainer'),
+        btnChordsZoomIn: document.getElementById('btnChordsZoomIn'),
+        btnChordsZoomOut: document.getElementById('btnChordsZoomOut'),
+        chordsZoomValue: document.getElementById('chordsZoomValue'),
+        btnChordsFitWidth: document.getElementById('btnChordsFitWidth'),
+        chordsZoomWrap: document.getElementById('chordsZoomWrap')
+      };
+
+      function escapeHtml(str) {
+        return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      }
+
+      function showToast(message, type = 'info') {
+        if (!el.toastContainer) return;
+        const colors = {
+          info: 'bg-slate-800 border-sky-500/40 text-sky-200',
+          success: 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200',
+          warn: 'bg-amber-950/90 border-amber-500/50 text-amber-200',
+          error: 'bg-rose-950/90 border-rose-500/50 text-rose-200'
+        };
+        const toast = document.createElement('div');
+        toast.className = `px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-medium shadow-xl backdrop-blur ${colors[type] || colors.info}`;
+        toast.textContent = message;
+        el.toastContainer.appendChild(toast);
+        setTimeout(() => {
+          toast.style.opacity = '0';
+          toast.style.transition = 'opacity 0.25s ease';
+          setTimeout(() => toast.remove(), 260);
+        }, 2800);
+      }
+
+      function formatTime(sec) {
+        if (!isFinite(sec) || sec < 0) sec = 0;
+        const m = Math.floor(sec / 60); const s = Math.floor(sec % 60);
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      }
+
+      function midiToNoteName(midi) {
+        const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+        const n = Math.max(0, Math.min(127, Math.round(Number(midi) || 0)));
+        return `${names[n % 12]}${Math.floor(n / 12) - 1}`;
+      }
+
+      // =====================================================================
+      // ÁUDIO — Tone.Sampler baseado nas pastas de sons do GitHub
+      // =====================================================================
+      const DRUM_MAPPING = {
+        36: ['C1', 'kick.wav'],
+        38: ['D1', 'snare.wav'],
+        42: ['F#1', 'hihat.wav'],
+        46: ['A#1', 'openhat.wav'],
+        49: ['C#2', 'crash.wav']
+      };
+
+      const SOUND_BASE_URLS = {
+        bateria: 'https://raw.githubusercontent.com/albertinosesc/nbmaplicativos.github.oi/main/aplicativos/midiplayer/sons/bateria/',
+        piano: 'https://raw.githubusercontent.com/albertinosesc/nbmaplicativos.github.oi/main/aplicativos/midiplayer/sons/piano/',
+        baixo: 'https://raw.githubusercontent.com/albertinosesc/nbmaplicativos.github.oi/main/aplicativos/midiplayer/sons/baixo/',
+        guitarra: 'https://raw.githubusercontent.com/albertinosesc/nbmaplicativos.github.oi/main/aplicativos/midiplayer/sons/guitarra/'
+      };
+
+      const audio = {
+        ready: false,
+        masterGain: null,
+        samplers: {},
+        volumeNodes: {},
+        scheduledTimers: [],
+        anchorPerfTime: 0,
+        anchorSongTime: 0,
+        rafId: null
+      };
+
+      function getDrumNoteName(midiNote) {
+        return DRUM_MAPPING[midiNote]?.[0] || 'C1';
+      }
+
+      function getInstrumentFolder(track) {
+        const name = String((track && track.name) || '').toLowerCase();
+        if (name.includes('guitar') || name.includes('violao') || name.includes('violão') || name.includes('guitarra')) {
+          return 'guitarra';
+        }
+        if (name.includes('bass') || name.includes('baixo')) {
+          return 'baixo';
+        }
+        return 'piano';
+      }
+
+      function getTransposedNoteName(midi, semitones = 0) {
+        const clamped = Math.max(0, Math.min(127, Math.round(Number(midi) + Number(semitones || 0))));
+        return midiToNoteName(clamped);
+      }
+
+      function getOrCreateTrackSampler(track, trackIndex) {
+        if (audio.samplers[trackIndex]) return audio.samplers[trackIndex];
+
+        const volNode = new Tone.Volume(
+          track.muted ? -60 : Tone.gainToDb(Math.max(0.001, track.volume * state.masterVolume))
+        );
+        if (audio.masterGain) volNode.connect(audio.masterGain);
+        else volNode.toDestination();
+
+        let sampler;
+        if (track.isDrum || track.channel === 9) {
+          const urls = {};
+          for (const [, [noteName, file]] of Object.entries(DRUM_MAPPING)) {
+            urls[noteName] = file;
+          }
+          sampler = new Tone.Sampler({
+            urls,
+            baseUrl: SOUND_BASE_URLS.bateria,
+            release: 0.2
+          });
+        } else {
+          const urls = {};
+          const uniqueNotes = new Set(track.notes.map(n => n.name || midiToNoteName(n.midi)));
+          uniqueNotes.forEach(noteName => {
+            const fileNameNote = String(noteName).replace('#', 's');
+            urls[noteName] = `${fileNameNote}.mp3`;
+          });
+          const baseFolder = getInstrumentFolder(track);
+          sampler = new Tone.Sampler({
+            urls,
+            baseUrl: SOUND_BASE_URLS[baseFolder] || SOUND_BASE_URLS.piano,
+            release: 1
+          });
+        }
+
+        sampler.connect(volNode);
+        audio.samplers[trackIndex] = sampler;
+        audio.volumeNodes[trackIndex] = volNode;
+        return sampler;
+      }
+
+      async function ensureAudioReady() {
+        if (typeof Tone === 'undefined') return false;
+        if (Tone.context.state !== 'running') {
+          try { await Tone.start(); } catch { return false; }
+        }
+        if (!audio.masterGain) {
+          audio.masterGain = new Tone.Gain(state.masterVolume).toDestination();
+        } else {
+          audio.masterGain.gain.value = state.masterVolume;
+        }
+        audio.ready = true;
+        return true;
+      }
+
+      function clearScheduledAudio() {
+        audio.scheduledTimers.forEach(id => clearTimeout(id));
+        audio.scheduledTimers = [];
+        Object.values(audio.samplers).forEach(sampler => {
+          try { if (sampler && typeof sampler.releaseAll === 'function') sampler.releaseAll(); } catch {}
+        });
+        state.activeNotes.clear();
+      }
+
+      function rebuildTrackGains() {
+        Object.values(audio.samplers).forEach(sampler => {
+          try { sampler.dispose(); } catch {}
+        });
+        Object.values(audio.volumeNodes).forEach(volNode => {
+          try { volNode.dispose(); } catch {}
+        });
+        audio.samplers = {};
+        audio.volumeNodes = {};
+
+        if (!state.song || !audio.masterGain) return;
+        state.song.tracks.forEach((track, idx) => {
+          getOrCreateTrackSampler(track, idx);
+        });
+      }
+
+      function syncTrackMixers() {
+        if (!state.song) return;
+        const anySolo = state.song.tracks.some(t => t.solo);
+        state.song.tracks.forEach((track, idx) => {
+          const audible = !track.muted && (!anySolo || track.solo);
+          const volNode = audio.volumeNodes[idx];
+          if (volNode && volNode.volume) {
+            const targetDb = audible
+              ? Tone.gainToDb(Math.max(0.001, track.volume * state.masterVolume))
+              : -60;
+            volNode.volume.rampTo(targetDb, 0.04);
+          }
+        });
+      }
+
+      function getCurrentSongTime() {
+        if (!state.isPlaying) return state.currentTime;
+        const elapsedReal = (performance.now() - audio.anchorPerfTime) / 1000;
+        return Math.min(state.duration, audio.anchorSongTime + elapsedReal * state.tempoScale);
+      }
+
+      function scheduleFrom(startSongTime) {
+        clearScheduledAudio();
+        if (!state.song) return;
+        audio.anchorPerfTime = performance.now();
+        audio.anchorSongTime = startSongTime;
+
+        state.song.tracks.forEach((track, tIdx) => {
+          const sampler = audio.samplers[tIdx] || getOrCreateTrackSampler(track, tIdx);
+          if (!sampler) return;
+
+          track.notes.forEach(note => {
+            const noteStart = note.time;
+            if (noteStart + note.duration < startSongTime) return;
+            const delaySec = Math.max(0, noteStart - startSongTime) / state.tempoScale;
+            const durSec = Math.max(0.06, note.duration / state.tempoScale);
+            const transposedMidi = Math.max(0, Math.min(127, note.midi + (track.isDrum ? 0 : state.pitchOffset)));
+            const vel = Math.max(0.05, Math.min(1, note.velocity || 0.75));
+            const noteName = (track.isDrum || track.channel === 9)
+              ? getDrumNoteName(note.midi)
+              : getTransposedNoteName(note.midi, state.pitchOffset);
+
+            const timerId = setTimeout(() => {
+              if (!state.isPlaying) return;
+              try {
+                if (sampler.loaded) {
+                  sampler.triggerAttackRelease(noteName, durSec, undefined, vel);
+                }
+              } catch (err) {
+                console.warn('Erro ao tocar nota no sampler:', err);
+              }
+
+              state.activeNotes.add(transposedMidi);
+              const offTimer = setTimeout(() => {
+                state.activeNotes.delete(transposedMidi);
+              }, Math.min(2500, durSec * 1000));
+              audio.scheduledTimers.push(offTimer);
+            }, delaySec * 1000);
+
+            audio.scheduledTimers.push(timerId);
+          });
+        });
+      }
+
+      function startPlayback() {
+        if (!state.song) { loadDemoSong(); return; }
+        ensureAudioReady().then(async ok => {
+          if (!ok) { showToast('Não foi possível iniciar o áudio.', 'error'); return; }
+          rebuildTrackGains();
+          syncTrackMixers();
+          try { await Tone.loaded(); } catch {}
+          state.isPlaying = true;
+          updatePlayButtonUI();
+          scheduleFrom(state.currentTime >= state.duration ? 0 : state.currentTime);
+          if (!audio.rafId) audio.rafId = requestAnimationFrame(playbackLoop);
+        });
+      }
+
+      function pausePlayback() {
+        state.currentTime = getCurrentSongTime();
+        state.isPlaying = false;
+        clearScheduledAudio();
+        updatePlayButtonUI();
+      }
+
+      function stopPlayback() {
+        state.isPlaying = false; state.currentTime = 0;
+        audio.anchorPerfTime = 0; audio.anchorSongTime = 0;
+        clearScheduledAudio();
+        updatePlayButtonUI();
+        updateProgressUI(0);
+        syncChordsToTime(0);
+      }
+
+      function playbackLoop() {
+        if (state.isPlaying && state.song) {
+          const nowTime = getCurrentSongTime();
+          if (nowTime >= state.duration) {
+            if (state.isLooping) { state.currentTime = 0; updateProgressUI(0); scheduleFrom(0); }
+            else { stopPlayback(); return; }
+          } else {
+            state.currentTime = nowTime;
+            updateProgressUI(nowTime);
+            syncChordsToTime(nowTime);
+          }
+          audio.rafId = requestAnimationFrame(playbackLoop);
+        } else audio.rafId = null;
+      }
+
+      // =====================================================================
+      // Parser MIDI
+      // =====================================================================
+      function parseMidiBuffer(arrayBuffer, filename = 'arquivo.mid') {
+        if (typeof Midi === 'undefined') throw new Error('@tonejs/midi não carregada');
+        const midi = new Midi(arrayBuffer);
+        const bpm = (midi.header.tempos && midi.header.tempos[0] && midi.header.tempos[0].bpm) || 120;
+        const ts = (midi.header.timeSignatures && midi.header.timeSignatures[0] && midi.header.timeSignatures[0].timeSignature) || [4, 4];
+        const timeSignature = { numerator: ts[0] || 4, denominator: ts[1] || 4 };
+        let maxSec = 0;
+        const tracks = [];
+        midi.tracks.forEach((track, idx) => {
+          const notes = (track.notes || []).map(n => {
+            const t = n.time; const d = Math.max(0.08, n.duration);
+            if (t + d > maxSec) maxSec = t + d;
+            return {
+              midi: n.midi,
+              name: n.name || midiToNoteName(n.midi),
+              time: t,
+              duration: d,
+              velocity: n.velocity
+            };
+          });
+          if (notes.length === 0 && (track.name || '').trim() === '' && idx === 0 && midi.tracks.length > 1) return;
+          const isDrum = track.channel === 9 || track.instrument?.percussion || false;
+          tracks.push({
+            id: idx,
+            channel: track.channel,
+            name: track.name || `Faixa ${idx + 1}`,
+            isDrum,
+            volume: 0.8,
+            muted: false,
+            solo: false,
+            notes
+          });
+        });
+        return {
+          title: filename.replace(/\.(mid|midi|kar)$/i, ''),
+          bpm,
+          duration: Math.max(6, maxSec + 1.5),
+          tracks,
+          timeSignature
+        };
+      }
+
+      // =====================================================================
+      // Demo
+      // =====================================================================
+      function loadDemoSong() {
+        const chordProg = [
+          { chord: 'C', root: 60, notes: [60, 64, 67] },
+          { chord: 'Am', root: 57, notes: [57, 60, 64] },
+          { chord: 'F', root: 53, notes: [53, 57, 60] },
+          { chord: 'G', root: 55, notes: [55, 59, 62] },
+          { chord: 'C', root: 60, notes: [60, 64, 67] },
+          { chord: 'G/B', root: 59, notes: [59, 62, 67] },
+          { chord: 'Am', root: 57, notes: [57, 60, 64] },
+          { chord: 'G', root: 55, notes: [55, 59, 62] }
+        ];
+        const pianoNotes = [], bassNotes = [], melodyNotes = [];
+        const barSec = 2.0;
+        chordProg.forEach((c, idx) => {
+          const t0 = idx * barSec;
+          const bassMidi = c.root - 12;
+          bassNotes.push({ midi: bassMidi, name: midiToNoteName(bassMidi), time: t0, duration: barSec * 0.9, velocity: 0.85 });
+          for (let b = 0; b < 4; b++) {
+            const bt = t0 + b * 0.5;
+            c.notes.forEach(n => pianoNotes.push({ midi: n, name: midiToNoteName(n), time: bt, duration: 0.42, velocity: 0.65 }));
+            const melMidi = c.notes[b % c.notes.length] + 12;
+            melodyNotes.push({ midi: melMidi, name: midiToNoteName(melMidi), time: bt, duration: 0.44, velocity: 0.78 });
+          }
+        });
+        const song = {
+          title: 'Demo — Progressão Harmônica (C - Am - F - G)',
+          bpm: 120,
+          duration: chordProg.length * barSec + 1,
+          timeSignature: { numerator: 4, denominator: 4 },
+          tracks: [
+            { id: 0, channel: 0, name: 'Acordes Piano', isDrum: false, volume: 0.8, muted: false, solo: false, notes: pianoNotes },
+            { id: 1, channel: 1, name: 'Baixo', isDrum: false, volume: 0.85, muted: false, solo: false, notes: bassNotes },
+            { id: 2, channel: 2, name: 'Melodia Guia', isDrum: false, volume: 0.75, muted: false, solo: false, notes: melodyNotes }
+          ]
+        };
+        addSongToPlaylistAndPlay(song, true);
+      }
+
+      function addSongToPlaylistAndPlay(song, autoPlay = false) {
+        if (!song) return;
+        const existingIdx = state.playlist.findIndex(s => s.title === song.title);
+        let idx = existingIdx;
+        if (idx === -1) { state.playlist.push(song); idx = state.playlist.length - 1; }
+        else state.playlist[idx] = song;
+        if (el.playlistCount) el.playlistCount.textContent = state.playlist.length;
+        state.hiddenTracks.clear();
+        renderPlaylist();
+        loadSongByIndex(idx, autoPlay);
+      }
+
+      function loadSongByIndex(idx, autoPlay = false) {
+        const song = state.playlist[idx];
+        if (!song) return;
+        stopPlayback();
+        state.currentSongIndex = idx; state.song = song;
+        state.duration = song.duration || 1; state.currentTime = 0;
+        state.hiddenTracks.clear();
+        if (el.songSubtitle) el.songSubtitle.textContent = `${song.title} • ${song.bpm} BPM • ${song.tracks.length} faixa(s)`;
+        if (el.bpmValue) el.bpmValue.textContent = `(${Math.round(song.bpm * state.tempoScale)} BPM)`;
+        if (el.seekSlider) { el.seekSlider.max = String(state.duration); el.seekSlider.value = '0'; }
+        if (el.timeTotal) el.timeTotal.textContent = formatTime(state.duration);
+        updateProgressUI(0);
+        renderMixer();
+        renderPlaylist();
+        renderChordsView();
+        if (autoPlay === true && state.isPlaying) startPlayback();
+      }
+
+      // =====================================================================
+      // UI
+      // =====================================================================
+      const LEFT_STAGE_PADDING_CLASSES = ['md:pl-[19rem]', 'lg:pl-[21rem]', 'xl:pl-[22rem]'];
+
+      function updateLeftSidebarTop() {
+        if (!el.leftSidebarDrawer) return;
+        const appHeader = document.getElementById('appHeader');
+        if (!appHeader) return;
+        const headerBottom = appHeader.getBoundingClientRect().bottom;
+        const isDesktop = window.matchMedia('(min-width: 768px)').matches;
+        if (isDesktop) {
+          el.leftSidebarDrawer.style.top = `${headerBottom + 12}px`;
+          el.leftSidebarDrawer.style.maxHeight = `calc(100vh - ${headerBottom + 24}px)`;
+          el.leftSidebarDrawer.style.overflowY = 'auto';
+        } else {
+          el.leftSidebarDrawer.style.top = '';
+          el.leftSidebarDrawer.style.maxHeight = '';
+          el.leftSidebarDrawer.style.overflowY = '';
+        }
+      }
+
+      function syncLeftStagePadding(showSidebar) {
+        if (!el.leftStageCol) return;
+        LEFT_STAGE_PADDING_CLASSES.forEach(cls => el.leftStageCol.classList.toggle(cls, Boolean(showSidebar)));
+      }
+
+      function updateToggleSidebarLabel() {
+        const toggleLabel = document.getElementById('toggleSidebarLabel');
+        if (!toggleLabel) return;
+        toggleLabel.textContent = state.isLeftSidebarOpen ? 'Esconder Lateral' : 'Mostrar Lateral';
+      }
+
+      function updateChordsZoomUI() {
+        if (!el.chordsZoomValue) return;
+        const pct = Math.round((state.chordsZoom || 1) * 100);
+        if (document.activeElement !== el.chordsZoomValue) {
+          el.chordsZoomValue.value = String(pct);
+        }
+      }
+
+      function updatePlayButtonUI() {
+        if (!el.playIcon || !el.playLabel) return;
+        if (state.isPlaying) { el.playIcon.textContent = '❚❚'; el.playLabel.textContent = 'Pausar'; }
+        else { el.playIcon.textContent = '▶'; el.playLabel.textContent = 'Tocar'; }
+      }
+
+      function updateProgressUI(t) {
+        if (el.timeCurrent) el.timeCurrent.textContent = formatTime(t);
+        if (el.seekSlider && document.activeElement !== el.seekSlider) el.seekSlider.value = String(t);
+      }
+
+      function detectChordFromMidis(midis) {
+        if (!midis || midis.length === 0) return '';
+        const names = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+        const sortedMidis = [...midis].sort((a, b) => a - b);
+        const bassPc = ((sortedMidis[0] % 12) + 12) % 12;
+        const pcs = new Set(sortedMidis.map(m => ((m % 12) + 12) % 12));
+
+        // Padrões de acordes em semitons a partir da fundamental
+        const templates = [
+          { suffix: 'm7', intervals: [0, 3, 7, 10] },
+          { suffix: '7M', intervals: [0, 4, 7, 11] },
+          { suffix: '7',  intervals: [0, 4, 7, 10] },
+          { suffix: 'm',  intervals: [0, 3, 7] },
+          { suffix: '',   intervals: [0, 4, 7] },
+          { suffix: 'dim', intervals: [0, 3, 6] },
+          { suffix: 'sus4', intervals: [0, 5, 7] }
+        ];
+
+        let bestChord = '';
+        let bestScore = -1;
+
+        for (let root = 0; root < 12; root++) {
+          if (!pcs.has(root)) continue;
+          for (const tpl of templates) {
+            let matches = 0;
+            for (const iv of tpl.intervals) {
+              if (pcs.has((root + iv) % 12)) matches++;
+            }
+            if (matches === tpl.intervals.length) {
+              // Prioriza acorde cuja fundamental é a nota mais grave (baixo)
+              const score = matches * 10 + (root === bassPc ? 5 : 0) - (tpl.suffix === '' || tpl.suffix === 'm' ? 0 : 0.5);
+              if (score > bestScore) {
+                bestScore = score;
+                bestChord = names[root] + tpl.suffix;
+              }
+            }
+          }
+        }
+
+        return bestChord || names[bassPc];
+      }
+
+      // =====================================================================
+      // Timeline de acordes — oculta cifras repetidas consecutivas nos quadradinhos
+      // =====================================================================
+      function buildBarChordsTimeline() {
+        if (!state.song) return [];
+        const bpm = state.song.bpm || 120;
+        const ts = state.song.timeSignature || { numerator: 4, denominator: 4 };
+        const num = (typeof ts === 'object') ? ts.numerator : 4;
+        const secPerBeat = 60 / bpm;
+        const barSec = secPerBeat * num;
+        const totalBars = Math.max(1, Math.min(128, Math.ceil(state.duration / barSec)));
+
+        const allNotes = [];
+        state.song.tracks.forEach(tr => {
+          if (!tr.isDrum && !tr.muted) tr.notes.forEach(n => allNotes.push(n));
+        });
+
+        let lastDisplayedChord = '';
+        const bars = [];
+        for (let b = 0; b < totalBars; b++) {
+          const startSec = b * barSec;
+          const endSec = Math.min(state.duration, (b + 1) * barSec);
+          const cells = [];
+          for (let beat = 0; beat < num; beat++) {
+            const beatStart = startSec + beat * secPerBeat;
+            const beatEnd = beatStart + secPerBeat;
+            const notesInBeat = allNotes.filter(n => n.time >= beatStart - 0.05 && n.time < beatEnd - 0.02);
+            const rawChord = notesInBeat.length > 0 ? detectChordFromMidis(notesInBeat.map(n => n.midi + state.pitchOffset)) : '';
+
+            // Só exibe a cifra se for diferente da última cifra exibida (sem repetir)
+            let displayChord = '';
+            if (rawChord && rawChord !== lastDisplayedChord) {
+              displayChord = rawChord;
+              lastDisplayedChord = rawChord;
+            }
+
+            cells.push({
+              beat: beat + 1,
+              startSec: beatStart,
+              endSec: beatEnd,
+              chord: displayChord,
+              rawChord: rawChord || lastDisplayedChord,
+              notesInBeat
+            });
+          }
+          bars.push({ bar: b + 1, startSec, endSec, cells });
+        }
+        return bars;
+      }
+
+      function renderChordsView() {
+        if (!el.chordsBoxesArea) return;
+        if (!state.song) {
+          el.chordsBoxesArea.innerHTML = `<div class="p-6 text-center text-xs font-mono text-slate-600">Carregue uma música para visualizar as cifras.</div>`;
+          return;
+        }
+        const zoom = Number(state.chordsZoom) || 1.0;
+        if (el.chordsZoomWrap) {
+          el.chordsZoomWrap.style.transformOrigin = 'top left';
+          el.chordsZoomWrap.style.transform = `scale(${zoom})`;
+          el.chordsZoomWrap.style.width = `${100 / zoom}%`;
+        }
+        const timeline = buildBarChordsTimeline();
+        const barsPerLine = Math.max(1, Math.min(32, Number(state.barsPerLine) || 4));
+
+        el.chordsBoxesArea.style.display = 'grid';
+        el.chordsBoxesArea.style.gridTemplateColumns = `repeat(${barsPerLine}, minmax(0, 1fr))`;
+        el.chordsBoxesArea.style.gap = '10px';
+        el.chordsBoxesArea.innerHTML = timeline.map((bar, barIdx) => `
+          <div id="chord-bar-${barIdx}" data-bar="${barIdx}" class="chord-bar">
+            ${bar.cells.map((cell, cellIdx) => `
+              <div id="chord-cell-${barIdx}-${cellIdx}" data-bar="${barIdx}" data-cell="${cellIdx}"
+                   class="chord-cell ${cell.chord ? '' : 'empty'}">
+                ${cell.chord ? escapeHtml(cell.chord) : ''}
+              </div>
+            `).join('')}
+          </div>
+        `).join('');
+
+        el.chordsBoxesArea.querySelectorAll('[data-bar][data-cell]').forEach(cell => {
+          cell.addEventListener('click', () => {
+            const barIdx = Number(cell.dataset.bar);
+            const cellIdx = Number(cell.dataset.cell);
+            const bar = timeline[barIdx];
+            if (!bar) return;
+            const c = bar.cells[cellIdx];
+            if (!c) return;
+            state.currentTime = c.startSec;
+            updateProgressUI(c.startSec);
+            syncChordsToTime(c.startSec);
+            if (state.isPlaying) scheduleFrom(c.startSec);
+          });
+        });
+
+        syncChordsToTime(getCurrentSongTime());
+      }
+
+      function syncChordsToTime(t) {
+        if (!state.song) return;
+        const timeline = buildBarChordsTimeline();
+        if (timeline.length === 0) return;
+
+        let activeBarIdx = 0, activeCellIdx = 0;
+        for (let b = 0; b < timeline.length; b++) {
+          const bar = timeline[b];
+          if (t >= bar.startSec && t < bar.endSec) {
+            activeBarIdx = b;
+            for (let c = 0; c < bar.cells.length; c++) {
+              if (t >= bar.cells[c].startSec && t < bar.cells[c].endSec) {
+                activeCellIdx = c;
+                break;
+              }
+            }
+            break;
+          }
+        }
+
+        const activeBar = timeline[activeBarIdx];
+        const activeCell = activeBar && activeBar.cells[activeCellIdx];
+        if (el.chordsCurrentBadge) {
+          el.chordsCurrentBadge.textContent = (activeCell && (activeCell.chord || activeCell.rawChord)) || '--';
+        }
+        if (el.chordsNextBadge) {
+          let nextChord = '';
+          for (let b = activeBarIdx; b < timeline.length && !nextChord; b++) {
+            const startC = b === activeBarIdx ? activeCellIdx + 1 : 0;
+            for (let c = startC; c < timeline[b].cells.length; c++) {
+              if (timeline[b].cells[c].chord) { nextChord = timeline[b].cells[c].chord; break; }
+            }
+          }
+          el.chordsNextBadge.textContent = nextChord || '—';
+        }
+
+        const bars = el.chordsBoxesArea.querySelectorAll('.chord-bar');
+        bars.forEach((barEl, bIdx) => {
+          const isActiveBar = bIdx === activeBarIdx;
+          barEl.classList.toggle('active', isActiveBar);
+          barEl.querySelectorAll('.chord-cell').forEach((cellEl, cIdx) => {
+            cellEl.classList.toggle('current-beat', isActiveBar && cIdx === activeCellIdx);
+          });
+        });
+
+        const activeBarEl = document.getElementById(`chord-bar-${activeBarIdx}`);
+        if (activeBarEl) activeBarEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+
+      // =====================================================================
+      // MIXER
+      // =====================================================================
+      function renderMixer() {
+        if (!el.mixerPanel) return;
+        if (!state.song || state.song.tracks.length === 0) {
+          el.mixerPanel.innerHTML = `<div class="text-center py-10 px-4 text-xs text-slate-400">Nenhuma faixa carregada ainda.</div>`;
+          return;
+        }
+        el.mixerPanel.innerHTML = state.song.tracks.map((tr, idx) => {
+          const hidden = state.hiddenTracks.has(idx);
+          return `
+          <div class="bg-stage-card border border-stage-border rounded-xl p-2.5 flex flex-col gap-2 ${hidden ? 'opacity-40' : ''}">
+            <div class="flex items-center justify-between gap-2">
+              <div class="truncate">
+                <div class="text-xs font-bold text-slate-100 truncate">${escapeHtml(tr.name || `Faixa ${idx + 1}`)}</div>
+                <div class="text-[10px] font-mono text-slate-400">${tr.isDrum ? 'Percussão' : 'Melodia / Harmonia'} • ${tr.notes.length} notas</div>
+              </div>
+              <div class="flex items-center gap-1">
+                <button data-mute="${idx}" type="button" class="px-2 py-1 rounded-lg text-[11px] font-bold border ${tr.muted ? 'bg-rose-500/20 border-rose-500/40 text-rose-300' : 'bg-slate-800 border-slate-700 text-slate-300'}">${tr.muted ? 'Mudo' : 'Som'}</button>
+                <button data-solo="${idx}" type="button" class="px-2 py-1 rounded-lg text-[11px] font-bold border ${tr.solo ? 'bg-amber-400/20 border-amber-400/50 text-amber-200' : 'bg-slate-800 border-slate-700 text-slate-300'}">S</button>
+                <button data-hide-track="${idx}" type="button" title="Esconder esta trilha"
+                        class="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-800 hover:bg-rose-500/20 hover:text-rose-200 border border-slate-700 text-slate-300 transition">✕</button>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-[10px] font-mono text-slate-400 w-8">Vol</span>
+              <input data-vol="${idx}" type="range" min="0" max="100" value="${Math.round(tr.volume * 100)}" class="stage-slider flex-1" />
+              <span class="text-[10px] font-mono text-slate-300 w-9 text-right">${Math.round(tr.volume * 100)}%</span>
+            </div>
+          </div>
+        `;
+        }).join('');
+        el.mixerPanel.querySelectorAll('[data-mute]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const i = Number(btn.dataset.mute);
+            state.song.tracks[i].muted = !state.song.tracks[i].muted;
+            syncTrackMixers();
+            renderMixer();
+            renderChordsView();
+          });
+        });
+        el.mixerPanel.querySelectorAll('[data-solo]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const i = Number(btn.dataset.solo);
+            state.song.tracks[i].solo = !state.song.tracks[i].solo;
+            syncTrackMixers();
+            renderMixer();
+          });
+        });
+        el.mixerPanel.querySelectorAll('[data-vol]').forEach(slider => {
+          slider.addEventListener('input', () => {
+            const i = Number(slider.dataset.vol);
+            state.song.tracks[i].volume = Number(slider.value) / 100;
+            syncTrackMixers();
+            const label = slider.nextElementSibling;
+            if (label) label.textContent = `${slider.value}%`;
+          });
+        });
+        el.mixerPanel.querySelectorAll('[data-hide-track]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const i = Number(btn.dataset.hideTrack);
+            state.hiddenTracks.add(i);
+            state.song.tracks[i].muted = true;
+            syncTrackMixers();
+            renderMixer();
+            renderChordsView();
+            showToast(`Trilha "${state.song.tracks[i].name || `Faixa ${i + 1}`}" escondida. Use "↺ Restaurar".`, 'info');
+          });
+        });
+      }
+
+      function renderPlaylist() {
+        if (!el.playlistPanel) return;
+        if (state.playlist.length === 0) {
+          el.playlistPanel.innerHTML = `<div class="text-center py-10 px-4 text-xs text-slate-400">Sua playlist está vazia.</div>`;
+          return;
+        }
+        el.playlistPanel.innerHTML = state.playlist.map((s, idx) => {
+          const active = idx === state.currentSongIndex;
+          return `
+            <div data-play-idx="${idx}" class="p-2.5 rounded-xl border cursor-pointer transition flex items-center justify-between gap-2 ${active ? 'bg-sky-500/15 border-sky-400/50 text-white' : 'bg-stage-card border-stage-border text-slate-200 hover:bg-slate-800'}">
+              <div class="truncate">
+                <div class="text-xs font-bold truncate">${idx + 1}. ${escapeHtml(s.title)}</div>
+                <div class="text-[10px] font-mono text-slate-400">${s.bpm} BPM • ${formatTime(s.duration)}</div>
+              </div>
+              <span class="text-xs font-mono text-sky-300">${active && state.isPlaying ? '▶' : '♪'}</span>
+            </div>
+          `;
+        }).join('');
+        el.playlistPanel.querySelectorAll('[data-play-idx]').forEach(item => {
+          item.addEventListener('click', () => loadSongByIndex(Number(item.dataset.playIdx), true));
+        });
+      }
+
+      function applySheetMinimizeState() {
+        if (el.vizBodyWrap) el.vizBodyWrap.classList.toggle('panel-minimized-body', state.isSheetMinimized);
+        if (el.vizResizeHandle) el.vizResizeHandle.classList.toggle('hidden', state.isSheetMinimized);
+        if (el.btnMinimizeSheet) el.btnMinimizeSheet.textContent = state.isSheetMinimized ? '+' : '—';
+      }
+
+      function applySheetSideMaximize(maximize) {
+        state.isSheetSideMaximized = Boolean(maximize);
+        if (el.leftStageCol) el.leftStageCol.classList.toggle('sheet-maximized-side', state.isSheetSideMaximized);
+        const sidebarHidden = state.isSheetSideMaximized || !state.isLeftSidebarOpen;
+        if (el.leftSidebarDrawer) {
+          el.leftSidebarDrawer.classList.toggle('hidden', sidebarHidden);
+          if (!sidebarHidden) updateLeftSidebarTop();
+        }
+        syncLeftStagePadding(!sidebarHidden);
+        if (el.btnFullscreenViz) el.btnFullscreenViz.textContent = state.isSheetSideMaximized ? '🗗 Restaurar Lateral' : '⛶ Expandir';
+        updateToggleSidebarLabel();
+        renderChordsView();
+      }
+
+      function applyLeftSidebarState() {
+        const isHidden = !state.isLeftSidebarOpen || state.isSheetSideMaximized;
+        if (el.leftSidebarDrawer) {
+          el.leftSidebarDrawer.classList.toggle('hidden', isHidden);
+          if (!isHidden) updateLeftSidebarTop();
+        }
+        syncLeftStagePadding(!isHidden);
+        if (el.btnToggleLeftSidebar) {
+          el.btnToggleLeftSidebar.classList.toggle('ring-2', isHidden);
+          el.btnToggleLeftSidebar.classList.toggle('ring-sky-400', isHidden);
+        }
+        updateToggleSidebarLabel();
+        savePersisted();
+      }
+
+      // =====================================================================
+      // Eventos
+      // =====================================================================
+      function bindEvents() {
+        if (el.btnPlayPause) el.btnPlayPause.addEventListener('click', () => { if (state.isPlaying) pausePlayback(); else startPlayback(); });
+        if (el.btnStop) el.btnStop.addEventListener('click', stopPlayback);
+        if (el.btnLoop) {
+          el.btnLoop.addEventListener('click', () => {
+            state.isLooping = !state.isLooping;
+            el.btnLoop.classList.toggle('border-sky-400', state.isLooping);
+            el.btnLoop.classList.toggle('text-sky-300', state.isLooping);
+            showToast(state.isLooping ? 'Loop ativado' : 'Loop desativado', 'info');
+          });
+        }
+        if (el.seekSlider) {
+          el.seekSlider.addEventListener('input', () => {
+            const t = Number(el.seekSlider.value) || 0;
+            state.currentTime = t;
+            updateProgressUI(t);
+            syncChordsToTime(t);
+          });
+          el.seekSlider.addEventListener('change', () => {
+            const t = Number(el.seekSlider.value) || 0;
+            state.currentTime = t;
+            if (state.isPlaying) scheduleFrom(t);
+          });
+        }
+        function updatePitch(delta) {
+          state.pitchOffset = Math.max(-12, Math.min(12, state.pitchOffset + delta));
+          if (el.keyValue) el.keyValue.textContent = `${state.pitchOffset > 0 ? '+' : ''}${state.pitchOffset} st`;
+          renderChordsView();
+          if (state.isPlaying) scheduleFrom(getCurrentSongTime());
+          savePersisted();
+        }
+        if (el.btnKeyDown) el.btnKeyDown.addEventListener('click', () => updatePitch(-1));
+        if (el.btnKeyUp) el.btnKeyUp.addEventListener('click', () => updatePitch(1));
+        if (el.btnKeyReset) {
+          el.btnKeyReset.addEventListener('click', () => {
+            state.pitchOffset = 0;
+            if (el.keyValue) el.keyValue.textContent = '0 st';
+            renderChordsView();
+            savePersisted();
+          });
+        }
+        if (el.tempoSlider) {
+          el.tempoSlider.addEventListener('input', () => {
+            const pct = Number(el.tempoSlider.value) || 100;
+            state.tempoScale = pct / 100;
+            if (el.tempoValue) el.tempoValue.textContent = `${pct}%`;
+            if (el.bpmValue && state.song) el.bpmValue.textContent = `(${Math.round(state.song.bpm * state.tempoScale)} BPM)`;
+            if (state.isPlaying) scheduleFrom(getCurrentSongTime());
+            savePersisted();
+          });
+        }
+        if (el.masterVolumeSlider) {
+          el.masterVolumeSlider.addEventListener('input', () => {
+            const pct = Number(el.masterVolumeSlider.value) || 0;
+            state.masterVolume = pct / 100;
+            if (el.masterVolumeValue) el.masterVolumeValue.textContent = `${pct}%`;
+            if (audio.masterGain) audio.masterGain.gain.rampTo(state.masterVolume, 0.04);
+            syncTrackMixers();
+            savePersisted();
+          });
+        }
+        if (el.midiFileInput) {
+          el.midiFileInput.addEventListener('change', async e => {
+            const files = Array.from(e.target.files || []);
+            if (files.length === 0) return;
+            for (let i = 0; i < files.length; i++) {
+              const f = files[i];
+              try {
+                const buf = await f.arrayBuffer();
+                const song = parseMidiBuffer(buf, f.name);
+                addSongToPlaylistAndPlay(song, i === files.length - 1);
+                showToast(`"${song.title}" carregado!`, 'success');
+              } catch (err) {
+                console.error(err);
+                showToast(`Erro ao ler "${f.name}": ${err.message || 'formato inválido'}`, 'error');
+              }
+            }
+            e.target.value = '';
+          });
+        }
+        if (el.btnLoadDemo) el.btnLoadDemo.addEventListener('click', loadDemoSong);
+        if (el.btnMinimizeSheet) {
+          el.btnMinimizeSheet.addEventListener('click', () => {
+            state.isSheetMinimized = !state.isSheetMinimized;
+            applySheetMinimizeState();
+          });
+        }
+        if (el.btnFullscreenViz && el.visualizerContainer) {
+          el.btnFullscreenViz.addEventListener('click', () => {
+            if (state.isSheetMinimized) { state.isSheetMinimized = false; applySheetMinimizeState(); }
+            applySheetSideMaximize(!state.isSheetSideMaximized);
+          });
+        }
+        if (el.chordsBarsPerLineInput) {
+          el.chordsBarsPerLineInput.addEventListener('input', () => {
+            const raw = Number(el.chordsBarsPerLineInput.value);
+            if (!raw || raw < 1) return;
+            state.barsPerLine = Math.max(1, Math.min(32, Math.floor(raw)));
+            renderChordsView();
+            savePersisted();
+          });
+          el.chordsBarsPerLineInput.addEventListener('change', () => {
+            const raw = Math.max(1, Math.min(32, Math.floor(Number(el.chordsBarsPerLineInput.value) || 4)));
+            el.chordsBarsPerLineInput.value = String(raw);
+            state.barsPerLine = raw;
+            renderChordsView();
+            savePersisted();
+          });
+        }
+        if (el.btnToggleLeftSidebar) {
+          el.btnToggleLeftSidebar.addEventListener('click', () => {
+            if (state.isSheetSideMaximized) { applySheetSideMaximize(false); state.isLeftSidebarOpen = true; }
+            else state.isLeftSidebarOpen = !state.isLeftSidebarOpen;
+            applyLeftSidebarState();
+          });
+        }
+        if (el.btnHideLeftSidebar) {
+          el.btnHideLeftSidebar.addEventListener('click', () => {
+            state.isLeftSidebarOpen = false;
+            applyLeftSidebarState();
+          });
+        }
+        if (el.btnUnmuteAll) {
+          el.btnUnmuteAll.addEventListener('click', () => {
+            if (!state.song) return;
+            state.song.tracks.forEach(t => { t.muted = false; t.solo = false; });
+            syncTrackMixers();
+            renderMixer();
+            renderChordsView();
+          });
+        }
+        if (el.btnRestoreAllTracks) {
+          el.btnRestoreAllTracks.addEventListener('click', () => {
+            if (state.hiddenTracks.size === 0 && (!state.song || state.song.tracks.every(t => !t.muted))) {
+              showToast('Nada a restaurar.', 'info');
+              return;
+            }
+            state.hiddenTracks.clear();
+            if (state.song) state.song.tracks.forEach(t => { t.muted = false; });
+            syncTrackMixers();
+            renderMixer();
+            renderChordsView();
+            showToast('Todas as trilhas restauradas.', 'success');
+          });
+        }
+        if (el.btnCollapsePlaylist) {
+          el.btnCollapsePlaylist.addEventListener('click', () => {
+            state.isPlaylistCollapsed = !state.isPlaylistCollapsed;
+            el.btnCollapsePlaylist.textContent = state.isPlaylistCollapsed ? '+' : '—';
+            if (el.playlistPanel) el.playlistPanel.classList.toggle('panel-minimized-body', state.isPlaylistCollapsed);
+            savePersisted();
+          });
+        }
+        if (el.btnChordsZoomIn) {
+          el.btnChordsZoomIn.addEventListener('click', () => {
+            state.chordsZoom = Math.min(3.0, Number((state.chordsZoom + 0.15).toFixed(2)));
+            updateChordsZoomUI();
+            renderChordsView();
+            savePersisted();
+          });
+        }
+        if (el.btnChordsZoomOut) {
+          el.btnChordsZoomOut.addEventListener('click', () => {
+            state.chordsZoom = Math.max(0.4, Number((state.chordsZoom - 0.15).toFixed(2)));
+            updateChordsZoomUI();
+            renderChordsView();
+            savePersisted();
+          });
+        }
+        if (el.btnChordsFitWidth) {
+          el.btnChordsFitWidth.addEventListener('click', () => {
+            state.chordsZoom = 1.0;
+            updateChordsZoomUI();
+            renderChordsView();
+            savePersisted();
+          });
+        }
+        if (el.chordsZoomValue) {
+          el.chordsZoomValue.addEventListener('input', () => {
+            const raw = Number(el.chordsZoomValue.value);
+            if (!raw || raw < 40) return;
+            state.chordsZoom = Math.max(0.4, Math.min(3.0, raw / 100));
+            renderChordsView();
+            savePersisted();
+          });
+          el.chordsZoomValue.addEventListener('change', () => {
+            const raw = Math.max(40, Math.min(300, Math.floor(Number(el.chordsZoomValue.value) || 100)));
+            el.chordsZoomValue.value = String(raw);
+            state.chordsZoom = raw / 100;
+            renderChordsView();
+            savePersisted();
+          });
+        }
+        window.addEventListener('resize', () => {
+          if (state.isLeftSidebarOpen && !state.isSheetSideMaximized) updateLeftSidebarTop();
+        });
+        window.addEventListener('load', updateLeftSidebarTop);
+      }
+
+      // Init
+      if (el.keyValue) el.keyValue.textContent = `${state.pitchOffset > 0 ? '+' : ''}${state.pitchOffset} st`;
+      if (el.tempoSlider) el.tempoSlider.value = String(Math.round(state.tempoScale * 100));
+      if (el.tempoValue) el.tempoValue.textContent = `${Math.round(state.tempoScale * 100)}%`;
+      if (el.masterVolumeSlider) el.masterVolumeSlider.value = String(Math.round(state.masterVolume * 100));
+      if (el.masterVolumeValue) el.masterVolumeValue.textContent = `${Math.round(state.masterVolume * 100)}%`;
+      if (el.chordsBarsPerLineInput) el.chordsBarsPerLineInput.value = String(state.barsPerLine);
+      if (el.btnCollapsePlaylist) el.btnCollapsePlaylist.textContent = state.isPlaylistCollapsed ? '+' : '—';
+      if (el.playlistPanel && state.isPlaylistCollapsed) el.playlistPanel.classList.add('panel-minimized-body');
+
+      bindEvents();
+      applyLeftSidebarState();
+      updateLeftSidebarTop();
+      updateChordsZoomUI();
+      loadDemoSong();
+    })();
+  </script>
 </body>
 </html>
