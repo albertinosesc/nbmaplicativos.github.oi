@@ -1152,36 +1152,74 @@
       appState.drumSamplesReady = Object.keys(nextBuffers).length > 0;
     }
 
-    async function loadInstrumentFolderBuffers(category, folderPath) {
-      if (typeof Tone === 'undefined') return {};
-      const rawCtx = Tone.context.rawContext || Tone.context._context;
-      if (!rawCtx || !rawCtx.decodeAudioData) return {};
+   async function loadInstrumentFolderBuffers(category, folderPath) {
+  if (typeof Tone === 'undefined') return {};
 
-      const sampleNotes = ['C2', 'E2', 'G2', 'A2', 'C3', 'E3', 'G3', 'A3', 'C4', 'E4', 'G4', 'A4', 'C5'];
-      const candidates = [];
-      sampleNotes.forEach((n) => {
-        candidates.push({ note: n, url: `${folderPath}${n}.wav` });
-        candidates.push({ note: n, url: `${folderPath}${encodeURIComponent(n)}.wav` });
-      });
+  const rawCtx = Tone.context.rawContext || Tone.context._context;
 
-      const loaded = {};
-      await Promise.all(candidates.map(async ({ note, url }) => {
-        if (loaded[note]) return;
-        try {
-          const resp = await fetch(url);
-          if (!resp.ok) return;
-          const arrBuf = await resp.arrayBuffer();
-          const decoded = await new Promise((resolve, reject) => {
-            rawCtx.decodeAudioData(arrBuf.slice(0), resolve, reject);
-          });
-          loaded[note] = decoded;
-        } catch (_) {
-          // Mantém fallback em síntese quando o sample não existir
-        }
-      }));
+  if (!rawCtx || !rawCtx.decodeAudioData) return {};
 
-      return loaded;
+  const loaded = {};
+
+  // Nomes dos arquivos MP3, utilizando bemóis.
+  const noteNames = [
+    'C', 'Db', 'D', 'Eb', 'E', 'F',
+    'Gb', 'G', 'Ab', 'A', 'Bb', 'B'
+  ];
+
+  // Notas MIDI de A0 (21) até C8 (108).
+  const candidates = [];
+
+  for (let midi = 21; midi <= 108; midi++) {
+    const note = noteNames[midi % 12];
+    const octave = Math.floor(midi / 12) - 1;
+
+    candidates.push({
+      note: `${note}${octave}`,
+      url: `${folderPath}${note}${octave}.mp3`
+    });
+  }
+
+  // Limita os carregamentos simultâneos.
+  let index = 0;
+
+  async function loadNext() {
+    while (index < candidates.length) {
+      const item = candidates[index++];
+
+      try {
+        const response = await fetch(item.url);
+
+        if (!response.ok) continue;
+
+        const arrayBuffer = await response.arrayBuffer();
+
+        const decoded = await rawCtx.decodeAudioData(
+          arrayBuffer
+        );
+
+        loaded[item.note] = decoded;
+
+      } catch (error) {
+        console.warn(
+          'Não foi possível carregar:',
+          item.url,
+          error
+        );
+      }
     }
+  }
+
+  await Promise.all(
+    Array.from({ length: 6 }, () => loadNext())
+  );
+
+  console.log(
+    `${category}: ${Object.keys(loaded).length} samples carregados`
+  );
+
+  return loaded;
+}
 
     function playSampleBufferNote(buffersMap, noteName, durationSec, time, vel = 0.8, volumeNode = null) {
       if (!buffersMap || typeof Tone === 'undefined') return false;
