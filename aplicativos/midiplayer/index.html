@@ -1144,6 +1144,74 @@
       appState.drumSamplesReady = Object.keys(nextBuffers).length > 0;
     }
 
+    async function loadInstrumentFolderBuffers(category, folderPath) {
+      if (typeof Tone === 'undefined') return {};
+      const rawCtx = Tone.context.rawContext || Tone.context._context;
+      if (!rawCtx || !rawCtx.decodeAudioData) return {};
+
+      const sampleNotes = ['C2', 'E2', 'G2', 'A2', 'C3', 'E3', 'G3', 'A3', 'C4', 'E4', 'G4', 'A4', 'C5'];
+      const candidates = [];
+      sampleNotes.forEach((n) => {
+        candidates.push({ note: n, url: `${folderPath}${n}.wav` });
+        candidates.push({ note: n, url: `${folderPath}${encodeURIComponent(n)}.wav` });
+      });
+
+      const loaded = {};
+      await Promise.all(candidates.map(async ({ note, url }) => {
+        if (loaded[note]) return;
+        try {
+          const resp = await fetch(url);
+          if (!resp.ok) return;
+          const arrBuf = await resp.arrayBuffer();
+          const decoded = await new Promise((resolve, reject) => {
+            rawCtx.decodeAudioData(arrBuf.slice(0), resolve, reject);
+          });
+          loaded[note] = decoded;
+        } catch (_) {
+          // Mantém fallback em síntese quando o sample não existir
+        }
+      }));
+
+      return loaded;
+    }
+
+    function playSampleBufferNote(buffersMap, noteName, durationSec, time, vel = 0.8, volumeNode = null) {
+      if (!buffersMap || typeof Tone === 'undefined') return false;
+      const keys = Object.keys(buffersMap);
+      if (!keys.length) return false;
+
+      const targetMidi = Tone.Frequency(noteName).toMidi();
+      let bestKey = keys[0];
+      let bestDiff = Infinity;
+      for (const k of keys) {
+        const diff = Math.abs(Tone.Frequency(k).toMidi() - targetMidi);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestKey = k;
+        }
+      }
+
+      const buf = buffersMap[bestKey];
+      if (!buf) return false;
+
+      try {
+        const player = new Tone.Player(buf).connect(volumeNode || appState.masterGain);
+        const rate = Math.pow(2, (targetMidi - Tone.Frequency(bestKey).toMidi()) / 12);
+        player.playbackRate = Math.max(0.5, Math.min(2, rate));
+        player.volume.value = Tone.gainToDb(Math.max(0.02, vel));
+        const t = typeof time === 'number' ? time : Tone.now();
+        player.start(t);
+        const stopAt = t + Math.min(buf.duration / player.playbackRate, Math.max(0.08, durationSec || 0.4));
+        player.stop(stopAt);
+        setTimeout(() => {
+          try { player.dispose(); } catch (_) {}
+        }, Math.ceil(((stopAt - t) + 0.25) * 1000));
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
     function playDrumPieceFallback(pieceKey, time, vel = 0.8) {
       const t = typeof time === 'number' ? time : Tone.now();
       const v = Math.max(0.05, Math.min(1, vel));
@@ -1283,6 +1351,15 @@
       await ensureAudioContext();
       disposeTrackAudioNodes();
 
+      const folderCache = {};
+      for (let i = 0; i < midi.tracks.length; i++) {
+        const trState = appState.trackStates[i] || {};
+        const info = classifyTrackInstrument(midi.tracks[i], trState);
+        if (!info.isDrum && !folderCache[info.category]) {
+          folderCache[info.category] = await loadInstrumentFolderBuffers(info.category, info.folder);
+        }
+      }
+
       appState.trackAudioNodes = midi.tracks.map((track, trackIndex) => {
         const trState = appState.trackStates[trackIndex] || {};
         const info = classifyTrackInstrument(track, trState);
@@ -1293,7 +1370,9 @@
         return {
           trackIndex,
           category: info.category,
+          folder: info.folder,
           isDrum: info.isDrum,
+          sampleBuffers: folderCache[info.category] || {},
           volumeNode,
           fallbackSynth,
         };
@@ -1374,10 +1453,20 @@
 
             if (nodeObj.isDrum) {
               triggerDrumMidiNote(note.midi, time, vel, nodeObj.volumeNode);
-            } else if (nodeObj.fallbackSynth) {
+            } else {
               const transposedMidi = Math.max(21, Math.min(108, Math.round(note.midi + pitchOffset)));
               const noteName = midiToNoteName(transposedMidi);
-              nodeObj.fallbackSynth.triggerAttackRelease(noteName, scaledDuration, time, vel);
+              const playedSample = playSampleBufferNote(
+                nodeObj.sampleBuffers,
+                noteName,
+                scaledDuration,
+                time,
+                vel,
+                nodeObj.volumeNode
+              );
+              if (!playedSample && nodeObj.fallbackSynth) {
+                nodeObj.fallbackSynth.triggerAttackRelease(noteName, scaledDuration, time, vel);
+              }
             }
           }, scaledTime);
 
