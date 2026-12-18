@@ -1238,10 +1238,24 @@
 
     function createFallbackSynth(category) {
       if (category === 'baixo') {
-        return new Tone.PolySynth(Tone.Synth, {
-          oscillator: { type: 'sawtooth' },
-          envelope: { attack: 0.01, decay: 0.18, sustain: 0.5, release: 0.3 },
+        const bassSynth = new Tone.MonoSynth({
+          oscillator: { type: 'triangle' },
+          filter: { Q: 2, type: 'lowpass', frequency: 520 },
+          envelope: { attack: 0.015, decay: 0.22, sustain: 0.55, release: 0.35 },
+          filterEnvelope: { attack: 0.01, decay: 0.15, sustain: 0.3, release: 0.3, baseFrequency: 110, octaves: 2.2 },
         });
+        bassSynth.volume.value = -3;
+        return {
+          triggerAttackRelease: (note, dur, time, vel) => {
+            const v = Math.max(0.1, Math.min(1, vel ?? 0.8));
+            bassSynth.triggerAttackRelease(note, dur, time, v);
+          },
+          connect: (dest) => {
+            bassSynth.connect(dest);
+            return bassSynth;
+          },
+          dispose: () => bassSynth.dispose(),
+        };
       }
       if (category === 'guitarra') {
         return new Tone.PolySynth(Tone.Synth, {
@@ -1927,7 +1941,7 @@
           if (appState.parsedMidi) {
             await buildAudioNodesForMidi(appState.parsedMidi);
             updateTrackAudioRouting();
-            if (appState.isPlaying) scheduleMidiNotes();
+            scheduleMidiNotes();
           }
           persistWorkingSnapshot();
           showToast(`Pista "${displayName}" alterada para ${instSelect.value === 'auto' ? 'Auto' : instSelect.value}.`, 'info');
@@ -1936,7 +1950,9 @@
         chSelect.addEventListener('change', () => {
           state.channelOverride = chSelect.value;
           renderTracksMixer();
-          if (appState.isPlaying) scheduleMidiNotes();
+          if (appState.parsedMidi) {
+            scheduleMidiNotes();
+          }
           persistWorkingSnapshot();
           showToast(`Canal da pista "${displayName}": ${chSelect.value === 'auto' ? 'Auto' : `Canal ${chSelect.value}`}.`, 'info');
         });
