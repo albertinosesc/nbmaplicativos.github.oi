@@ -1,0 +1,1536 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <title>Editor Harmônico Pro - Standalone</title>
+
+    <!-- Bancos separados (mesma pasta) -->
+    <script src="acordes.js"></script>
+    <script src="ritmos.js"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/abcjs@6.5.2/dist/abcjs-basic-min.js" onerror="loadLocal()"></script>
+    <script>
+      function loadLocal() {
+        console.warn("Modo Offline: Carregando scripts da pasta js/...");
+        var s1 = document.createElement('script'); s1.src = 'js/abcjs-basic-min.js'; document.head.appendChild(s1);
+        var s2 = document.createElement('script'); s2.src = 'js/abcjs-plugin-min.js'; document.head.appendChild(s2);
+      }
+    </script>
+
+<style>
+        :root { --primary:#2c3e50; --accent:#27ae60; --danger:#e74c3c; --blue:#3498db; --warning:#f39c12; --gray:#95a5a6; }
+        * { box-sizing: border-box; }
+
+        html, body {
+            width: 100%;
+            min-height: 100dvh;
+            margin: 0;
+            padding: 0;
+            background: #f0f2f5;
+            overflow-x: hidden;
+        }
+        body {
+            font-family: 'Segoe UI', sans-serif;
+        }
+
+        .container {
+            width: 100%;
+            max-width: none;
+            min-height: 100dvh;
+            margin: 0;
+            background: #fff;
+            padding: 16px;
+            border-radius: 0;
+            box-shadow: none;
+        }
+
+        .setup-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 15px;
+            margin-bottom: 20px;
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 10px;
+        }
+
+        label { display:block; font-weight:600; font-size:12px; margin-bottom:5px; color:#666; }
+        select, input, textarea { width:100%; padding:10px; border:1px solid #ddd; border-radius:8px; font-size:14px; }
+
+        .editor-section {
+            display: grid;
+            grid-template-columns: 50% 10px calc(50% - 10px);
+            gap: 0;
+            align-items: stretch;
+            width: 100%;
+        }
+        .editor-section.is-floating-mode {
+            grid-template-columns: 1fr !important;
+        }
+        .editor-section.is-floating-mode .splitter {
+            display: none !important;
+        }
+        .editor-pane, .paper-pane {
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+        }
+        .paper-pane {
+            padding-left: 10px;
+        }
+        .editor-section.is-floating-mode .paper-pane {
+            padding-left: 0;
+        }
+
+        #abc-editor { height:250px; font-family:'Courier New',monospace; background:#1e1e1e; color:#dcdcdc; border:none; margin-top:5px; resize:vertical; padding:10px; border-radius:0 0 8px 8px; }
+        #paper { background:#fff; border:1px solid #eee; border-radius:8px; padding:10px; min-height:250px; }
+        .copy-bar { display:flex; gap:5px; background:#333; padding:5px; border-radius:8px 8px 0 0; margin-top:10px; flex-wrap:wrap; }
+        .btn-copy { background:#555; color:white; border:none; padding:5px 10px; font-size:11px; border-radius:4px; cursor:pointer; font-weight:bold; }
+        .btn-copy:hover { background:var(--blue); }
+        .btns-main { display:flex; gap:10px; margin-top:15px; flex-wrap:wrap; }
+        .btn { padding:12px 20px; border:none; border-radius:8px; color:white; font-weight:bold; cursor:pointer; font-size:14px; }
+        .btn:disabled { opacity:.5; cursor:not-allowed; }
+        .btn-play { background:var(--accent); }
+        .btn-stop { background:var(--danger); }
+        .btn-save { background:var(--blue); }
+        .btn-search { background:#9b59b6; }
+        .btn-update { background:var(--warning); }
+        .btn-delete { background:var(--danger); }
+        h2 { color:var(--primary); margin-top:0; }
+
+        .management-section { margin-top:25px; padding:20px; background:#f8f9fa; border-radius:10px; border-left:4px solid var(--blue); }
+        .sheet-info { background:#e3f2fd; padding:10px; border-radius:6px; margin-bottom:15px; font-size:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+        .form-grid { display:grid; grid-template-columns:2fr 1fr 1fr 1fr; gap:10px; margin-bottom:15px; }
+        .search-results { max-height:300px; overflow-y:auto; border:1px solid #ddd; border-radius:8px; padding:10px; margin-top:15px; background:white; }
+        .song-item { padding:10px; border-bottom:1px solid #eee; cursor:pointer; transition:background .2s; }
+        .song-item:hover { background:#f0f7ff; }
+        .song-item.selected { background:#e3f2fd; border-left:3px solid var(--blue); }
+        .song-info { font-size:12px; color:#666; margin-top:5px; }
+        .status-message { padding:10px; border-radius:6px; margin-top:10px; font-size:14px; }
+        .success { background:#d4edda; color:#155724; border-left:4px solid #28a745; }
+        .error { background:#f8d7da; color:#721c24; border-left:4px solid #dc3545; }
+        .info { background:#d1ecf1; color:#0c5460; border-left:4px solid #17a2b8; }
+
+        .modal { display:none; position:fixed; z-index:1000; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,.5); }
+        .modal-content { background:white; margin:10% auto; padding:20px; border-radius:10px; width:80%; max-width:500px; }
+        .modal-buttons { display:flex; gap:10px; margin-top:20px; justify-content:flex-end; }
+
+        #fullscreen-container { display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:white; z-index:1001; flex-direction:column; }
+        #fullscreen-container.active { display:flex; }
+        .fullscreen-header { background:#2c3e50; color:white; padding:15px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+        .fullscreen-title { font-size:20px; font-weight:bold; }
+        .fullscreen-controls { display:flex; gap:15px; align-items:center; flex-wrap:wrap; }
+        .control-group { display:flex; align-items:center; gap:8px; background:rgba(255,255,255,.1); padding:8px 12px; border-radius:6px; }
+        .control-label { font-size:14px; font-weight:500; }
+        .control-value { font-weight:bold; min-width:30px; text-align:center; font-size:16px; }
+        .control-btn { background:var(--blue); color:white; border:none; width:32px; height:32px; border-radius:4px; font-size:16px; font-weight:bold; cursor:pointer; }
+        .control-btn.play { background:var(--accent); }
+        .control-btn.play.playing { background:var(--danger); }
+        .exit-btn { background:var(--danger) !important; padding:8px 16px; width:auto; }
+        #fullscreen-paper-container { flex:1; overflow:auto; padding:20px; }
+        #fullscreen-paper { transition:transform .3s ease; transform-origin:top left; }
+        #cifras { font-family:'Courier New',monospace; resize:vertical; min-height:70px; line-height:1.5; }
+
+        .splitter {
+            width: 10px;
+            cursor: col-resize;
+            background: #e2e6ea;
+            border-radius: 6px;
+            position: relative;
+            user-select: none;
+            touch-action: none;
+            transition: background 0.15s;
+        }
+        .splitter:hover, .splitter.dragging {
+            background: var(--blue);
+        }
+        .splitter::after {
+            content: "⋮";
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #555;
+            font-size: 14px;
+            line-height: 1;
+        }
+        .splitter:hover::after, .splitter.dragging::after {
+            color: #fff;
+        }
+
+        /* Editor flutuante */
+        .editor-pane.floating {
+            position: fixed;
+            top: 24px;
+            left: 24px;
+            width: 520px;
+            height: 430px;
+            min-width: 300px;
+            min-height: 220px;
+            max-width: 95vw;
+            max-height: 90vh;
+            background: #ffffff;
+            border: 2px solid var(--primary);
+            border-radius: 12px;
+            box-shadow: 0 18px 45px rgba(0, 0, 0, 0.28);
+            z-index: 999;
+            padding: 12px;
+            resize: both;
+            overflow: auto;
+        }
+        .editor-pane.floating #abc-editor {
+            flex: 1;
+            height: auto;
+            min-height: 120px;
+            resize: none;
+        }
+        .editor-pane.floating.minimized {
+            height: auto !important;
+            width: 280px !important;
+            resize: none;
+            overflow: hidden;
+        }
+        .editor-pane.floating.minimized #abc-editor,
+        .editor-pane.floating.minimized .btns-main {
+            display: none;
+        }
+        .floating-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 6px;
+        }
+        .editor-pane.floating .floating-header {
+            cursor: move;
+            background: var(--primary);
+            color: #fff;
+            padding: 8px 10px;
+            margin: -12px -12px 10px -12px;
+            border-radius: 10px 10px 0 0;
+            user-select: none;
+            touch-action: none;
+        }
+        .editor-pane.floating .floating-header label {
+            color: #fff;
+            margin: 0;
+            cursor: move;
+        }
+        .floating-actions {
+            display: flex;
+            gap: 6px;
+        }
+        .btn-mini {
+            background: #34495e;
+            color: #fff;
+            border: none;
+            border-radius: 5px;
+            padding: 4px 8px;
+            font-size: 11px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .btn-mini:hover {
+            background: var(--blue);
+        }
+
+        /* Responsividade Tablet / Celular */
+        @media (max-width: 900px) {
+            .container { padding: 10px; }
+            .editor-section {
+                grid-template-columns: 1fr !important;
+                gap: 14px;
+            }
+            .paper-pane { padding-left: 0; }
+            .splitter { display: none !important; }
+            .form-grid { grid-template-columns: 1fr 1fr; }
+            .editor-pane.floating {
+                width: calc(100vw - 20px) !important;
+                left: 10px !important;
+                max-width: calc(100vw - 20px);
+            }
+        }
+        @media (max-width: 600px) {
+            .form-grid { grid-template-columns: 1fr; }
+            .btns-main .btn { flex: 1 1 calc(50% - 6px); }
+            #abc-editor, #paper { min-height: 210px; height: 220px; }
+        }
+    </style>
+
+</head>
+<body>
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
+                <label style="margin:0;">Visualização da Partitura</label>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button id="btn-toggle-cifras" class="btn" onclick="alternarCifrasPentagrama()" style="background:#34495e; padding:8px 15px; font-size:12px;">🏷️ Cifras: ON</button>
+                    <button class="btn" onclick="enterFullscreen()" style="background:#8e44ad; padding:8px 15px; font-size:12px;">📺 Tela Cheia</button>
+                </div>
+            </div>
+<div class="container">
+    <h2>🎼 Editor Harmônico Pro - Standalone</h2>
+
+    <div class="sheet-info">
+        <div>
+            <span id="sheet-status">Banco local ativo</span> |
+            <span id="chords-db-status">Carregando acordes...</span> |
+            <span id="rhythms-db-status">Carregando ritmos...</span>
+        </div>
+        <div>
+            <strong>Total de músicas:</strong> <span id="total-songs">0</span> |
+            <strong>Última atualização:</strong> <span id="last-update">-</span>
+        </div>
+    </div>
+
+    <div class="setup-grid">
+        <div>
+            <label>📝 Nome da Música</label>
+            <input type="text" id="song-name" value="Nova Música" oninput="atualizarNomeMusicaABC()">
+        </div>
+        <div>
+            <label>🥁 Ritmo (MD / ME)</label>
+            <select id="rhythm-select" onchange="modoManual = false; gerarABC()"></select>
+        </div>
+        <div>
+            <label>🔀 Transpose (semitons)</label>
+            <div style="display:flex; gap:6px; align-items:center;">
+                <button type="button" class="btn" style="background:#555; padding:10px 14px;" onclick="transporCifras(-1)">-1</button>
+                <input type="number" id="transpose-semitones" value="0" min="-12" max="12" step="1" style="text-align:center; width:72px;" onchange="aplicarTransposeInput()">
+                <button type="button" class="btn" style="background:#555; padding:10px 14px;" onclick="transporCifras(1)">+1</button>
+                <button type="button" class="btn" style="background:#95a5a6; padding:10px 12px;" onclick="resetTranspose()">0</button>
+            </div>
+        </div>
+      <div>
+    <label for="level-select">Nível de Acordes:</label>
+    <select id="level-select" onchange="trocarNivelAcordes(this.value)">
+        <option value="1" selected>Nível 1 (acordes.js)</option>
+        <option value="2">Nível 2 (acordes2.js — 3 MD + 1 ME)</option>
+    </select>
+    <small id="level-db-status" style="display:block; margin-top:4px; color:#666;"></small>
+</div>
+        <div>
+            <label>🎵 Digite as Cifras <span style="font-weight:400; color:#999;">(| ou , = compasso, Enter = linha)</span></label>
+            <textarea id="cifras" rows="3" placeholder="Ex:&#10;C | G | Am | F&#10;C | G7 | C" oninput="modoManual = false; gerarABC()"></textarea>
+        </div>
+    </div>
+
+    <div class="editor-section" id="editor-section">
+        <div class="editor-pane" id="editor-pane">
+            <div class="floating-header" id="editor-drag-handle">
+                <label>Código ABC (Edição Livre):</label>
+                <div class="floating-actions">
+                    <button type="button" class="btn-mini" id="btn-minimize-editor" onclick="alternarMinimizarEditor()" style="display:none;" title="Minimizar/Expandir">_</button>
+                    <button type="button" class="btn-mini" id="btn-float-editor" onclick="alternarEditorFlutuante()">🪟 Flutuante</button>
+                </div>
+            </div>
+            <div class="copy-bar">
+                <button class="btn-copy" onclick="copiarCompleto()">📋 COPIAR COMPLETO</button>
+                <button class="btn-copy" onclick="copiarCorpo()">🎼 COPIAR CORPO</button>
+                <button class="btn-copy" onclick="exportarTXT()">⬇️ EXPORTAR TXT</button>
+            </div>
+            <textarea id="abc-editor" oninput="renderizarManual()" placeholder="O código ABC aparecerá aqui..."></textarea>
+
+            <div class="btns-main">
+                <button id="btn-play" class="btn btn-play" onclick="tocar()">▶ TOCAR</button>
+                <button class="btn btn-save" onclick="saveCurrentSong()">💾 SALVAR</button>
+                <button class="btn btn-update" onclick="updateCurrentSong()" id="btn-update" disabled>✏️ ATUALIZAR</button>
+                <button class="btn btn-delete" onclick="showDeleteConfirm()" id="btn-delete" disabled>🗑️ DELETAR</button>
+            </div>
+        </div>
+
+        <div class="splitter" id="editor-splitter" title="Arraste para redimensionar as colunas"></div>
+
+        <div class="paper-pane" id="paper-pane">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
+                <label style="margin:0;">Visualização da Partitura</label>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button id="btn-toggle-cifras" class="btn" onclick="alternarCifrasPentagrama()" style="background:#34495e; padding:8px 15px; font-size:12px;">🏷️ Cifras: ON</button>
+                    <button class="btn" onclick="enterFullscreen()" style="background:#8e44ad; padding:8px 15px; font-size:12px;">📺 Tela Cheia</button>
+                </div>
+            </div>
+            <div id="paper"></div>
+        </div>
+    </div>
+
+    <div class="management-section">
+        <h3 style="margin-top:0;">📁 Gerenciamento de Músicas</h3>
+        <div class="form-grid">
+            <div>
+                <label>Buscar Música</label>
+                <input type="text" id="search-query" placeholder="Nome ou conteúdo" oninput="searchSongs()">
+            </div>
+            <div>
+                <label style="visibility:hidden;">.</label>
+                <button class="btn btn-search" onclick="searchSongs()">🔍 BUSCAR</button>
+            </div>
+            <div>
+                <label style="visibility:hidden;">.</label>
+                <button class="btn" onclick="showAllSongs()" style="background:#3498db;">📋 VER TODAS</button>
+            </div>
+            <div>
+                <label style="visibility:hidden;">.</label>
+                <button class="btn" onclick="clearSearch()" style="background:#95a5a6;">🗑️ LIMPAR</button>
+            </div>
+        </div>
+        <div id="search-results" class="search-results" style="display:none;">
+            <div id="results-list"></div>
+        </div>
+    </div>
+
+    <div class="management-section" style="border-left-color:var(--warning);">
+        <h3 style="margin-top:0; color:var(--primary);">💾 Backup e Restauração</h3>
+        <div class="btns-main">
+            <button class="btn" style="background:var(--accent);" onclick="exportBackup()">⬇️ EXPORTAR BACKUP (JSON)</button>
+            <button class="btn" style="background:var(--blue);" onclick="document.getElementById('import-file').click()">⬆️ IMPORTAR BACKUP</button>
+            <button class="btn" style="background:#16a085;" onclick="exportAllSongsTXT()">📄 EXPORTAR TODAS EM TXT</button>
+            <button class="btn" style="background:var(--danger);" onclick="wipeAll()">⚠️ APAGAR TUDO</button>
+            <input type="file" id="import-file" accept="application/json" style="display:none;" onchange="importBackup(event)">
+        </div>
+    </div>
+
+    <div id="status-message" class="status-message" style="margin-top:15px;"></div>
+</div>
+
+<div id="fullscreen-container">
+    <div class="fullscreen-header">
+        <div class="fullscreen-title" id="fullscreen-title">Partitura - Modo Tela Cheia</div>
+        <div class="fullscreen-controls">
+            <div class="control-group">
+                <button id="fullscreen-play-btn" class="control-btn play" onclick="tocarFullscreen()" title="Tocar/Parar">▶</button>
+            </div>
+            <div class="control-group">
+                <span class="control-label">Zoom:</span>
+                <button class="control-btn" onclick="mudarZoom(-0.1)">-</button>
+                <span class="control-value" id="fullscreen-zoom-value">100%</span>
+                <button class="control-btn" onclick="mudarZoom(0.1)">+</button>
+                <button class="control-btn" onclick="resetZoom()">⟳</button>
+            </div>
+            <button class="control-btn exit-btn" onclick="sairTelaCheia()">✕ Sair</button>
+        </div>
+    </div>
+    <div id="fullscreen-paper-container"><div id="fullscreen-paper"></div></div>
+</div>
+
+<div id="delete-modal" class="modal">
+    <div class="modal-content">
+        <h3>Confirmar Deleção</h3>
+        <p>Tem certeza que deseja deletar a música "<span id="delete-song-name"></span>"?</p>
+        <p style="color:var(--danger); font-size:12px; margin-top:10px;">⚠️ Esta ação não pode ser desfeita.</p>
+        <div class="modal-buttons">
+            <button class="btn btn-stop" onclick="confirmDelete()">SIM, DELETAR</button>
+            <button class="btn" onclick="closeModal()" style="background:#95a5a6;">CANCELAR</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const DB_NAME = 'EditorHarmonicoDB';
+    const DB_VERSION = 1;
+    const STORE = 'songs';
+    let db = null;
+
+    let editorFlutuante = false;
+    let editorMinimizado = false;
+    let proporcaoEditor = 0.5; // 50% inicial
+    let mostrarCifras = true;
+    let transposeOffset = 0;
+
+    let synth = null;
+    let selectedSong = null;
+    let isFullscreen = false;
+    let zoomAtual = 1;
+    let modoManual = false;
+    let isPlayingFullscreen = false;
+    let fullscreenSynth = null;
+    let isPlaying = false;
+
+    /* ============================================================
+       Layout: Splitter & Editor Flutuante
+       ============================================================ */
+    function aplicarLayoutColunas() {
+        const section = document.getElementById('editor-section');
+        const splitter = document.getElementById('editor-splitter');
+        if (!section) return;
+
+        if (editorFlutuante) {
+            section.classList.add('is-floating-mode');
+            section.style.gridTemplateColumns = '1fr';
+            if (splitter) splitter.style.display = 'none';
+        } else {
+            section.classList.remove('is-floating-mode');
+            if (window.innerWidth <= 900) {
+                section.style.gridTemplateColumns = '1fr';
+                if (splitter) splitter.style.display = 'none';
+                return;
+            }
+            if (splitter) splitter.style.display = 'block';
+            const esq = Math.max(20, Math.min(80, proporcaoEditor * 100));
+            const dir = Math.max(0, 100 - esq);
+            section.style.gridTemplateColumns = `${esq.toFixed(1)}% 10px calc(${dir.toFixed(1)}% - 10px)`;
+        }
+    }
+
+    function alternarEditorFlutuante() {
+        const pane = document.getElementById('editor-pane');
+        const section = document.getElementById('editor-section');
+        const splitter = document.getElementById('editor-splitter');
+        const btnFloat = document.getElementById('btn-float-editor');
+        const btnMin = document.getElementById('btn-minimize-editor');
+        if (!pane || !section) return;
+
+        const oldPlaceholder = document.getElementById('editor-floating-placeholder');
+        if (oldPlaceholder) oldPlaceholder.remove();
+
+        editorFlutuante = !editorFlutuante;
+        editorMinimizado = false;
+        pane.classList.remove('minimized');
+
+        if (editorFlutuante) {
+            document.body.appendChild(pane);
+            pane.classList.add('floating');
+
+            const larguraInicial = Math.min(520, window.innerWidth - 24);
+            pane.style.width = larguraInicial + 'px';
+            pane.style.left = Math.max(12, window.innerWidth - larguraInicial - 24) + 'px';
+            pane.style.top = '24px';
+
+            btnFloat.textContent = '📌 Encaixar';
+            if (btnMin) btnMin.style.display = 'inline-block';
+        } else {
+            pane.classList.remove('floating');
+            pane.style.left = '';
+            pane.style.top = '';
+            pane.style.right = '';
+            pane.style.bottom = '';
+            pane.style.width = '';
+            pane.style.height = '';
+
+            if (splitter) section.insertBefore(pane, splitter);
+            else section.prepend(pane);
+
+            btnFloat.textContent = '🪟 Flutuante';
+            if (btnMin) {
+                btnMin.style.display = 'none';
+                btnMin.textContent = '_';
+            }
+        }
+
+        aplicarLayoutColunas();
+        setTimeout(renderizarManual, 60);
+    }
+
+    window.addEventListener('resize', () => {
+        aplicarLayoutColunas();
+    });
+
+    function alternarMinimizarEditor() {
+        if (!editorFlutuante) return;
+        const pane = document.getElementById('editor-pane');
+        const btnMin = document.getElementById('btn-minimize-editor');
+        editorMinimizado = !editorMinimizado;
+        pane.classList.toggle('minimized', editorMinimizado);
+        if (btnMin) btnMin.textContent = editorMinimizado ? '□' : '_';
+    }
+
+    function initSplitterAndFloatingEditor() {
+        const section = document.getElementById('editor-section');
+        const splitter = document.getElementById('editor-splitter');
+        const pane = document.getElementById('editor-pane');
+        const handle = document.getElementById('editor-drag-handle');
+
+        if (splitter && section) {
+            let dragging = false;
+
+            const onMoveCol = (clientX) => {
+                if (!dragging || editorFlutuante) return;
+                const rect = section.getBoundingClientRect();
+                if (!rect.width) return;
+                const ratio = (clientX - rect.left) / rect.width;
+                proporcaoEditor = Math.max(0.2, Math.min(0.8, ratio));
+                aplicarLayoutColunas();
+            };
+
+            const onUpCol = () => {
+                if (!dragging) return;
+                dragging = false;
+                splitter.classList.remove('dragging');
+                document.body.style.cursor = '';
+                renderizarManual();
+            };
+
+            splitter.addEventListener('pointerdown', (e) => {
+                if (editorFlutuante) return;
+                e.preventDefault();
+                dragging = true;
+                splitter.classList.add('dragging');
+                document.body.style.cursor = 'col-resize';
+            });
+
+            document.addEventListener('pointermove', (e) => onMoveCol(e.clientX));
+            document.addEventListener('pointerup', onUpCol);
+            document.addEventListener('pointercancel', onUpCol);
+
+            splitter.addEventListener('dblclick', () => {
+                proporcaoEditor = 0.5;
+                aplicarLayoutColunas();
+                renderizarManual();
+            });
+        }
+
+        if (handle && pane) {
+            let moving = false;
+            let offsetX = 0;
+            let offsetY = 0;
+
+            const onMovePane = (clientX, clientY) => {
+                if (!moving || !editorFlutuante) return;
+                const maxX = Math.max(0, window.innerWidth - pane.offsetWidth);
+                const maxY = Math.max(0, window.innerHeight - pane.offsetHeight);
+                const nextX = Math.max(0, Math.min(maxX, clientX - offsetX));
+                const nextY = Math.max(0, Math.min(maxY, clientY - offsetY));
+                pane.style.left = nextX + 'px';
+                pane.style.top = nextY + 'px';
+                pane.style.right = 'auto';
+                pane.style.bottom = 'auto';
+            };
+
+            const onUpPane = () => { moving = false; };
+
+            handle.addEventListener('pointerdown', (e) => {
+                if (!editorFlutuante || e.target.closest('button')) return;
+                e.preventDefault();
+                moving = true;
+                const rect = pane.getBoundingClientRect();
+                offsetX = e.clientX - rect.left;
+                offsetY = e.clientY - rect.top;
+            });
+
+            document.addEventListener('pointermove', (e) => onMovePane(e.clientX, e.clientY));
+            document.addEventListener('pointerup', onUpPane);
+            document.addEventListener('pointercancel', onUpPane);
+        }
+
+        aplicarLayoutColunas();
+    }
+const NIVEIS_ACORDES = {
+    1: { label: 'Nível 1', arquivo: 'acordes.js', globalKey: 'ACORDES_DB' },
+    2: { label: 'Nível 2', arquivo: 'acordes2.js', globalKey: 'ACORDES_DB_N2' }
+};
+
+let nivelAcordeAtual = 1;
+const scriptsCarregados = new Set();
+
+function extrairFundamentalABC(cifra, acordeObj) {
+    if (acordeObj && acordeObj.baixo) return acordeObj.baixo;
+    if (acordeObj && acordeObj.v2) {
+        const limpo = String(acordeObj.v2).replace(/[\[\]]/g, '').trim().split(/\s+/)[0];
+        if (limpo) return limpo;
+    }
+    const m = String(cifra || '').match(/^([A-G](?:#|b)?)/);
+    return m ? m[1] : 'C';
+}
+
+function obterBancoAcordesAtivo() {
+    const baseN1 = window.ACORDES_DB || {};
+    if (nivelAcordeAtual === 1) return baseN1;
+
+    const dbN2 = window.ACORDES_DB_N2 || window.ACORDES_DB_2 || null;
+    const fonte = dbN2 || baseN1;
+    const resolvido = {};
+
+    Object.keys(fonte).forEach(cifra => {
+        const item = fonte[cifra] || {};
+        const fallbackN1 = baseN1[cifra] || {};
+        const v1 = item.v1 || fallbackN1.v1 || 'z';
+        const v2 = item.v2 || extrairFundamentalABC(cifra, item.v2 ? item : fallbackN1);
+        resolvido[cifra] = { ...fallbackN1, ...item, v1, v2 };
+    });
+
+    return resolvido;
+}
+
+function carregarScriptNivel(src) {
+    return new Promise((resolve, reject) => {
+        if (scriptsCarregados.has(src)) {
+            resolve(true);
+            return;
+        }
+        const existente = document.querySelector(`script[data-nivel-src="${src}"]`);
+        if (existente) {
+            existente.addEventListener('load', () => resolve(true), { once: true });
+            existente.addEventListener('error', () => reject(new Error(`Falha ao carregar ${src}`)), { once: true });
+            return;
+        }
+
+        const script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.dataset.nivelSrc = src;
+        script.onload = () => {
+            scriptsCarregados.add(src);
+            resolve(true);
+        };
+        script.onerror = () => reject(new Error(`Não encontrado: ${src}`));
+        document.head.appendChild(script);
+    });
+}
+
+async function trocarNivelAcordes(novoNivel) {
+    const nivel = Number(novoNivel) || 1;
+    const cfg = NIVEIS_ACORDES[nivel] || NIVEIS_ACORDES[1];
+    const statusEl = document.getElementById('level-db-status');
+
+    nivelAcordeAtual = nivel;
+
+    if (nivel > 1) {
+        try {
+            await carregarScriptNivel(cfg.arquivo);
+            const qtd = Object.keys(obterBancoAcordesAtivo()).length;
+            if (statusEl) statusEl.textContent = `✅ ${cfg.arquivo} (${qtd} acordes)`;
+        } catch (e) {
+            const qtd = Object.keys(obterBancoAcordesAtivo()).length;
+            if (statusEl) {
+                statusEl.textContent = `⚠️ ${cfg.arquivo} ausente — usando Nível 1 + fundamental (${qtd})`;
+            }
+        }
+    } else {
+        const qtd = Object.keys(obterBancoAcordesAtivo()).length;
+        if (statusEl) statusEl.textContent = `📚 acordes.js (${qtd} acordes)`;
+    }
+
+    if (typeof atualizarStatusAcordes === 'function') atualizarStatusAcordes();
+    if (!modoManual && typeof gerarABC === 'function') gerarABC();
+}
+    /* ============================================================
+       IndexedDB
+       ============================================================ */
+    function openDB() {
+        return new Promise((resolve, reject) => {
+            const req = indexedDB.open(DB_NAME, DB_VERSION);
+            req.onupgradeneeded = e => {
+                const database = e.target.result;
+                if (!database.objectStoreNames.contains(STORE)) {
+                    const store = database.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true });
+                    store.createIndex('nome', 'nome', { unique: false });
+                }
+            };
+            req.onsuccess = e => { db = e.target.result; resolve(db); };
+            req.onerror = e => reject(e.target.error);
+        });
+    }
+
+    function dbAdd(song) {
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE, 'readwrite');
+            const req = tx.objectStore(STORE).add(song);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    function dbPut(song) {
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE, 'readwrite');
+            const req = tx.objectStore(STORE).put(song);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    function dbDelete(id) {
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE, 'readwrite');
+            const req = tx.objectStore(STORE).delete(id);
+            req.onsuccess = () => resolve();
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    function dbGetAll() {
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE, 'readonly');
+            const req = tx.objectStore(STORE).getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    function dbClear() {
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE, 'readwrite');
+            const req = tx.objectStore(STORE).clear();
+            req.onsuccess = () => resolve();
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    /* ============================================================
+       Inicialização & Utilitários
+       ============================================================ */
+    function preencherSelectRitmos() {
+        const select = document.getElementById('rhythm-select');
+        const ritmos = window.RITMOS_DB || {};
+        const keys = Object.keys(ritmos);
+        select.innerHTML = '';
+
+        if (!keys.length) {
+            select.innerHTML = '<option value="bloco_4">Bloco (MD=c4, ME=c4)</option>';
+            document.getElementById('rhythms-db-status').textContent = '⚠️ ritmos.js não encontrado';
+            return;
+        }
+
+        keys.forEach(key => {
+            const opt = document.createElement('option');
+            opt.value = key;
+            opt.textContent = ritmos[key].nome || key;
+            select.appendChild(opt);
+        });
+
+        if (ritmos.acompanhamento_ccc) select.value = 'acompanhamento_ccc';
+        document.getElementById('rhythms-db-status').textContent = `🥁 ${keys.length} ritmos (ritmos.js)`;
+    }
+
+window.onload = async () => {
+        preencherSelectRitmos();
+        initSplitterAndFloatingEditor();
+
+        try { await openDB(); }
+        catch (e) { console.error('Falha ao abrir IndexedDB:', e); }
+
+        const selectNivel = document.getElementById('level-select');
+        if (selectNivel && typeof trocarNivelAcordes === 'function') {
+            await trocarNivelAcordes(selectNivel.value);
+        }
+
+        await atualizarContadores();
+
+        setTimeout(() => {
+            if (typeof ABCJS !== 'undefined') gerarABC();
+            else setTimeout(() => { if (typeof ABCJS !== 'undefined') gerarABC(); }, 500);
+        }, 100);
+
+        document.addEventListener('keydown', e => { if (e.key === 'Escape' && isFullscreen) sairTelaCheia(); });
+        document.getElementById('abc-editor').addEventListener('input', () => { modoManual = true; });
+    };
+  
+    function atualizarNomeMusicaABC() {
+        const nomeMusica = document.getElementById('song-name').value.trim();
+        const abcEditor = document.getElementById('abc-editor');
+        let abcCode = abcEditor.value;
+        if (!abcCode) return;
+
+        const lines = abcCode.split('\n');
+        let tLineFound = false;
+        for (let i = 0; i < lines.length; i++) {
+            if (lines[i].trim().startsWith('T:')) {
+                lines[i] = 'T:' + (nomeMusica ? ' ' + nomeMusica : '');
+                tLineFound = true;
+                break;
+            }
+        }
+        if (!tLineFound && nomeMusica) {
+            const idxScore = lines.findIndex(l => l.trim().startsWith('%%score'));
+            if (idxScore !== -1) {
+                lines.splice(idxScore + 1, 0, 'T: ' + nomeMusica);
+            } else {
+                for (let i = 0; i < lines.length; i++) {
+                    if (lines[i].trim().startsWith('X:')) {
+                        lines.splice(i + 1, 0, 'T: ' + nomeMusica);
+                        break;
+                    }
+                }
+            }
+        }
+        abcEditor.value = lines.join('\n');
+        if (!modoManual) renderizarManual();
+    }
+
+    function copiarCompleto() {
+        navigator.clipboard.writeText(document.getElementById('abc-editor').value);
+        showMessage('Código ABC completo copiado!', 'success');
+    }
+
+    function copiarCorpo() {
+        const val = document.getElementById('abc-editor').value;
+        const regexK = /K:.*\n/g;
+        let match, lastPos = 0;
+        while ((match = regexK.exec(val)) !== null) { lastPos = regexK.lastIndex; }
+        if (lastPos > 0) {
+            const corpo = val.slice(lastPos).trim();
+            if (corpo) { navigator.clipboard.writeText(corpo); showMessage('Apenas as notas copiadas!', 'success'); }
+            else showMessage('Nenhuma nota encontrada.', 'error');
+        } else showMessage('Não foi possível encontrar o início das notas.', 'error');
+    }
+
+    function exportarTXT() {
+        const abc = document.getElementById('abc-editor').value;
+        if (!abc || abc.trim() === '') { showMessage('Não há conteúdo para exportar.', 'error'); return; }
+        const nomeBase = (document.getElementById('song-name').value || 'musica')
+            .trim().replace(/[^\w\s-]/g, '').replace(/\s+/g, '_') || 'musica';
+        const blob = new Blob([abc], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = `${nomeBase}.txt`; a.click();
+        URL.revokeObjectURL(url);
+        showMessage(`⬇️ Arquivo "${nomeBase}.txt" exportado!`, 'success');
+    }
+
+    async function exportAllSongsTXT() {
+        try {
+            const songs = await dbGetAll();
+            if (songs.length === 0) { showMessage('Nenhuma música salva para exportar.', 'error'); return; }
+            const sep = '='.repeat(70);
+            let conteudo = `EDITOR HARMÔNICO PRO - EXPORTAÇÃO DE MÚSICAS\nData: ${new Date().toLocaleString()}\nTotal: ${songs.length}\n${sep}\n\n`;
+            songs.forEach((s, i) => {
+                conteudo += `${sep}\nMÚSICA ${i + 1}: ${s.nome || 'Sem nome'}\n`;
+                if (s.cifras) conteudo += `\n--- CIFRAS ---\n${s.cifras}\n`;
+                conteudo += `\n--- CÓDIGO ABC ---\n${s.abc || '(vazio)'}\n\n`;
+            });
+            const blob = new Blob([conteudo], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = `todas-musicas-${new Date().toISOString().slice(0,10)}.txt`; a.click();
+            URL.revokeObjectURL(url);
+            showMessage(`⬇️ ${songs.length} música(s) exportada(s) em TXT!`, 'success');
+        } catch (e) { showMessage('Erro ao exportar: ' + e.message, 'error'); }
+    }
+
+    /* ============================================================
+       Ritmo, Subdivisão e Geração ABC (com ritmos por compasso)
+       ============================================================ */
+    function duracaoParaABC(valorSeminimas, unit) {
+        const u = unit === '1/8' ? '1/8' : '1/4';
+        const fator = u === '1/8' ? 2 : 1;
+
+        if (valorSeminimas === 0.5) return u === '1/8' ? '' : '/2';
+        if (valorSeminimas === 0.25) return u === '1/8' ? '/2' : '/4';
+
+        const ticks = valorSeminimas * fator;
+        if (ticks === 1) return '';
+        if (Number.isInteger(ticks)) return String(ticks);
+
+        const num = Math.round(ticks * 2);
+        return num % 2 === 0 ? String(num / 2) : `${num}/2`;
+    }
+
+    function tokenParaSeminimas(rawToken, unit) {
+        const u = unit === '1/8' ? '1/8' : '1/4';
+        const t = rawToken.trim().toLowerCase();
+
+        if (t === 'c/' || t === 'z/' || t === 'c/2' || t === 'z/2') return 0.5;
+        if (t === 'c/4' || t === 'z/4') return 0.25;
+
+        const m = t.match(/^[cz](\d+(?:\.\d+)?)?$/);
+        if (!m) return u === '1/8' ? 0.5 : 1;
+        if (!m[1]) return u === '1/8' ? 0.5 : 1;
+        return parseFloat(m[1]);
+    }
+
+    function expandirPadraoRitmo(padrao, unit) {
+        const tokens = [];
+        const partes = (padrao || 'c4').trim().split(/\s+/).filter(Boolean);
+
+        partes.forEach(parte => {
+            if (/^[cz]{2,}$/i.test(parte)) {
+                for (const ch of parte) {
+                    const tipo = ch.toLowerCase();
+                    const durSem = unit === '1/8' ? 0.5 : 1;
+                    tokens.push({ tipo, durSem });
+                }
+                return;
+            }
+            const tipo = parte[0].toLowerCase();
+            if (tipo !== 'c' && tipo !== 'z') return;
+            tokens.push({ tipo, durSem: tokenParaSeminimas(parte, unit) });
+        });
+
+        return tokens.length ? tokens : [{ tipo: 'c', durSem: 4 }];
+    }
+
+    function resolverRitmoPorNome(nomeOuChave, ritmoPadrao) {
+        const db = window.RITMOS_DB || {};
+        if (!nomeOuChave) return ritmoPadrao;
+        if (db[nomeOuChave]) return db[nomeOuChave];
+
+        const alvo = nomeOuChave.trim().toLowerCase();
+        const chaveEncontrada = Object.keys(db).find(k => {
+            const r = db[k];
+            return k.toLowerCase() === alvo || (r && String(r.nome || '').toLowerCase() === alvo);
+        });
+        return chaveEncontrada ? db[chaveEncontrada] : ritmoPadrao;
+    }
+
+    function removerCifrasABC(abc) {
+        return abc.replace(/("(?:[^"\\]|\\.)*")/g, '');
+    }
+
+    function alternarCifrasPentagrama() {
+        mostrarCifras = !mostrarCifras;
+        const btn = document.getElementById('btn-toggle-cifras');
+        if (btn) {
+            btn.textContent = mostrarCifras ? '🏷️ Cifras: ON' : '🏷️ Cifras: OFF';
+            btn.style.background = mostrarCifras ? '#34495e' : '#7f8c8d';
+        }
+
+        const editor = document.getElementById('abc-editor');
+        if (!modoManual && document.getElementById('cifras').value.trim()) {
+            gerarABC();
+        } else if (editor && editor.value.trim()) {
+            editor.value = mostrarCifras ? editor.value : removerCifrasABC(editor.value);
+            renderizarManual();
+        }
+    }
+
+    function montarSubDivisaoCompasso(acordesCompasso, ritmo, dbAcordes, isRepeticao) {
+        const qtd = acordesCompasso.length;
+        const unit = ritmo.unit === '1/8' ? '1/8' : '1/4';
+
+        const v1Parts = [];
+        const v2Parts = [];
+
+        acordesCompasso.forEach((cifra) => {
+            const obj = dbAcordes[cifra] || null;
+            const colocarCifra = !isRepeticao && mostrarCifras && cifra;
+
+            const tokensMD = expandirPadraoRitmo(ritmo.md, unit);
+            const tokensME = expandirPadraoRitmo(ritmo.me, unit);
+
+            const fatiaMD = qtd > 1
+                ? tokensMD.slice(0, Math.max(1, Math.ceil(tokensMD.length / qtd)))
+                : tokensMD;
+            const fatiaME = qtd > 1
+                ? tokensME.slice(0, Math.max(1, Math.ceil(tokensME.length / qtd)))
+                : tokensME;
+
+            const notaV1 = obj ? obj.v1 : 'z';
+            const notaV2 = obj ? obj.v2 : 'z';
+
+            let cifraColocada = false;
+            const mdStr = fatiaMD.map(tk => {
+                const sufixo = (qtd === 2 && tk.durSem === 0.5 && unit === '1/4')
+                    ? ''
+                    : duracaoParaABC(tk.durSem, unit);
+
+                const elemento = tk.tipo === 'z' ? `z${sufixo}` : `${notaV1}${sufixo}`;
+                if (colocarCifra && !cifraColocada) {
+                    cifraColocada = true;
+                    return `"${cifra}"${elemento}`;
+                }
+                return elemento;
+            }).join('');
+
+            const meStr = fatiaME.map(tk => {
+                const sufixo = (qtd === 2 && tk.durSem === 0.5 && unit === '1/4')
+                    ? ''
+                    : duracaoParaABC(tk.durSem, unit);
+
+                return tk.tipo === 'z' ? `z${sufixo}` : `${notaV2}${sufixo}`;
+            }).join(' ');
+
+            v1Parts.push(mdStr);
+            v2Parts.push(meStr);
+        });
+
+        return {
+            v1: v1Parts.join(' '),
+            v2: v2Parts.join(' ')
+        };
+    }
+
+    function gerarABC() {
+        if (modoManual && document.getElementById('abc-editor').value.trim()) {
+            renderizarManual();
+            return;
+        }
+
+        const cifrasRaw = document.getElementById('cifras').value;
+        const temBarraFinal = /\]\s*$/.test(cifrasRaw);
+        const cifrasLimpa = cifrasRaw.replace(/\]\s*$/, '');
+
+        const nomeMusica = document.getElementById('song-name').value.trim();
+        const ritmoId = document.getElementById('rhythm-select').value;
+        const ritmoPadrao = (window.RITMOS_DB && window.RITMOS_DB[ritmoId]) || {
+            meter: '4/4',
+            unit: '1/4',
+            md: 'c4',
+            me: 'c4'
+        };
+        const dbAcordes = obterBancoAcordesAtivo();
+
+        const linhas = cifrasLimpa.split(/\r?\n/);
+        const blocos = [];
+        let ultimoCompasso = null;
+        let ritmoAtivo = ritmoPadrao;
+
+        linhas.forEach(linha => {
+            const linhaTrim = linha.trim();
+            if (!linhaTrim) return;
+
+            const compassos = linhaTrim.split(',');
+            let v1Linha = '';
+            let v2Linha = '';
+
+            compassos.forEach(compRaw => {
+                let comp = compRaw.replace(/\|/g, ' ').trim();
+
+                const matchRitmo = comp.match(/^\[([^\]]+)\]\s*(.*)$/);
+                if (matchRitmo) {
+                    ritmoAtivo = resolverRitmoPorNome(matchRitmo[1], ritmoPadrao);
+                    comp = matchRitmo[2].trim();
+                }
+
+                if (comp === '') {
+                    if (ultimoCompasso) {
+                        const ritmoRep = ultimoCompasso.ritmo || ritmoAtivo;
+                        const rep = montarSubDivisaoCompasso(ultimoCompasso.acordes, ritmoRep, dbAcordes, true);
+                        v1Linha += `${rep.v1} |`;
+                        v2Linha += `${rep.v2} |`;
+                    } else {
+                        v1Linha += 'z4 |';
+                        v2Linha += 'z4 |';
+                    }
+                    return;
+                }
+
+                const acordes = comp.split(/\s+/).filter(Boolean);
+                const montado = montarSubDivisaoCompasso(acordes, ritmoAtivo, dbAcordes, false);
+
+                ultimoCompasso = { acordes, ritmo: ritmoAtivo, v1: montado.v1, v2: montado.v2 };
+                v1Linha += `${montado.v1} |`;
+                v2Linha += `${montado.v2} |`;
+            });
+
+            if (v1Linha) {
+                blocos.push({ v1: v1Linha.trim(), v2: v2Linha.trim() });
+            }
+        });
+
+        if (temBarraFinal && blocos.length > 0) {
+            const ultimo = blocos[blocos.length - 1];
+            ultimo.v1 = ultimo.v1.replace(/\|$/, '|]');
+            ultimo.v2 = ultimo.v2.replace(/\|$/, '|]');
+        }
+
+        const blocosVozes = blocos
+            .map(b => `V:1\n${b.v1}\nV:2 bass\n${b.v2}`)
+            .join('\n');
+
+        const unit = ritmoPadrao.unit === '1/8' ? '1/8' : '1/4';
+        const tempoLinha = unit === '1/8' ? 'L:1/8\nQ:1/8=180' : 'L:1/4\nQ:1/4=90';
+
+        const abc = `X:1\n` +
+            `%%score 1|2\n` +
+            (nomeMusica ? `T:${nomeMusica}\n` : '') +
+            `M:${ritmoPadrao.meter}\n${tempoLinha}\nK:C\n${blocosVozes}`;
+
+        document.getElementById('abc-editor').value = abc;
+        modoManual = false;
+
+        if (typeof ABCJS !== 'undefined') renderizarManual();
+        else setTimeout(renderizarManual, 500);
+    }
+
+    /* ============================================================
+       Transposição
+       ============================================================ */
+    const NOTAS_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+    const NOTAS_FLAT  = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+    const MAPA_NOTAS = {
+        'C': 0, 'B#': 0, 'C#': 1, 'Db': 1, 'D': 2, 'D#': 3, 'Eb': 3,
+        'E': 4, 'Fb': 4, 'F': 5, 'E#': 5, 'F#': 6, 'Gb': 6, 'G': 7,
+        'G#': 8, 'Ab': 8, 'A': 9, 'A#': 10, 'Bb': 10, 'B': 11, 'Cb': 11
+    };
+
+    function transporNota(nota, semitons, usarBemol = false) {
+        const idx = MAPA_NOTAS[nota];
+        if (idx === undefined) return nota;
+        const novoIdx = ((idx + semitons) % 12 + 12) % 12;
+        return usarBemol ? NOTAS_FLAT[novoIdx] : NOTAS_SHARP[novoIdx];
+    }
+
+    function transporCifra(cifra, semitons) {
+        if (!cifra || !semitons) return cifra;
+        const preferirBemol = semitons < 0 || /(?:^|\/)[A-G]b/.test(cifra);
+        return cifra.split('/').map(parte => {
+            const m = parte.match(/^([A-G](?:#|b)?)(.*)$/);
+            if (!m) return parte;
+            return transporNota(m[1], semitons, preferirBemol) + m[2];
+        }).join('/');
+    }
+
+    function transporTextoCifras(texto, semitons) {
+        if (!texto || !semitons) return texto;
+        return texto.split(/(\[[^\]]*\]|[\s,|\n]+)/).map(parte => {
+            if (!parte || /^\[[^\]]*\]$/.test(parte) || /^[\s,|\n]+$/.test(parte)) return parte;
+            if (/^[A-G](?:#|b)?(?:m|maj|min|dim|aug|sus|add)?(?:[0-9]{1,2})?(?:°|\+|#5|b5|#9|b9|sus2|sus4)*(?:\/[A-G](?:#|b)?)?$/.test(parte)) {
+                return transporCifra(parte, semitons);
+            }
+            return parte;
+        }).join('');
+    }
+
+    function transporCifras(delta) {
+        const input = document.getElementById('transpose-semitones');
+        const cifrasEl = document.getElementById('cifras');
+        if (!cifrasEl) return;
+
+        cifrasEl.value = transporTextoCifras(cifrasEl.value, delta);
+        transposeOffset += delta;
+        if (input) input.value = transposeOffset;
+
+        modoManual = false;
+        gerarABC();
+    }
+
+    function aplicarTransposeInput() {
+        const input = document.getElementById('transpose-semitones');
+        if (!input) return;
+        const novoValor = parseInt(input.value, 10) || 0;
+        const delta = novoValor - transposeOffset;
+        if (delta !== 0) transporCifras(delta);
+    }
+
+    function resetTranspose() {
+        const input = document.getElementById('transpose-semitones');
+        transposeOffset = 0;
+        if (input) input.value = 0;
+    }
+
+    /* ============================================================
+       Renderização & Áudio
+       ============================================================ */
+    function renderizarManual() {
+        const abc = document.getElementById('abc-editor').value;
+        document.getElementById('paper').innerHTML = '';
+        if (abc && abc.trim() !== '' && typeof ABCJS !== 'undefined') {
+            try {
+                ABCJS.renderAbc('paper', abc, { responsive: 'resize', staffwidth: 600 });
+            } catch (e) {
+                console.error('Erro ao renderizar:', e);
+                document.getElementById('paper').innerHTML = `<div style="color:#666; text-align:center; padding:50px;">Erro ao renderizar partitura.</div>`;
+            }
+        } else {
+            document.getElementById('paper').innerHTML = `<div style="color:#666; text-align:center; padding:50px;">Digite cifras ou código ABC para ver a partitura aqui.</div>`;
+        }
+        if (isFullscreen) renderFullscreen();
+    }
+
+    function renderFullscreen() {
+        if (!isFullscreen) return;
+        const abc = document.getElementById('abc-editor').value;
+        const fullscreenPaper = document.getElementById('fullscreen-paper');
+        fullscreenPaper.innerHTML = '';
+        if (abc && abc.trim() !== '' && typeof ABCJS !== 'undefined') {
+            try { ABCJS.renderAbc('fullscreen-paper', abc, { responsive: 'resize', scale: 1.2, staffwidth: 800 }); }
+            catch (e) { console.error('Erro ao renderizar fullscreen:', e); }
+        }
+        setTimeout(aplicarZoom, 100);
+        document.getElementById('fullscreen-title').textContent = document.getElementById('song-name').value || 'Partitura';
+    }
+
+    function mudarZoom(delta) { zoomAtual = Math.max(0.5, Math.min(3.0, zoomAtual + delta)); aplicarZoom(); }
+    function resetZoom() { zoomAtual = 1; aplicarZoom(); }
+    function aplicarZoom() {
+        const paper = document.getElementById('fullscreen-paper');
+        if (paper) {
+            paper.style.transform = `scale(${zoomAtual})`;
+            document.getElementById('fullscreen-zoom-value').textContent = Math.round(zoomAtual * 100) + '%';
+        }
+    }
+
+    function enterFullscreen() {
+        isFullscreen = true;
+        document.querySelector('.container').style.display = 'none';
+        const fs = document.getElementById('fullscreen-container');
+        fs.classList.add('active'); fs.style.display = 'flex';
+        const btn = document.getElementById('fullscreen-play-btn');
+        btn.textContent = '▶'; btn.classList.remove('playing'); isPlayingFullscreen = false;
+        zoomAtual = 1; document.getElementById('fullscreen-zoom-value').textContent = '100%';
+        renderFullscreen();
+        document.body.style.overflow = 'hidden';
+    }
+
+    function sairTelaCheia() {
+        if (isPlayingFullscreen && fullscreenSynth) tocarFullscreen();
+        isFullscreen = false;
+        document.querySelector('.container').style.display = 'block';
+        const fs = document.getElementById('fullscreen-container');
+        fs.classList.remove('active'); fs.style.display = 'none';
+        document.body.style.overflow = 'auto';
+        setTimeout(renderizarManual, 50);
+    }
+
+    async function parar() {
+        if (synth) { try { await synth.stop(); } catch (e) {} synth = null; }
+        isPlaying = false;
+        document.getElementById('btn-play').innerText = '▶ TOCAR';
+    }
+
+    async function tocar() {
+        const btn = document.getElementById('btn-play');
+        if (btn.innerText === '⏹ PARAR') { await parar(); return; }
+        btn.innerText = '⌛...';
+        const abc = document.getElementById('abc-editor').value;
+        try {
+            const visualObj = ABCJS.renderAbc(document.createElement('div'), abc)[0];
+            synth = new ABCJS.synth.CreateSynth();
+            const soundFontUrl = navigator.onLine
+                ? 'https://paulrosen.github.io/midi-js-soundfonts/FluidR3_GM/'
+                : 'samples/guitar/';
+            try {
+                await synth.init({ visualObj, options: { soundFontUrl, program: 0, chordsOff: true } });
+                await synth.prime(); await synth.start();
+                btn.innerText = '⏹ PARAR'; isPlaying = true;
+            } catch (e) {
+                await synth.init({ visualObj });
+                await synth.prime(); await synth.start();
+                btn.innerText = '⏹ PARAR'; isPlaying = true;
+            }
+        } catch (e) {
+            console.error(e);
+            showMessage('Erro ao reproduzir.', 'error');
+            btn.innerText = '▶ TOCAR';
+        }
+    }
+
+    async function tocarFullscreen() {
+        const btn = document.getElementById('fullscreen-play-btn');
+        if (isPlayingFullscreen && fullscreenSynth) {
+            try { await fullscreenSynth.stop(); } catch (e) {}
+            fullscreenSynth = null; isPlayingFullscreen = false;
+            btn.textContent = '▶'; btn.classList.remove('playing');
+            return;
+        }
+        const abc = document.getElementById('abc-editor').value;
+        if (!abc || abc.trim() === '') { showMessage('Não há música para tocar.', 'error'); return; }
+        btn.textContent = '⌛';
+        try {
+            const visualObj = ABCJS.renderAbc(document.createElement('div'), abc)[0];
+            fullscreenSynth = new ABCJS.synth.CreateSynth();
+            const soundFontUrl = navigator.onLine
+                ? 'https://paulrosen.github.io/midi-js-soundfonts/FluidR3_GM/'
+                : 'samples/guitar/';
+            try {
+                await fullscreenSynth.init({ visualObj, options: { soundFontUrl, program: 0, chordsOff: true } });
+                await fullscreenSynth.prime(); await fullscreenSynth.start();
+                isPlayingFullscreen = true;
+                btn.textContent = '⏹'; btn.classList.add('playing');
+            } catch (e) {
+                await fullscreenSynth.init({ visualObj });
+                await fullscreenSynth.prime(); await fullscreenSynth.start();
+                isPlayingFullscreen = true;
+                btn.textContent = '⏹'; btn.classList.add('playing');
+            }
+        } catch (e) {
+            console.error(e);
+            showMessage('Erro ao reproduzir.', 'error');
+            isPlayingFullscreen = false;
+            btn.textContent = '▶'; btn.classList.remove('playing');
+            fullscreenSynth = null;
+        }
+    }
+
+    /* ============================================================
+       CRUD, Busca e Backup
+       ============================================================ */
+    async function atualizarContadores() {
+        try {
+            const songs = await dbGetAll();
+            document.getElementById('total-songs').textContent = songs.length;
+            const last = songs.length
+                ? songs.reduce((a, b) => (a.dataAtualizacao > b.dataAtualizacao ? a : b)).dataAtualizacao
+                : '-';
+            document.getElementById('last-update').textContent = last || '-';
+        } catch (e) { console.warn('Erro ao atualizar contadores:', e); }
+    }
+
+    async function saveCurrentSong() {
+        const songData = {
+            nome: document.getElementById('song-name').value.trim(),
+            cifras: document.getElementById('cifras').value.trim(),
+            ritmoId: document.getElementById('rhythm-select').value,
+            abc: document.getElementById('abc-editor').value.trim(),
+            dataCriacao: new Date().toLocaleString(),
+            dataAtualizacao: new Date().toLocaleString()
+        };
+        if (!songData.nome) { showMessage('Digite um nome para a música.', 'error'); return; }
+        if (!songData.cifras && !songData.abc) { showMessage('Digite cifras ou código ABC.', 'error'); return; }
+        try {
+            const id = await dbAdd(songData);
+            songData.id = id; selectedSong = songData;
+            showMessage(`✅ Música "${songData.nome}" salva (ID ${id})`, 'success');
+            await atualizarContadores();
+            document.getElementById('btn-update').disabled = false;
+            document.getElementById('btn-delete').disabled = false;
+            if (document.getElementById('search-results').style.display === 'block') {
+                const q = document.getElementById('search-query').value;
+                if (q) await searchSongs(); else await showAllSongs();
+            }
+        } catch (e) { showMessage('❌ Erro ao salvar: ' + e.message, 'error'); }
+    }
+
+    async function updateCurrentSong() {
+        if (!selectedSong) return;
+        const songData = {
+            ...selectedSong,
+            nome: document.getElementById('song-name').value.trim(),
+            cifras: document.getElementById('cifras').value.trim(),
+            ritmoId: document.getElementById('rhythm-select').value,
+            abc: document.getElementById('abc-editor').value.trim(),
+            dataAtualizacao: new Date().toLocaleString()
+        };
+        try {
+            await dbPut(songData);
+            selectedSong = songData;
+            showMessage('✅ Música atualizada', 'success');
+            await atualizarContadores();
+            const q = document.getElementById('search-query').value;
+            if (q) await searchSongs(); else await showAllSongs();
+        } catch (e) { showMessage('❌ Erro ao atualizar: ' + e.message, 'error'); }
+    }
+
+    function showDeleteConfirm() {
+        if (!selectedSong) return;
+        document.getElementById('delete-song-name').textContent = selectedSong.nome;
+        document.getElementById('delete-modal').style.display = 'block';
+    }
+
+    async function confirmDelete() {
+        closeModal();
+        if (!selectedSong) return;
+        try {
+            await dbDelete(selectedSong.id);
+            showMessage('✅ Música deletada', 'success');
+            clearSelection();
+            await atualizarContadores();
+            const q = document.getElementById('search-query').value;
+            if (q) await searchSongs(); else await showAllSongs();
+        } catch (e) { showMessage('❌ Erro ao deletar: ' + e.message, 'error'); }
+    }
+
+    function closeModal() { document.getElementById('delete-modal').style.display = 'none'; }
+
+    function clearSelection() {
+        selectedSong = null;
+        document.getElementById('song-name').value = 'Nova Música';
+        document.getElementById('cifras').value = '';
+        document.getElementById('abc-editor').value = '';
+        document.getElementById('btn-update').disabled = true;
+        document.getElementById('btn-delete').disabled = true;
+        document.querySelectorAll('.song-item').forEach(i => i.classList.remove('selected'));
+        modoManual = false;
+        gerarABC();
+    }
+
+    async function searchSongs() {
+        const query = (document.getElementById('search-query').value || '').toLowerCase();
+        try {
+            const songs = await dbGetAll();
+            const results = songs.filter(s =>
+                query === '' ||
+                (s.nome && s.nome.toLowerCase().includes(query)) ||
+                (s.cifras && s.cifras.toLowerCase().includes(query)) ||
+                (s.abc && s.abc.toLowerCase().includes(query))
+            );
+            displayResults(results);
+        } catch (e) { showMessage('Erro na busca: ' + e.message, 'error'); }
+    }
+
+    async function showAllSongs() {
+        document.getElementById('search-query').value = '';
+        await searchSongs();
+    }
+
+    function displayResults(results) {
+        const resultsList = document.getElementById('results-list');
+        resultsList.innerHTML = '';
+        if (results.length === 0) {
+            resultsList.innerHTML = '<div class="song-item" style="text-align:center; color:#666; font-style:italic;">Nenhuma música encontrada</div>';
+        } else {
+            results.forEach(song => {
+                const div = document.createElement('div');
+                div.className = 'song-item';
+                div.innerHTML = `<strong>${song.nome || 'Sem nome'}</strong><div class="song-info">${song.id ? `ID: ${song.id} | ` : ''}${song.dataAtualizacao || song.dataCriacao || ''}</div>`;
+                div.onclick = () => selectSong(song, div);
+                resultsList.appendChild(div);
+            });
+        }
+        document.getElementById('search-results').style.display = 'block';
+    }
+
+    function selectSong(song, element) {
+        document.querySelectorAll('.song-item').forEach(i => i.classList.remove('selected'));
+        if (element) element.classList.add('selected');
+        selectedSong = song;
+        document.getElementById('song-name').value = song.nome || '';
+        document.getElementById('cifras').value = song.cifras || '';
+        if (song.ritmoId && document.getElementById('rhythm-select').querySelector(`option[value="${song.ritmoId}"]`)) {
+            document.getElementById('rhythm-select').value = song.ritmoId;
+        }
+        document.getElementById('abc-editor').value = song.abc || '';
+        document.getElementById('btn-update').disabled = false;
+        document.getElementById('btn-delete').disabled = false;
+        modoManual = !!song.abc;
+        renderizarManual();
+        showMessage(`Música "${song.nome || 'Sem nome'}" selecionada`, 'info');
+    }
+
+    function clearSearch() {
+        document.getElementById('search-query').value = '';
+        document.getElementById('search-results').style.display = 'none';
+        document.getElementById('results-list').innerHTML = '';
+        clearSelection();
+        showMessage('Busca limpa', 'info');
+    }
+
+    async function exportBackup() {
+        try {
+            const songs = await dbGetAll();
+            const blob = new Blob([JSON.stringify(songs, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = `backup-musicas-${new Date().toISOString().slice(0,10)}.json`; a.click();
+            URL.revokeObjectURL(url);
+            showMessage(`⬇️ Backup exportado (${songs.length} músicas)`, 'success');
+        } catch (e) { showMessage('Erro ao exportar: ' + e.message, 'error'); }
+    }
+
+    async function importBackup(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+        try {
+            const text = await file.text();
+            const songs = JSON.parse(text);
+            if (!Array.isArray(songs)) throw new Error('Formato inválido');
+            let added = 0;
+            for (const s of songs) {
+                const { id, ...rest } = s;
+                if (rest.nome) { await dbAdd(rest); added++; }
+            }
+            showMessage(`⬆️ ${added} música(s) importada(s)!`, 'success');
+            await atualizarContadores();
+            await showAllSongs();
+        } catch (e) { showMessage('Erro ao importar: ' + e.message, 'error'); }
+        finally { event.target.value = ''; }
+    }
+
+    async function wipeAll() {
+        if (!confirm('⚠️ Isso apagará TODAS as músicas do banco local. Tem certeza?')) return;
+        try {
+            await dbClear();
+            showMessage('✅ Banco local apagado', 'success');
+            await atualizarContadores();
+            clearSearch();
+        } catch (e) { showMessage('Erro ao apagar: ' + e.message, 'error'); }
+    }
+
+    function showMessage(message, type) {
+        const statusDiv = document.getElementById('status-message');
+        statusDiv.textContent = message;
+        statusDiv.className = `status-message ${type}`;
+        if (type !== 'error') {
+            setTimeout(() => { statusDiv.textContent = ''; statusDiv.className = 'status-message'; }, 5000);
+        }
+    }
+</script>
+</body>
+</html>
