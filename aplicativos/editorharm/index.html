@@ -301,10 +301,7 @@
         </div>
       <div>
     <label for="level-select">Nível de Acordes:</label>
-    <select id="level-select" onchange="trocarNivelAcordes(this.value)">
-        <option value="1" selected>Nível 1 (acordes.js)</option>
-        <option value="2">Nível 2 (acordes2.js — 3 MD + 1 ME)</option>
-    </select>
+    <select id="level-select" onchange="trocarNivelAcordes(this.value)"></select>
     <small id="level-db-status" style="display:block; margin-top:4px; color:#666;"></small>
 </div>
         <div>
@@ -696,8 +693,109 @@ async function trocarNivelAcordes(novoNivel) {
         const qtd = Object.keys(obterBancoAcordesAtivo()).length;
         if (statusEl) statusEl.textContent = `📚 acordes.js (${qtd} acordes)`;
     }
+/* ============================================================
+   REGISTRO CENTRAL DE NÍVEIS (Adicione novos níveis só aqui!)
+   ============================================================ */
+const NIVEIS_ACORDES = [
+    { id: 1, label: 'Nível 1 — Básico (acordes.js)',           arquivo: 'acordes.js',  globalKey: 'ACORDES_DB' },
+    { id: 2, label: 'Nível 2 — 3 MD + Fundamental ME',         arquivo: 'acordes2.js', globalKey: 'ACORDES_DB_N2' },
+    { id: 3, label: 'Nível 3 — Inversões (acordes3.js)',       arquivo: 'acordes3.js', globalKey: 'ACORDES_DB_N3' },
+    { id: 4, label: 'Nível 4 — Tétrades (acordes4.js)',        arquivo: 'acordes4.js', globalKey: 'ACORDES_DB_N4' }
+];
 
-    if (typeof atualizarStatusAcordes === 'function') atualizarStatusAcordes();
+let nivelAcordeAtual = 1;
+const scriptsNivelCarregados = new Set();
+
+function preencherSelectNiveis() {
+    const select = document.getElementById('level-select');
+    if (!select) return;
+
+    select.innerHTML = '';
+    NIVEIS_ACORDES.forEach(cfg => {
+        const opt = document.createElement('option');
+        opt.value = String(cfg.id);
+        opt.textContent = cfg.label;
+        select.appendChild(opt);
+    });
+    select.value = String(nivelAcordeAtual);
+}
+
+function getConfigNivel(id) {
+    return NIVEIS_ACORDES.find(n => n.id === Number(id)) || NIVEIS_ACORDES[0];
+}
+
+function extrairFundamentalABC(cifra, acordeObj) {
+    if (acordeObj && acordeObj.baixo) return acordeObj.baixo;
+    if (acordeObj && acordeObj.v2) {
+        const limpo = String(acordeObj.v2).replace(/[\[\]]/g, '').trim().split(/\s+/)[0];
+        if (limpo) return limpo;
+    }
+    const m = String(cifra || '').match(/^([A-G](?:#|b)?)/);
+    return m ? m[1] : 'C';
+}
+
+function obterBancoAcordesAtivo() {
+    const baseN1 = window.ACORDES_DB || {};
+    if (nivelAcordeAtual === 1) return baseN1;
+
+    const cfg = getConfigNivel(nivelAcordeAtual);
+    const dbNivel = window[cfg.globalKey] || null;
+    const fonte = dbNivel || baseN1;
+    const resolvido = {};
+
+    Object.keys({ ...baseN1, ...fonte }).forEach(cifra => {
+        const item = fonte[cifra] || {};
+        const fallback = baseN1[cifra] || {};
+        const v1 = item.v1 || fallback.v1 || 'z';
+        const v2 = item.v2 || extrairFundamentalABC(cifra, item.v2 ? item : fallback);
+        resolvido[cifra] = { ...fallback, ...item, v1, v2 };
+    });
+
+    return resolvido;
+}
+
+function carregarScriptNivel(src) {
+    return new Promise((resolve, reject) => {
+        if (scriptsNivelCarregados.has(src)) return resolve(true);
+
+        const script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.onload = () => {
+            scriptsNivelCarregados.add(src);
+            resolve(true);
+        };
+        script.onerror = () => reject(new Error(`Arquivo não encontrado: ${src}`));
+        document.head.appendChild(script);
+    });
+}
+
+async function trocarNivelAcordes(novoNivel) {
+    const cfg = getConfigNivel(novoNivel);
+    const statusEl = document.getElementById('level-db-status');
+    const chordsStatusEl = document.getElementById('chords-db-status');
+
+    nivelAcordeAtual = cfg.id;
+
+    if (cfg.id > 1) {
+        try {
+            await carregarScriptNivel(cfg.arquivo);
+            const qtd = Object.keys(window[cfg.globalKey] || {}).length;
+            if (statusEl) statusEl.textContent = `✅ ${cfg.arquivo} carregado (${qtd} acordes)`;
+        } catch (e) {
+            const qtd = Object.keys(window.ACORDES_DB || {}).length;
+            if (statusEl) statusEl.textContent = `⚠️ ${cfg.arquivo} ausente — fallback no Nível 1 (${qtd})`;
+        }
+    } else {
+        const qtd = Object.keys(window.ACORDES_DB || {}).length;
+        if (statusEl) statusEl.textContent = `📚 ${cfg.arquivo} (${qtd} acordes)`;
+    }
+
+    if (chordsStatusEl) {
+        const totalAtivo = Object.keys(obterBancoAcordesAtivo()).length;
+        chordsStatusEl.textContent = `📚 ${totalAtivo} acordes (${cfg.arquivo})`;
+    }
+
     if (!modoManual && typeof gerarABC === 'function') gerarABC();
 }
     /* ============================================================
@@ -790,26 +888,61 @@ async function trocarNivelAcordes(novoNivel) {
     }
 
 window.onload = async () => {
+        let inicializando = true;
+
+        preencherSelectNiveis();
         preencherSelectRitmos();
         initSplitterAndFloatingEditor();
 
-        try { await openDB(); }
-        catch (e) { console.error('Falha ao abrir IndexedDB:', e); }
+        try {
+            await openDB();
+        } catch (e) {
+            console.error('Falha ao abrir IndexedDB:', e);
+        }
 
         const selectNivel = document.getElementById('level-select');
         if (selectNivel && typeof trocarNivelAcordes === 'function') {
-            await trocarNivelAcordes(selectNivel.value);
+            await trocarNivelAcordes(selectNivel.value, { renderizar: false });
+        } else {
+            const dbAcordes = typeof obterBancoAcordesAtivo === 'function'
+                ? obterBancoAcordesAtivo()
+                : (window.ACORDES_DB || {});
+            const qtd = Object.keys(dbAcordes).length;
+            const statusEl = document.getElementById('chords-db-status');
+            if (statusEl) {
+                statusEl.textContent = qtd
+                    ? `📚 ${qtd} acordes (acordes.js)`
+                    : '⚠️ acordes.js não encontrado';
+            }
         }
 
         await atualizarContadores();
 
+        const renderizarInicial = () => {
+            if (typeof ABCJS !== 'undefined') {
+                if (typeof gerarABC === 'function') gerarABC();
+                else if (typeof renderizarManual === 'function') renderizarManual();
+            }
+        };
+
         setTimeout(() => {
-            if (typeof ABCJS !== 'undefined') gerarABC();
-            else setTimeout(() => { if (typeof ABCJS !== 'undefined') gerarABC(); }, 500);
+            renderizarInicial();
+            if (typeof ABCJS === 'undefined') {
+                setTimeout(renderizarInicial, 500);
+            }
+            inicializando = false;
         }, 100);
 
-        document.addEventListener('keydown', e => { if (e.key === 'Escape' && isFullscreen) sairTelaCheia(); });
-        document.getElementById('abc-editor').addEventListener('input', () => { modoManual = true; });
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape' && isFullscreen) sairTelaCheia();
+        });
+
+        const abcEditor = document.getElementById('abc-editor');
+        if (abcEditor) {
+            abcEditor.addEventListener('input', () => {
+                if (!inicializando) modoManual = true;
+            });
+        }
     };
   
     function atualizarNomeMusicaABC() {
