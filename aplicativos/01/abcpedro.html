@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ABC — Separar Notas e Padronizar em 0</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 14px; background: #111827; color: #f3f4f6; }
+    .wrap { max-width: 1120px; margin: 0 auto; display: grid; gap: 12px; }
+    h1 { margin: 0; font-size: 1.15rem; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #1f2937; padding: 10px; border-radius: 8px; }
+    label { display: inline-flex; gap: 6px; align-items: center; font-size: 0.88rem; cursor: pointer; padding: 2px 6px; }
+    input[type="text"] { background: #030712; color: #f3f4f6; border: 1px solid #4b5563; border-radius: 6px; padding: 7px 10px; min-width: 210px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88rem; }
+    input[type="file"] { font-size: 0.85rem; color: #d1d5db; max-width: 260px; }
+    button { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; font-weight: 600; cursor: pointer; }
+    button.sec { background: #374151; }
+    button:hover { filter: brightness(1.08); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    textarea { width: 100%; min-height: 340px; background: #030712; color: #e5e7eb; border: 1px solid #374151; border-radius: 8px; padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92rem; line-height: 1.45; resize: vertical; }
+    textarea.dragover { border-color: #60a5fa; box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.35); }
+    .col-title { font-size: 0.82rem; color: #9ca3af; margin-bottom: 4px; }
+    .status { font-size: 0.85rem; color: #93c5fd; margin-left: auto; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>ABC — Separar Notas e Colocar 0 nas Durações</h1>
+
+    <div class="bar">
+      <label><input type="checkbox" id="optSplitNotes" checked /> Separar notas juntas (CD → C0 D0)</label>
+      <label><input type="checkbox" id="optSplitSlash" checked /> Separar por / (C/E/ → C0 E0)</label>
+      <label><input type="checkbox" id="optAnglesToSpace" checked /> Trocar &lt; e &gt; por espaço (a&lt;f → a0 f0)</label>
+      <label><input type="checkbox" id="optAlsoPlain" checked /> Colocar 0 em notas sem duração</label>
+      <label><input type="checkbox" id="optHeaders" checked /> Preservar cabeçalhos ABC</label>
+      <label><input type="checkbox" id="optChords" checked /> Preservar cifras "Am"</label>
+    </div>
+
+    <div class="bar">
+      <label for="fileInput">Subir arquivo:</label>
+      <input type="file" id="fileInput" accept=".abc,.txt,text/plain" />
+      <label for="fileNameInput">Nome do arquivo:</label>
+      <input type="text" id="fileNameInput" value="abc-separado-0" placeholder="ex.: 24108-separado" />
+      <span class="status" id="status">Pronto</span>
+    </div>
+
+    <div class="bar">
+      <button id="btnProcess" type="button">Processar</button>
+      <button id="btnCopy" class="sec" type="button">Copiar saída</button>
+      <button id="btnDownload" class="sec" type="button">Baixar .abc</button>
+      <button id="btnClear" class="sec" type="button">Limpar</button>
+    </div>
+
+    <div class="grid">
+      <div>
+        <div class="col-title">Entrada ABC (cole ou arraste um arquivo .abc / .txt)</div>
+        <textarea id="inputAbc" spellcheck="false">X:1
+T:Exemplo
+M:4/4
+L:1/4
+K:C
+CD C/E/ a&lt;f d&gt;e | C0 D0 E0 F0 | ^C0 _D'0 =E,0 z0 |</textarea>
+      </div>
+      <div>
+        <div class="col-title">Saída separada com 0</div>
+        <textarea id="outputAbc" spellcheck="false" readonly></textarea>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    function isHeaderLine(line) {
+      return /^[A-Za-z]:/.test(line.trim());
+    }
+
+    function sanitizeFileName(raw) {
+      const cleaned = (raw || "abc-separado-0")
+        .trim()
+        .replace(/[\\/:*?"<>|]+/g, "_")
+        .replace(/\.(abc|txt)$/i, "");
+      return `${cleaned || "abc-separado-0"}.abc`;
+    }
+
+    function transformSegment(segment, opts) {
+      const chords = [];
+      let text = segment;
+
+      if (opts.preserveChords) {
+        text = text.replace(/"[^"]*"/g, (m) => {
+          const idx = chords.push(m) - 1;
+          return `@@CHORD${idx}@@`;
+        });
+      }
+
+      if (opts.anglesToSpace) {
+        text = text.replace(/[<>]+/g, " ");
+      }
+
+      if (opts.splitSlash) {
+        // Remove barras usadas como separador entre notas ou no fim (ex.: C/E/ -> C E )
+        text = text.replace(/(?<=[A-Ga-gzZ0-9,'])\/(?=(?:[A-Ga-gzZ^_=]|$|\s|\|))/g, " ");
+      }
+
+      // Extrai notas/pausas ABC individuais (com acidentes, oitavas e durações opcionais)
+      const notes = [];
+      text = text.replace(
+        /(\^\^|__|[\^_=])?([A-Ga-gzZ])([,']*)([0-9]+(?:\/[0-9]*)?|\/[0-9]+)?/g,
+        (full, acc, note, oct, dur) => {
+          const prefix = `${acc || ""}${note}${oct || ""}`;
+          const finalNote = dur || opts.alsoPlain ? `${prefix}0` : full;
+          const idx = notes.push(finalNote) - 1;
+          return `@@NOTE${idx}@@`;
+        }
+      );
+
+      if (opts.splitNotes) {
+        // Separa marcadores de notas consecutivos mesmo sem espaço (ex.: @@NOTE0@@@@NOTE1@@ -> @@NOTE0@@ @@NOTE1@@)
+        text = text.replace(/@@NOTE(\d+)@@(?=@@NOTE\d+@@)/g, "@@NOTE$1@@ ");
+      }
+
+      text = text.replace(/@@NOTE(\d+)@@/g, (_, i) => notes[Number(i)]);
+
+      // Limpa barras residuais soltas e excesso de espaços
+      text = text.replace(/\s+\|\s*/g, " | ").replace(/[ \t]{2,}/g, " ");
+
+      if (opts.preserveChords) {
+        text = text.replace(/@@CHORD(\d+)@@/g, (_, i) => chords[Number(i)]);
+      }
+
+      return text;
+    }
+
+    function processAbc() {
+      const opts = {
+        splitNotes: $("optSplitNotes").checked,
+        splitSlash: $("optSplitSlash").checked,
+        anglesToSpace: $("optAnglesToSpace").checked,
+        alsoPlain: $("optAlsoPlain").checked,
+        preserveHeaders: $("optHeaders").checked,
+        preserveChords: $("optChords").checked,
+      };
+
+      const lines = $("inputAbc").value.split(/\r?\n/);
+      let changedLines = 0;
+
+      const out = lines.map((line) => {
+        if (!line.trim()) return line;
+        if (opts.preserveHeaders && isHeaderLine(line)) return line;
+
+        const commentMatch = line.match(/(^|[^\\])(%.*)$/);
+        let result;
+        if (commentMatch) {
+          const idx = commentMatch.index + commentMatch[1].length;
+          result = transformSegment(line.slice(0, idx), opts) + line.slice(idx);
+        } else {
+          result = transformSegment(line, opts);
+        }
+
+        if (result !== line) changedLines++;
+        return result;
+      });
+
+      $("outputAbc").value = out.join("\n");
+      $("status").textContent = `Linhas alteradas: ${changedLines}`;
+    }
+
+    function loadFile(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        $("inputAbc").value = String(reader.result || "");
+        const baseName = file.name.replace(/\.(abc|txt)$/i, "");
+        $("fileNameInput").value = `${baseName}-0`;
+        processAbc();
+        $("status").textContent = `Carregado: ${file.name}`;
+      };
+      reader.readAsText(file, "utf-8");
+    }
+
+    async function copyOutput() {
+      const el = $("outputAbc");
+      const txt = el.value;
+      if (!txt) return;
+
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(txt);
+        } else {
+          throw new Error("fallback");
+        }
+      } catch {
+        el.removeAttribute("readonly");
+        el.select();
+        el.setSelectionRange(0, txt.length);
+        document.execCommand("copy");
+        el.setAttribute("readonly", "readonly");
+      }
+      $("status").textContent = "Saída copiada";
+    }
+
+    $("fileInput").addEventListener("change", (e) => loadFile(e.target.files[0]));
+
+    const inputArea = $("inputAbc");
+    ["dragenter", "dragover"].forEach((evt) => {
+      inputArea.addEventListener(evt, (e) => {
+        e.preventDefault();
+        inputArea.classList.add("dragover");
+      });
+    });
+    ["dragleave", "drop"].forEach((evt) => {
+      inputArea.addEventListener(evt, (e) => {
+        e.preventDefault();
+        inputArea.classList.remove("dragover");
+      });
+    });
+    inputArea.addEventListener("drop", (e) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (file) loadFile(file);
+    });
+
+    [
+      "btnProcess",
+      "optSplitNotes",
+      "optSplitSlash",
+      "optAnglesToSpace",
+      "optAlsoPlain",
+      "optHeaders",
+      "optChords",
+    ].forEach((id) => {
+      const el = $(id);
+      el.addEventListener(el.type === "button" ? "click" : "change", processAbc);
+    });
+
+    $("btnCopy").addEventListener("click", copyOutput);
+
+    $("btnDownload").addEventListener("click", () => {
+      const fileName = sanitizeFileName($("fileNameInput").value);
+      const blob = new Blob([$("outputAbc").value], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+      $("status").textContent = `Arquivo ${fileName} baixado`;
+    });
+
+    $("btnClear").addEventListener("click", () => {
+      $("inputAbc").value = "";
+      $("outputAbc").value = "";
+      $("fileInput").value = "";
+      $("status").textContent = "Limpo";
+    });
+
+    processAbc();
+  </script>
+</body>
+</html>
