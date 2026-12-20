@@ -1,181 +1,92 @@
-// leitormidi.js
+// leitormidi.js - Modo exclusivo por pasta carregada + síntese sem dependência de MP3s externos
 
-// --- Configuração inicial do Tone.js ---
 Tone.context.latencyHint = 'playback';
 
-// --- Variáveis de Estado Globais ---
-let midiData = null; // Armazena o objeto MIDI carregado
-let samplers = {}; // Armazena os samplers de áudio do Tone.js para cada faixa
-let volumeNodes = {}; // Armazena os nós de volume para controle individual de faixas
-let progressInterval = null; // Intervalo para atualização da barra de progresso
-let transpose = 0; // Valor da transposição em semitons
-let playbackRate = 1; // Velocidade de reprodução (1 = 100%)
-let isPlaying = false; // Flag para indicar se a reprodução está ativa
-let loopStartTime = 0; // Início do loop em segundos
-let loopEndTime = 0; // Fim do loop em segundos
-let midiDuration = 0; // Duração total do MIDI em segundos
-let scheduled = []; // Array para armazenar IDs de eventos agendados
+let midiData = null;
+let synths = {};
+let volumeNodes = {};
+let progressInterval = null;
+let transpose = 0;
+let playbackRate = 1;
+let isPlaying = false;
+let loopStartTime = 0;
+let loopEndTime = 0;
+let midiDuration = 0;
 
-// --- Variáveis de Fila / Modo Automático ---
-let playlist = []; // Lista de itens: { name, path?, file? }
+let playlist = []; // { name, file }
 let currentPlaylistIndex = -1;
-let autoPlayEnabled = true; // Modo automático ligado por padrão
-let repeatFolderEnabled = true; // Repetir pasta ao terminar
-let isAdvancingTrack = false; // Evita disparo duplo no fim da faixa
+let autoPlayEnabled = true;
+let repeatFolderEnabled = true;
+let isAdvancingTrack = false;
 let autoAdvanceTimeout = null;
-let currentLoadToken = 0; // Cancela carregamentos antigos se o usuário trocar rápido
-
-// --- Variáveis de Estado de Navegação e UI ---
-let currentPath = ""; // Caminho atual na estrutura de categorias
-let selectedMidiItem = null; // Referência ao item MIDI selecionado na lista
-
-// --- Mapeamento de Bateria (MIDI Channel 9) ---
-const DRUM_MAPPING = {
-    36: ["C1", "kick.wav"],
-    38: ["D1", "snare.wav"],
-    42: ["F#1", "hihat.wav"],
-    46: ["A#1", "openhat.wav"],
-    49: ["C#2", "crash.wav"]
-};
-
-function getDrumNoteName(midiNote) {
-    return DRUM_MAPPING[midiNote]?.[0] || "C1";
-}
-
-function loadDrumSampler(index) {
-    if (samplers[index]) return samplers[index];
-
-    const urls = {};
-    for (const [, [noteName, file]] of Object.entries(DRUM_MAPPING)) {
-        urls[noteName] = file;
-    }
-
-    const sampler = new Tone.Sampler({
-        urls,
-        baseUrl: "sons/bateria/",
-        release: 0.2,
-    });
-
-    const vol = new Tone.Volume(0).toDestination();
-    sampler.connect(vol);
-
-    samplers[index] = sampler;
-    volumeNodes[index] = vol;
-
-    return sampler;
-}
-
-function loadSampler(track, index) {
-    if (samplers[index]) return samplers[index];
-
-    const urls = {};
-    const uniqueNotes = new Set(track.notes.map(note => note.name));
-    uniqueNotes.forEach(noteName => {
-        const fileNameNote = noteName.replace("#", "s");
-        urls[noteName] = `${fileNameNote}.mp3`;
-    });
-
-    const trackName = track.name?.toLowerCase() || "";
-    const baseFolder = trackName.includes("guitar") ? "guitarra"
-        : (trackName.includes("bass") || trackName.includes("baixo")) ? "baixo"
-        : "piano";
-
-    const sampler = new Tone.Sampler({
-        urls,
-        baseUrl: `sons/${baseFolder}/`,
-        release: 1,
-    });
-
-    const vol = new Tone.Volume(0).toDestination();
-    sampler.connect(vol);
-
-    samplers[index] = sampler;
-    volumeNodes[index] = vol;
-
-    return sampler;
-}
-
-function getTransposedNote(note, semitones) {
-    if (semitones === 0) return note;
-
-    const noteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-    const match = note.match(/^([A-G]#?)(\d+)$/);
-    if (!match) return note;
-
-    const name = match[1];
-    let octave = parseInt(match[2], 10);
-    let index = noteNames.indexOf(name);
-    if (index === -1) return note;
-
-    index += semitones;
-    while (index < 0) {
-        index += 12;
-        octave--;
-    }
-    while (index >= 12) {
-        index -= 12;
-        octave++;
-    }
-
-    return noteNames[index] + octave;
-}
+let currentLoadToken = 0;
 
 function disposeAudioNodes() {
-    Object.values(samplers).forEach(s => {
-        try { s.dispose(); } catch (_) {}
+    Object.values(synths).forEach(node => {
+        try { node.dispose(); } catch (_) {}
     });
-    Object.values(volumeNodes).forEach(v => {
-        try { v.dispose(); } catch (_) {}
+    Object.values(volumeNodes).forEach(node => {
+        try { node.dispose(); } catch (_) {}
     });
-    samplers = {};
+    synths = {};
     volumeNodes = {};
 }
 
-function stopPlaybackState(statusText = "Parado", clearQueueTimer = true) {
-    if (clearQueueTimer && autoAdvanceTimeout) {
+function getOrCreateSynth(track, index) {
+    if (synths[index]) return synths[index];
+
+    const vol = new Tone.Volume(0).toDestination();
+    let synth;
+
+    if (track.channel === 9) {
+        // Percussão sintética simples para canal 9
+        synth = new Tone.MembraneSynth({
+            pitchDecay: 0.04,
+            octaves: 4,
+            envelope: { attack: 0.001, decay: 0.15, sustain: 0, release: 0.1 }
+        });
+    } else {
+        synth = new Tone.PolySynth(Tone.Synth, {
+            maxPolyphony: 16,
+            oscillator: { type: "triangle" },
+            envelope: { attack: 0.01, decay: 0.2, sustain: 0.35, release: 0.8 }
+        });
+    }
+
+    synth.connect(vol);
+    synths[index] = synth;
+    volumeNodes[index] = vol;
+    return synth;
+}
+
+function getTransposedNote(note, semitones) {
+    if (!semitones) return note;
+    const midi = Tone.Frequency(note).toMidi() + semitones;
+    return Tone.Frequency(midi, "midi").toNote();
+}
+
+function stopPlaybackState(statusText = "Parado", clearTimer = true) {
+    if (clearTimer && autoAdvanceTimeout) {
         clearTimeout(autoAdvanceTimeout);
         autoAdvanceTimeout = null;
     }
     Tone.Transport.stop();
     Tone.Transport.cancel();
     clearInterval(progressInterval);
-    scheduled = [];
     isPlaying = false;
     isAdvancingTrack = false;
 
-    const progressBar = document.getElementById("progress");
-    const progressIndicator = document.getElementById("progressIndicator");
-    if (progressBar) progressBar.style.width = "0%";
-    if (progressIndicator) progressIndicator.style.left = "0%";
+    const bar = document.getElementById("progress");
+    const ind = document.getElementById("progressIndicator");
+    if (bar) bar.style.width = "0%";
+    if (ind) ind.style.left = "0%";
     if (statusText) {
         document.getElementById("status").textContent = statusText;
     }
 }
 
-function restartPlayback() {
-    if (!midiData) return;
-
-    const wasPlaying = Tone.Transport.state === "started";
-    const position = Tone.Transport.seconds;
-
-    Tone.Transport.stop();
-    Tone.Transport.cancel();
-    clearInterval(progressInterval);
-    scheduled = [];
-
-    scheduleTracks();
-    Tone.Transport.seconds = Math.min(position, midiDuration / playbackRate);
-
-    if (wasPlaying) {
-        Tone.Transport.start();
-        isPlaying = true;
-        progressInterval = setInterval(updateProgressBar, 50);
-    }
-}
-
 function scheduleTracks() {
     Tone.Transport.cancel();
-    scheduled = [];
 
     const selectedTracks = Array.from(
         document.querySelectorAll('#trackList input[type="checkbox"]:checked')
@@ -185,22 +96,26 @@ function scheduleTracks() {
         const track = midiData.tracks[i];
         if (!track) continue;
 
-        const sampler = track.channel === 9 ? loadDrumSampler(i) : loadSampler(track, i);
+        const synth = getOrCreateSynth(track, i);
 
         track.notes.forEach(note => {
             const scheduledTime = note.time / playbackRate;
-            const id = Tone.Transport.schedule(time => {
-                try {
-                    const noteName = track.channel === 9
-                        ? getDrumNoteName(note.midi)
-                        : (transpose !== 0 ? getTransposedNote(note.name, transpose) : note.name);
+            const duration = Math.max(0.03, note.duration / playbackRate);
+            const velocity = Math.min(1, Math.max(0.05, note.velocity || 0.7));
 
-                    sampler.triggerAttackRelease(noteName, note.duration / playbackRate, time, note.velocity);
-                } catch (err) {
-                    console.warn("Erro ao tocar nota:", err, "Nota:", note, "Faixa:", track.name);
-                }
+            Tone.Transport.schedule(time => {
+                try {
+                    if (track.channel === 9) {
+                        const drumFreq = note.midi === 36 ? "C2" : note.midi === 38 ? "G2" : "D3";
+                        synth.triggerAttackRelease(drumFreq, Math.min(duration, 0.15), time, velocity);
+                    } else {
+                        const noteName = transpose !== 0
+                            ? getTransposedNote(note.name, transpose)
+                            : note.name;
+                        synth.triggerAttackRelease(noteName, duration, time, velocity);
+                    }
+                } catch (_) {}
             }, scheduledTime);
-            scheduled.push(id);
         });
     }
 
@@ -216,43 +131,48 @@ function scheduleTracks() {
     Tone.Transport.playbackRate = playbackRate;
 }
 
-async function waitForSamplersLoaded(timeoutMs = 2500) {
-    const loadPromise = Tone.loaded();
-    const timeoutPromise = new Promise(resolve => setTimeout(resolve, timeoutMs));
-    await Promise.race([loadPromise, timeoutPromise]);
+function restartPlayback() {
+    if (!midiData) return;
+    const wasPlaying = Tone.Transport.state === "started";
+    const pos = Tone.Transport.seconds;
+
+    Tone.Transport.stop();
+    Tone.Transport.cancel();
+    clearInterval(progressInterval);
+
+    scheduleTracks();
+    Tone.Transport.seconds = Math.min(pos, midiDuration / playbackRate);
+
+    if (wasPlaying) {
+        Tone.Transport.start();
+        isPlaying = true;
+        progressInterval = setInterval(updateProgressBar, 50);
+    }
 }
 
 async function startPlayback(fromBeginning = true) {
     if (!midiData) {
-        document.getElementById("status").textContent = "Nenhum MIDI carregado.";
-        return false;
+        document.getElementById("status").textContent = "Carregue uma pasta ou arquivo MIDI.";
+        return;
     }
 
-    try {
-        await Tone.start();
-        scheduleTracks();
-        await waitForSamplersLoaded(2000);
+    await Tone.start();
+    scheduleTracks();
 
-        if (fromBeginning) {
-            Tone.Transport.seconds = 0;
-        }
-        Tone.Transport.start();
-        isPlaying = true;
-        isAdvancingTrack = false;
-
-        const itemName = playlist[currentPlaylistIndex]?.name;
-        document.getElementById("status").textContent = itemName
-            ? `Tocando: ${itemName}`
-            : "Tocando...";
-
-        clearInterval(progressInterval);
-        progressInterval = setInterval(updateProgressBar, 50);
-        return true;
-    } catch (err) {
-        console.error("Erro ao iniciar reprodução:", err);
-        document.getElementById("status").textContent = "Erro ao iniciar reprodução.";
-        return false;
+    if (fromBeginning) {
+        Tone.Transport.seconds = 0;
     }
+    Tone.Transport.start();
+    isPlaying = true;
+    isAdvancingTrack = false;
+
+    const currentName = playlist[currentPlaylistIndex]?.name;
+    document.getElementById("status").textContent = currentName
+        ? `Tocando: ${currentName}`
+        : "Tocando...";
+
+    clearInterval(progressInterval);
+    progressInterval = setInterval(updateProgressBar, 50);
 }
 
 function updateProgressBar() {
@@ -261,18 +181,14 @@ function updateProgressBar() {
     const totalDuration = Tone.Transport.loop
         ? Tone.Transport.loopEnd
         : midiDuration / playbackRate;
-
     if (!totalDuration || totalDuration <= 0) return;
 
     const currentSeconds = Tone.Transport.seconds;
     const percent = Math.min((currentSeconds / totalDuration) * 100, 100);
 
-    const progressBar = document.getElementById("progress");
-    const progressIndicator = document.getElementById("progressIndicator");
-    progressBar.style.width = `${percent}%`;
-    progressIndicator.style.left = `${percent}%`;
+    document.getElementById("progress").style.width = `${percent}%`;
+    document.getElementById("progressIndicator").style.left = `${percent}%`;
 
-    // Fim da faixa (apenas quando Loop de trecho está desligado)
     if (!Tone.Transport.loop && currentSeconds >= totalDuration) {
         clearInterval(progressInterval);
         Tone.Transport.stop();
@@ -285,66 +201,50 @@ function updateProgressBar() {
 
         if (autoPlayEnabled && hasNext) {
             isAdvancingTrack = true;
-            document.getElementById("status").textContent = "Concluído. Carregando próxima faixa...";
+            document.getElementById("status").textContent = "Concluído. Avançando para o próximo...";
             autoAdvanceTimeout = setTimeout(() => {
-                playNextInPlaylist(true);
-            }, 600);
+                playPlaylistIndex(currentPlaylistIndex + 1, true);
+            }, 500);
         } else {
-            document.getElementById("status").textContent =
-                "Reprodução concluída. Clique em Tocar para reiniciar.";
-            progressBar.style.width = "0%";
-            progressIndicator.style.left = "0%";
+            document.getElementById("status").textContent = "Reprodução concluída.";
+            document.getElementById("progress").style.width = "0%";
+            document.getElementById("progressIndicator").style.left = "0%";
         }
     }
 }
 
 function updateLoopMarkers() {
-    const loopStartMarker = document.getElementById("loopStartMarker");
-    const loopEndMarker = document.getElementById("loopEndMarker");
-    const loopRange = document.getElementById("loopRange");
-    if (!loopStartMarker || !loopEndMarker || !loopRange) return;
-
+    const startEl = document.getElementById("loopStartMarker");
+    const endEl = document.getElementById("loopEndMarker");
+    const rangeEl = document.getElementById("loopRange");
     const loopToggle = document.getElementById("loopToggle");
     const durationEffective = midiDuration / playbackRate;
 
+    if (!startEl || !endEl || !rangeEl) return;
     if (!midiData || durationEffective === 0 || !loopToggle?.checked) {
-        loopStartMarker.style.display = "none";
-        loopEndMarker.style.display = "none";
-        loopRange.style.display = "none";
+        startEl.style.display = "none";
+        endEl.style.display = "none";
+        rangeEl.style.display = "none";
         return;
     }
 
-    loopStartMarker.style.display = "block";
-    loopEndMarker.style.display = "block";
-    loopRange.style.display = "block";
+    startEl.style.display = "block";
+    endEl.style.display = "block";
+    rangeEl.style.display = "block";
 
-    const startPercent = (loopStartTime / durationEffective) * 100;
-    const endPercent = (loopEndTime / durationEffective) * 100;
-
-    loopStartMarker.style.left = `${startPercent}%`;
-    loopEndMarker.style.left = `${endPercent}%`;
-    loopRange.style.left = `${startPercent}%`;
-    loopRange.style.width = `${Math.max(0, endPercent - startPercent)}%`;
+    const s = (loopStartTime / durationEffective) * 100;
+    const e = (loopEndTime / durationEffective) * 100;
+    startEl.style.left = `${s}%`;
+    endEl.style.left = `${e}%`;
+    rangeEl.style.left = `${s}%`;
+    rangeEl.style.width = `${Math.max(0, e - s)}%`;
 }
 
-// --- Fila e Modo Automático ---
-function collectCategoryMidisRecursive(categoryKey, visited = new Set()) {
-    const cat = midiDatabase?.[categoryKey];
-    if (!cat || visited.has(categoryKey)) return [];
-    visited.add(categoryKey);
-
-    const items = [];
-    if (Array.isArray(cat.midis)) {
-        cat.midis.forEach(m => {
-            if (m?.path) items.push({ name: m.name || m.path.split('/').pop(), path: m.path });
-        });
-    }
-    if (Array.isArray(cat.categories)) {
-        cat.categories.forEach(subKey => {
-            items.push(...collectCategoryMidisRecursive(subKey, visited));
-        });
-    }
-    return items;
+function updatePlaylistUI() {
+    const counter = document.getElementById("playlistCounter");
+    if (!counter) return;
+    const pos = playlist.length && currentPlaylistIndex >= 0 ? currentPlaylistIndex + 1 : 0;
+    counter.textContent = `Fila: ${pos}/${playlist.length}`;
 }
 
 function highlightPlaylistIndex(index) {
@@ -352,31 +252,17 @@ function highlightPlaylistIndex(index) {
     items.forEach(el => el.classList.remove('active'));
     if (items[index]) {
         items[index].classList.add('active');
-        selectedMidiItem = items[index];
         items[index].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 }
 
-function updatePlaylistUI() {
-    const counter = document.getElementById("playlistCounter");
-    if (!counter) return;
-    if (!playlist.length) {
-        counter.textContent = "Fila: 0/0";
-        return;
-    }
-    const pos = currentPlaylistIndex >= 0 ? currentPlaylistIndex + 1 : 0;
-    counter.textContent = `Fila: ${pos}/${playlist.length}`;
-}
-
-async function playPlaylistIndex(index, autoStart = false) {
+async function playPlaylistIndex(index, autoStart = true) {
     if (!playlist.length) return;
 
-    if (index < 0) {
-        index = repeatFolderEnabled ? playlist.length - 1 : 0;
-    }
+    if (index < 0) index = repeatFolderEnabled ? playlist.length - 1 : 0;
     if (index >= playlist.length) {
         if (!repeatFolderEnabled) {
-            stopPlaybackState("Fim da pasta/fila.");
+            stopPlaybackState("Fim da pasta.");
             return;
         }
         index = 0;
@@ -387,405 +273,118 @@ async function playPlaylistIndex(index, autoStart = false) {
     highlightPlaylistIndex(index);
 
     const item = playlist[index];
-    if (item.file) {
-        await loadMidiFromFileObject(item.file, autoStart);
-    } else if (item.path) {
-        await loadMidiFile(item.path, item.name, autoStart);
-    }
-}
-
-function playNextInPlaylist(autoStart = true) {
-    if (!playlist.length) return;
-    playPlaylistIndex(currentPlaylistIndex + 1, autoStart);
-}
-
-function playPrevInPlaylist(autoStart = true) {
-    if (!playlist.length) return;
-    playPlaylistIndex(currentPlaylistIndex - 1, autoStart);
-}
-
-// --- Carregamento de MIDI (URL e Arquivo Local) ---
-async function loadMidiFile(path, name = null, autoStart = false) {
     const token = ++currentLoadToken;
-    const displayName = name || path.split('/').pop() || "Arquivo MIDI";
-
-    stopPlaybackState(`Carregando ${displayName}...`, false);
+    stopPlaybackState(`Carregando ${item.name}...`, false);
     disposeAudioNodes();
 
     try {
-        const fullPath = new URL(path, window.location.href).href;
-        const response = await fetch(fullPath);
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status} - ${response.statusText}`);
-        }
-
-        const arrayBuffer = await response.arrayBuffer();
+        const arrayBuffer = await item.file.arrayBuffer();
         if (token !== currentLoadToken) return;
 
-        await processMidiFile(arrayBuffer, displayName);
+        midiData = new Midi(arrayBuffer);
+        midiDuration = midiData.duration;
+        renderTracksUI();
+
         if (autoStart && token === currentLoadToken) {
             await startPlayback(true);
         }
-    } catch (error) {
-        console.error("Falha ao carregar MIDI:", error);
-        document.getElementById("status").textContent = `Erro ao carregar ${displayName}.`;
+    } catch (err) {
+        console.error("Erro ao carregar MIDI:", err);
+        document.getElementById("status").textContent = `Erro em ${item.name}. Pulando...`;
         if (autoStart && autoPlayEnabled && playlist.length > 1) {
-            autoAdvanceTimeout = setTimeout(() => playNextInPlaylist(true), 1000);
+            autoAdvanceTimeout = setTimeout(() => playPlaylistIndex(index + 1, true), 700);
         }
     }
 }
 
-async function loadMidiFromFileObject(file, autoStart = false) {
-    const token = ++currentLoadToken;
-    stopPlaybackState(`Carregando ${file.name}...`, false);
-    disposeAudioNodes();
-
-    try {
-        const arrayBuffer = await file.arrayBuffer();
-        if (token !== currentLoadToken) return;
-
-        await processMidiFile(arrayBuffer, file.name);
-        if (autoStart && token === currentLoadToken) {
-            await startPlayback(true);
-        }
-    } catch (error) {
-        console.error("Erro ao processar arquivo local:", error);
-        document.getElementById("status").textContent = `Erro ao carregar ${file.name}.`;
-    }
-}
-
-async function handleFolderUpload(event) {
-    const files = Array.from(event.target.files || []);
-    const midiFiles = files
-        .filter(f => /\.(mid|midi)$/i.test(f.name))
-        .sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name));
-
-    if (!midiFiles.length) {
-        document.getElementById("status").textContent = "Nenhum arquivo .mid/.midi encontrado na pasta.";
-        return;
-    }
-
-    playlist = midiFiles.map(file => ({
-        name: file.webkitRelativePath || file.name,
-        file
-    }));
-    currentPlaylistIndex = 0;
-
-    const midiListContainer = document.getElementById('midiListContainer');
-    const categoryContainer = document.getElementById('categoryContainer');
-    categoryContainer.innerHTML = '';
-    midiListContainer.innerHTML = '';
-
-    playlist.forEach((item, idx) => {
-        const el = document.createElement('div');
-        el.className = 'midi-list-item';
-        el.textContent = item.name;
-        el.addEventListener('click', () => {
-            playPlaylistIndex(idx, true);
-        });
-        midiListContainer.appendChild(el);
-    });
-
-    updatePlaylistUI();
-    await playPlaylistIndex(0, autoPlayEnabled);
-}
-
-async function processMidiFile(arrayBuffer, fileName = "Arquivo MIDI") {
-    midiData = new Midi(arrayBuffer);
-    midiDuration = midiData.duration;
-
+function renderTracksUI() {
     const trackList = document.getElementById("trackList");
     trackList.innerHTML = "<h3>🎚️ Faixas:</h3>";
 
     midiData.tracks.forEach((track, i) => {
         const name = track.name || `Faixa ${i + 1}`;
-        const instrumentName = track.instrument?.name || "Desconhecido";
-        const trackDiv = document.createElement('div');
-        trackDiv.className = 'track-control';
-        trackDiv.innerHTML = `
-            <div class="track-name-section">
-                <label>
-                    <input type="checkbox" data-track="${i}" checked>
-                    <strong>${name}</strong> (${instrumentName})
-                </label>
-            </div>
-            <div class="track-volume-section">
-                <label>
-                    Volume: <span id="volLabel${i}">0</span> dB
-                    <input type="range" data-volume-track="${i}" min="-60" max="6" value="0">
-                </label>
-            </div>
+        const inst = track.instrument?.name || "Synth";
+        const div = document.createElement('div');
+        div.className = 'track-control';
+        div.innerHTML = `
+            <label>
+                <input type="checkbox" data-track="${i}" checked>
+                <strong>${name}</strong> (${inst})
+            </label>
+            <label>
+                Volume: <span id="volLabel${i}">0</span> dB
+                <input type="range" data-volume-track="${i}" min="-60" max="6" value="0">
+            </label>
         `;
-        trackList.appendChild(trackDiv);
+        trackList.appendChild(div);
     });
 
     trackList.querySelectorAll('input[type="checkbox"]').forEach(cb => {
         cb.addEventListener("change", restartPlayback);
     });
 
-    const loopStartSlider = document.getElementById("loopStartSlider");
-    const loopEndSlider = document.getElementById("loopEndSlider");
     const durationEffective = midiDuration / playbackRate;
-
-    loopStartSlider.max = durationEffective;
-    loopEndSlider.max = durationEffective;
-    loopEndSlider.value = durationEffective;
-
+    const startSlider = document.getElementById("loopStartSlider");
+    const endSlider = document.getElementById("loopEndSlider");
+    startSlider.max = durationEffective;
+    endSlider.max = durationEffective;
+    endSlider.value = durationEffective;
     loopStartTime = 0;
     loopEndTime = durationEffective;
-    document.getElementById("loopStartValue").textContent = loopStartTime.toFixed(2);
-    document.getElementById("loopEndValue").textContent = loopEndTime.toFixed(2);
-
+    document.getElementById("loopStartValue").textContent = "0.00";
+    document.getElementById("loopEndValue").textContent = durationEffective.toFixed(2);
     updateLoopMarkers();
-    document.getElementById("status").textContent = `${fileName} carregado com sucesso!`;
 }
 
-// --- Navegação e Compositores ---
-function getCurrentCategory(path) {
-    if (!path) return midiDatabase[""];
-    const parts = path.split('/').filter(Boolean);
-    let current = midiDatabase[""];
+function renderPlaylistList() {
+    const container = document.getElementById("midiListContainer");
+    container.innerHTML = "";
+    playlist.forEach((item, idx) => {
+        const el = document.createElement("div");
+        el.className = "midi-list-item";
+        el.textContent = item.name;
+        el.addEventListener("click", () => playPlaylistIndex(idx, true));
+        container.appendChild(el);
+    });
+}
 
-    for (const part of parts) {
-        if (current?.categories?.includes(part) && midiDatabase[part]) {
-            current = midiDatabase[part];
-        } else {
-            return midiDatabase[""];
+document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("midiFolder")?.addEventListener("change", async e => {
+        const files = Array.from(e.target.files || [])
+            .filter(f => /\.(mid|midi)$/i.test(f.name))
+            .sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name));
+
+        if (!files.length) {
+            document.getElementById("status").textContent = "Nenhum .mid/.midi encontrado na pasta.";
+            return;
         }
-    }
-    return current;
-}
 
-function renderMidiListItems(items) {
-    const midiListContainer = document.getElementById('midiListContainer');
-    midiListContainer.innerHTML = '';
-
-    playlist = items.map(m => ({ name: m.name, path: m.path }));
-    currentPlaylistIndex = -1;
-    updatePlaylistUI();
-
-    playlist.forEach((midi, idx) => {
-        const midiElement = document.createElement('div');
-        midiElement.className = 'midi-list-item';
-        midiElement.textContent = midi.name;
-        midiElement.addEventListener('click', () => {
-            currentPlaylistIndex = idx;
-            updatePlaylistUI();
-            highlightPlaylistIndex(idx);
-            loadMidiFile(midi.path, midi.name, true);
-        });
-        midiListContainer.appendChild(midiElement);
-    });
-}
-
-async function showComposerSummary(composerKey) {
-    const composerData = midiDatabase[composerKey];
-    const summaryBox = document.getElementById('composerSummaryBox');
-    const nameElement = document.getElementById('summaryComposerName');
-    const textElement = document.getElementById('summaryComposerText');
-    const closeButton = document.getElementById('closeSummaryBox');
-    const midiListContainer = document.getElementById('midiListContainer');
-
-    if (!composerData) {
-        summaryBox.style.display = 'none';
-        return;
-    }
-
-    nameElement.textContent = composerData.name || composerKey;
-
-    if (composerData.resumePath) {
-        textElement.textContent = "Carregando resumo...";
-        try {
-            const response = await fetch(composerData.resumePath);
-            textElement.textContent = response.ok ? await response.text() : "Resumo não disponível.";
-        } catch (_) {
-            textElement.textContent = "Erro ao carregar o resumo.";
-        }
-    } else {
-        textElement.textContent = "Resumo não disponível.";
-    }
-
-    if (composerData.midis?.length) {
-        renderMidiListItems(composerData.midis);
-    } else {
-        playlist = [];
-        currentPlaylistIndex = -1;
+        playlist = files.map(file => ({ name: file.webkitRelativePath || file.name, file }));
+        renderPlaylistList();
         updatePlaylistUI();
-        midiListContainer.innerHTML = '<div class="empty-state">Nenhuma música disponível para este compositor.</div>';
-    }
-
-    summaryBox.style.display = 'block';
-    closeButton.onclick = () => {
-        summaryBox.style.display = 'none';
-    };
-}
-
-function loadMidiList(path = "") {
-    currentPath = path;
-    const categoryContainer = document.getElementById('categoryContainer');
-    const midiListContainer = document.getElementById('midiListContainer');
-    const summaryBox = document.getElementById('composerSummaryBox');
-
-    categoryContainer.innerHTML = '';
-    midiListContainer.innerHTML = '';
-    summaryBox.style.display = 'none';
-
-    const currentCategory = getCurrentCategory(path);
-
-    if (currentCategory?.categories) {
-        currentCategory.categories.forEach(categoryName => {
-            const categoryElement = document.createElement('div');
-            categoryElement.className = 'category-item';
-            categoryElement.textContent = midiDatabase[categoryName]?.name || categoryName;
-
-            if (path === "Compositores" && midiDatabase[categoryName]?.resumePath) {
-                categoryElement.addEventListener('click', () => showComposerSummary(categoryName));
-            } else {
-                categoryElement.addEventListener('click', () => {
-                    loadMidiList(path ? `${path}/${categoryName}` : categoryName);
-                });
-            }
-            categoryContainer.appendChild(categoryElement);
-        });
-    }
-
-    if (currentCategory?.midis && !(path.startsWith("Compositores") && path !== "Compositores")) {
-        renderMidiListItems(currentCategory.midis);
-    } else {
-        // Permite tocar toda a pasta atual (incluindo subcategorias) com o botão Tocar Pasta
-        const parts = path.split('/').filter(Boolean);
-        const lastKey = parts[parts.length - 1] || "";
-        const recursiveItems = collectCategoryMidisRecursive(lastKey);
-        playlist = recursiveItems;
-        currentPlaylistIndex = -1;
-        updatePlaylistUI();
-    }
-
-    updateBreadcrumb();
-}
-
-function updateBreadcrumb() {
-    const breadcrumb = document.getElementById('breadcrumb');
-    breadcrumb.innerHTML = '';
-
-    const rootItem = document.createElement('span');
-    rootItem.className = 'breadcrumb-item root';
-    rootItem.textContent = 'Todos os MIDIs';
-    rootItem.addEventListener('click', () => loadMidiList(""));
-    breadcrumb.appendChild(rootItem);
-
-    if (!currentPath) return;
-
-    const parts = currentPath.split('/').filter(Boolean);
-    let accumulatedPath = "";
-
-    parts.forEach(part => {
-        accumulatedPath = accumulatedPath ? `${accumulatedPath}/${part}` : part;
-
-        const sep = document.createElement('span');
-        sep.className = 'breadcrumb-separator';
-        sep.textContent = '›';
-        breadcrumb.appendChild(sep);
-
-        const item = document.createElement('span');
-        item.className = 'breadcrumb-item';
-        item.textContent = midiDatabase[part]?.name || part;
-        item.addEventListener('click', () => loadMidiList(accumulatedPath));
-        breadcrumb.appendChild(item);
-    });
-}
-
-function filterMidiList() {
-    const searchTerm = document.getElementById("midiSearch").value.toLowerCase().trim();
-    const items = document.querySelectorAll('#midiListContainer .midi-list-item');
-    items.forEach(item => {
-        item.style.display = item.textContent.toLowerCase().includes(searchTerm) ? '' : 'none';
-    });
-}
-
-function handleSearch() {
-    const query = document.getElementById('midiSearch').value.toLowerCase().trim();
-    if (!query) {
-        loadMidiList(currentPath);
-        return;
-    }
-
-    const results = [];
-    const visited = new Set();
-
-    function searchCat(catObj) {
-        if (!catObj) return;
-        catObj.midis?.forEach(midi => {
-            if (midi.name.toLowerCase().includes(query) && !visited.has(midi.path)) {
-                results.push(midi);
-                visited.add(midi.path);
-            }
-        });
-        catObj.categories?.forEach(catName => {
-            if (midiDatabase[catName]) searchCat(midiDatabase[catName]);
-        });
-    }
-
-    searchCat(midiDatabase[""]);
-    document.getElementById('categoryContainer').innerHTML = '';
-    renderMidiListItems(results);
-    document.getElementById('status').textContent = `Encontrados ${results.length} resultados para "${query}".`;
-}
-
-// --- Inicialização e Event Listeners ---
-document.addEventListener('DOMContentLoaded', () => {
-    loadMidiList();
-
-    document.getElementById('btnSearch')?.addEventListener('click', handleSearch);
-    document.getElementById('midiSearch')?.addEventListener('input', filterMidiList);
-    document.getElementById('midiSearch')?.addEventListener('keypress', e => {
-        if (e.key === "Enter") handleSearch();
+        await playPlaylistIndex(0, autoPlayEnabled);
     });
 
-    document.getElementById('midiFile')?.addEventListener('change', async e => {
+    document.getElementById("midiFile")?.addEventListener("change", async e => {
         const file = e.target.files?.[0];
         if (!file) return;
         playlist = [{ name: file.name, file }];
-        currentPlaylistIndex = 0;
+        renderPlaylistList();
         updatePlaylistUI();
-        await loadMidiFromFileObject(file, autoPlayEnabled);
+        await playPlaylistIndex(0, autoPlayEnabled);
     });
 
-    document.getElementById('midiFolder')?.addEventListener('change', handleFolderUpload);
-
-    document.getElementById('btnPlayFolder')?.addEventListener('click', async () => {
-        const parts = currentPath.split('/').filter(Boolean);
-        const lastKey = parts[parts.length - 1] || "";
-        const items = collectCategoryMidisRecursive(lastKey);
-        if (!items.length) {
-            document.getElementById("status").textContent = "Nenhum MIDI nesta pasta para tocar.";
-            return;
-        }
-        renderMidiListItems(items);
-        await playPlaylistIndex(0, true);
+    document.getElementById("midiSearch")?.addEventListener("input", e => {
+        const term = e.target.value.toLowerCase().trim();
+        document.querySelectorAll("#midiListContainer .midi-list-item").forEach(el => {
+            el.style.display = el.textContent.toLowerCase().includes(term) ? "" : "none";
+        });
     });
 
-    document.getElementById('btnPrev')?.addEventListener('click', () => playPrevInPlaylist(true));
-    document.getElementById('btnNext')?.addEventListener('click', () => playNextInPlaylist(true));
-
-    document.getElementById('autoPlayToggle')?.addEventListener('change', e => {
-        autoPlayEnabled = e.target.checked;
-    });
-
-    document.getElementById('repeatFolderToggle')?.addEventListener('change', e => {
-        repeatFolderEnabled = e.target.checked;
-    });
-
-    document.getElementById('btnPlay')?.addEventListener('click', async () => {
-        if (!midiData && playlist.length > 0) {
-            await playPlaylistIndex(Math.max(0, currentPlaylistIndex), true);
-            return;
-        }
-        const resuming = Tone.Transport.state === "paused";
-        await startPlayback(!resuming);
-    });
-
-    document.getElementById('btnPause')?.addEventListener('click', () => {
+    document.getElementById("btnPrev")?.addEventListener("click", () => playPlaylistIndex(currentPlaylistIndex - 1, true));
+    document.getElementById("btnNext")?.addEventListener("click", () => playPlaylistIndex(currentPlaylistIndex + 1, true));
+    document.getElementById("btnPlay")?.addEventListener("click", () => startPlayback(Tone.Transport.state !== "paused"));
+    document.getElementById("btnPause")?.addEventListener("click", () => {
         if (Tone.Transport.state === "started") {
             Tone.Transport.pause();
             clearInterval(progressInterval);
@@ -798,22 +397,14 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById("status").textContent = "Tocando...";
         }
     });
+    document.getElementById("btnStop")?.addEventListener("click", () => stopPlaybackState("Parado", true));
 
-    document.getElementById('btnStop')?.addEventListener('click', () => {
-        stopPlaybackState("Parado", true);
-        updateLoopMarkers();
-    });
+    document.getElementById("autoPlayToggle")?.addEventListener("change", e => { autoPlayEnabled = e.target.checked; });
+    document.getElementById("repeatFolderToggle")?.addEventListener("change", e => { repeatFolderEnabled = e.target.checked; });
 
     document.getElementById("sliderSpeed")?.addEventListener("input", e => {
         playbackRate = parseInt(e.target.value, 10) / 100;
         document.getElementById("speedValue").textContent = Math.round(playbackRate * 100);
-        if (midiData) {
-            const newDurationEffective = midiDuration / playbackRate;
-            document.getElementById("loopStartSlider").max = newDurationEffective;
-            document.getElementById("loopEndSlider").max = newDurationEffective;
-            if (loopEndTime > newDurationEffective) loopEndTime = newDurationEffective;
-            if (loopStartTime > loopEndTime) loopStartTime = loopEndTime;
-        }
         if (isPlaying) restartPlayback();
         updateLoopMarkers();
     });
@@ -826,39 +417,39 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.addEventListener("input", e => {
         if (e.target.matches('input[data-volume-track]')) {
-            const index = parseInt(e.target.dataset.volumeTrack, 10);
+            const idx = parseInt(e.target.dataset.volumeTrack, 10);
             const db = parseInt(e.target.value, 10);
-            if (volumeNodes[index]) volumeNodes[index].volume.value = db;
-            document.getElementById(`volLabel${index}`).textContent = db;
-        } else if (e.target.id === "loopStartSlider") {
-            loopStartTime = parseFloat(e.target.value);
-            document.getElementById("loopStartValue").textContent = loopStartTime.toFixed(2);
-            if (loopEndTime < loopStartTime) loopEndTime = loopStartTime;
-            if (isPlaying) restartPlayback();
-            updateLoopMarkers();
-        } else if (e.target.id === "loopEndSlider") {
-            loopEndTime = parseFloat(e.target.value);
-            document.getElementById("loopEndValue").textContent = loopEndTime.toFixed(2);
-            if (loopStartTime > loopEndTime) loopStartTime = loopEndTime;
-            if (isPlaying) restartPlayback();
-            updateLoopMarkers();
+            if (volumeNodes[idx]) volumeNodes[idx].volume.value = db;
+            document.getElementById(`volLabel${idx}`).textContent = db;
         }
     });
 
     document.getElementById("loopToggle")?.addEventListener("change", e => {
-        const loopControls = document.getElementById("loopControls");
-        if (loopControls) loopControls.style.display = e.target.checked ? "block" : "none";
+        document.getElementById("loopControls").style.display = e.target.checked ? "block" : "none";
         updateLoopMarkers();
         if (isPlaying) restartPlayback();
+    });
+
+    document.getElementById("loopStartSlider")?.addEventListener("input", e => {
+        loopStartTime = parseFloat(e.target.value);
+        document.getElementById("loopStartValue").textContent = loopStartTime.toFixed(2);
+        if (isPlaying) restartPlayback();
+        updateLoopMarkers();
+    });
+
+    document.getElementById("loopEndSlider")?.addEventListener("input", e => {
+        loopEndTime = parseFloat(e.target.value);
+        document.getElementById("loopEndValue").textContent = loopEndTime.toFixed(2);
+        if (isPlaying) restartPlayback();
+        updateLoopMarkers();
     });
 
     document.getElementById("progressBar")?.addEventListener("click", e => {
         if (!midiData) return;
         const rect = e.currentTarget.getBoundingClientRect();
-        const clickPercent = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-        const newPosition = (midiDuration / playbackRate) * clickPercent;
-        Tone.Transport.seconds = newPosition;
-        document.getElementById("progress").style.width = `${clickPercent * 100}%`;
-        document.getElementById("progressIndicator").style.left = `${clickPercent * 100}%`;
+        const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        Tone.Transport.seconds = (midiDuration / playbackRate) * pct;
+        document.getElementById("progress").style.width = `${pct * 100}%`;
+        document.getElementById("progressIndicator").style.left = `${pct * 100}%`;
     });
 });
