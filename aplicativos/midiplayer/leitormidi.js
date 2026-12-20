@@ -1,10 +1,12 @@
-// leitormidi.js - Modo exclusivo por pasta carregada + síntese sem dependência de MP3s externos
+// leitormidi.js - Modo exclusivo por pasta carregada + Piano real via CDN + Volume individual por faixa
 
 Tone.context.latencyHint = 'playback';
 
+// --- Estado global ---
 let midiData = null;
-let synths = {};
-let volumeNodes = {};
+let trackGains = {};      // Tone.Gain individual por faixa (volume real independente)
+let trackDrumSynths = {}; // Sintetizadores de bateria por faixa (canal 9)
+let fallbackSynths = {};  // Fallback caso a CDN do piano falhe
 let progressInterval = null;
 let transpose = 0;
 let playbackRate = 1;
@@ -13,6 +15,7 @@ let loopStartTime = 0;
 let loopEndTime = 0;
 let midiDuration = 0;
 
+// --- Fila / Modo automático ---
 let playlist = []; // { name, file }
 let currentPlaylistIndex = -1;
 let autoPlayEnabled = true;
@@ -21,48 +24,118 @@ let isAdvancingTrack = false;
 let autoAdvanceTimeout = null;
 let currentLoadToken = 0;
 
-function disposeAudioNodes() {
-    Object.values(synths).forEach(node => {
-        try { node.dispose(); } catch (_) {}
+// --- Piano real via CDN (sem depender de sons/piano/*.mp3 locais) ---
+const PIANO_CDN_BASE = "https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/acoustic_grand_piano-mp3/";
+const PIANO_ANCHOR_NOTES = {
+    "A1": "A1.mp3", "C2": "C2.mp3", "Eb2": "Eb2.mp3", "Gb2": "Gb2.mp3",
+    "A2": "A2.mp3", "C3": "C3.mp3", "Eb3": "Eb3.mp3", "Gb3": "Gb3.mp3",
+    "A3": "A3.mp3", "C4": "C4.mp3", "Eb4": "Eb4.mp3", "Gb4": "Gb4.mp3",
+    "A4": "A4.mp3", "C5": "C5.mp3", "Eb5": "Eb5.mp3", "Gb5": "Gb5.mp3",
+    "A5": "A5.mp3", "C6": "C6.mp3", "Eb6": "Eb6.mp3", "Gb6": "Gb6.mp3",
+    "A6": "A6.mp3", "C7": "C7.mp3"
+};
+
+let sharedPianoSampler = null;
+let sharedPianoReady = false;
+let sharedPianoPromise = null;
+
+function ensureSharedPianoSampler() {
+    if (sharedPianoSampler) return sharedPianoPromise;
+
+    sharedPianoPromise = new Promise((resolve) => {
+        let settled = false;
+        const done = (ready) => {
+            if (settled) return;
+            settled = true;
+            sharedPianoReady = Boolean(ready);
+            resolve(sharedPianoReady);
+        };
+
+        const reverb = new Tone.Reverb({ decay: 1.8, wet: 0.18 }).toDestination();
+
+        const sampler = new Tone.Sampler({
+            urls: PIANO_ANCHOR_NOTES,
+            baseUrl: PIANO_CDN_BASE,
+            release: 1.4,
+            onload: () => done(true),
+            onerror: () => done(false)
+        });
+
+        sampler.connect(reverb);
+        sharedPianoSampler = sampler;
+
+        setTimeout(() => done(sampler.loaded), 5000);
     });
-    Object.values(volumeNodes).forEach(node => {
-        try { node.dispose(); } catch (_) {}
-    });
-    synths = {};
-    volumeNodes = {};
+
+    return sharedPianoPromise;
 }
 
-function getOrCreateSynth(track, index) {
-    if (synths[index]) return synths[index];
+function dbToGain(db) {
+    return Math.pow(10, db / 20);
+}
 
-    const vol = new Tone.Volume(0).toDestination();
-    let synth;
+function disposeTrackNodes() {
+    Object.values(trackGains).forEach(node => {
+        try { node.dispose(); } catch (_) {}
+    });
+    Object.values(trackDrumSynths).forEach(node => {
+        try { node.dispose(); } catch (_) {}
+    });
+    Object.values(fallbackSynths).forEach(node => {
+        try { node.dispose(); } catch (_) {}
+    });
+    trackGains = {};
+    trackDrumSynths = {};
+    fallbackSynths = {};
+}
 
-    if (track.channel === 9) {
-        // Percussão sintética simples para canal 9
-        synth = new Tone.MembraneSynth({
-            pitchDecay: 0.04,
-            octaves: 4,
-            envelope: { attack: 0.001, decay: 0.15, sustain: 0, release: 0.1 }
-        });
-    } else {
-        synth = new Tone.PolySynth(Tone.Synth, {
-            maxPolyphony: 16,
-            oscillator: { type: "triangle" },
-            envelope: { attack: 0.01, decay: 0.2, sustain: 0.35, release: 0.8 }
-        });
-    }
+function getTrackGain(index) {
+    if (trackGains[index]) return trackGains[index];
 
-    synth.connect(vol);
-    synths[index] = synth;
-    volumeNodes[index] = vol;
+    const slider = document.querySelector(`input[data-volume-track="${index}"]`);
+    const db = slider ? parseFloat(slider.value) : 0;
+
+    const gain = new Tone.Gain(dbToGain(db)).toDestination();
+    trackGains[index] = gain;
+    return gain;
+}
+
+function getDrumSynth(index) {
+    if (trackDrumSynths[index]) return trackDrumSynths[index];
+
+    const gain = getTrackGain(index);
+    const drum = new Tone.MembraneSynth({
+        pitchDecay: 0.04,
+        octaves: 4,
+        envelope: { attack: 0.001, decay: 0.15, sustain: 0, release: 0.1 }
+    }).connect(gain);
+
+    trackDrumSynths[index] = drum;
+    return drum;
+}
+
+function getFallbackSynth(index) {
+    if (fallbackSynths[index]) return fallbackSynths[index];
+
+    const gain = getTrackGain(index);
+    const synth = new Tone.PolySynth(Tone.Synth, {
+        maxPolyphony: 16,
+        oscillator: { type: "sine" },
+        envelope: { attack: 0.015, decay: 0.35, sustain: 0.25, release: 1.1 }
+    }).connect(gain);
+
+    fallbackSynths[index] = synth;
     return synth;
 }
 
 function getTransposedNote(note, semitones) {
     if (!semitones) return note;
-    const midi = Tone.Frequency(note).toMidi() + semitones;
-    return Tone.Frequency(midi, "midi").toNote();
+    try {
+        const midi = Tone.Frequency(note).toMidi() + semitones;
+        return Tone.Frequency(midi, "midi").toNote();
+    } catch (_) {
+        return note;
+    }
 }
 
 function stopPlaybackState(statusText = "Parado", clearTimer = true) {
@@ -96,7 +169,9 @@ function scheduleTracks() {
         const track = midiData.tracks[i];
         if (!track) continue;
 
-        const synth = getOrCreateSynth(track, i);
+        const gainNode = getTrackGain(i);
+        const drumSynth = track.channel === 9 ? getDrumSynth(i) : null;
+        const fallbackSynth = (!sharedPianoReady || !sharedPianoSampler) ? getFallbackSynth(i) : null;
 
         track.notes.forEach(note => {
             const scheduledTime = note.time / playbackRate;
@@ -105,14 +180,23 @@ function scheduleTracks() {
 
             Tone.Transport.schedule(time => {
                 try {
-                    if (track.channel === 9) {
+                    if (track.channel === 9 && drumSynth) {
                         const drumFreq = note.midi === 36 ? "C2" : note.midi === 38 ? "G2" : "D3";
-                        synth.triggerAttackRelease(drumFreq, Math.min(duration, 0.15), time, velocity);
-                    } else {
+                        drumSynth.triggerAttackRelease(drumFreq, Math.min(duration, 0.15), time, velocity);
+                    } else if (sharedPianoReady && sharedPianoSampler) {
                         const noteName = transpose !== 0
                             ? getTransposedNote(note.name, transpose)
                             : note.name;
-                        synth.triggerAttackRelease(noteName, duration, time, velocity);
+                        // Escala a velocidade pelo ganho individual da faixa para manter o controle por track
+                        const trackVel = Math.min(1, Math.max(0, velocity * gainNode.gain.value));
+                        if (trackVel > 0.005) {
+                            sharedPianoSampler.triggerAttackRelease(noteName, duration, time, trackVel);
+                        }
+                    } else if (fallbackSynth) {
+                        const noteName = transpose !== 0
+                            ? getTransposedNote(note.name, transpose)
+                            : note.name;
+                        fallbackSynth.triggerAttackRelease(noteName, duration, time, velocity);
                     }
                 } catch (_) {}
             }, scheduledTime);
@@ -157,6 +241,11 @@ async function startPlayback(fromBeginning = true) {
     }
 
     await Tone.start();
+    if (!sharedPianoReady) {
+        document.getElementById("status").textContent = "Carregando samples de piano...";
+        await ensureSharedPianoSampler();
+    }
+
     scheduleTracks();
 
     if (fromBeginning) {
@@ -167,9 +256,10 @@ async function startPlayback(fromBeginning = true) {
     isAdvancingTrack = false;
 
     const currentName = playlist[currentPlaylistIndex]?.name;
+    const modeLabel = sharedPianoReady ? "Piano real" : "Synth fallback";
     document.getElementById("status").textContent = currentName
-        ? `Tocando: ${currentName}`
-        : "Tocando...";
+        ? `Tocando (${modeLabel}): ${currentName}`
+        : `Tocando (${modeLabel})...`;
 
     clearInterval(progressInterval);
     progressInterval = setInterval(updateProgressBar, 50);
@@ -201,7 +291,7 @@ function updateProgressBar() {
 
         if (autoPlayEnabled && hasNext) {
             isAdvancingTrack = true;
-            document.getElementById("status").textContent = "Concluído. Avançando para o próximo...";
+            document.getElementById("status").textContent = "Concluído. Avançando para a próxima...";
             autoAdvanceTimeout = setTimeout(() => {
                 playPlaylistIndex(currentPlaylistIndex + 1, true);
             }, 500);
@@ -275,7 +365,7 @@ async function playPlaylistIndex(index, autoStart = true) {
     const item = playlist[index];
     const token = ++currentLoadToken;
     stopPlaybackState(`Carregando ${item.name}...`, false);
-    disposeAudioNodes();
+    disposeTrackNodes();
 
     try {
         const arrayBuffer = await item.file.arrayBuffer();
@@ -303,7 +393,7 @@ function renderTracksUI() {
 
     midiData.tracks.forEach((track, i) => {
         const name = track.name || `Faixa ${i + 1}`;
-        const inst = track.instrument?.name || "Synth";
+        const inst = track.instrument?.name || "Piano";
         const div = document.createElement('div');
         div.className = 'track-control';
         div.innerHTML = `
@@ -326,13 +416,17 @@ function renderTracksUI() {
     const durationEffective = midiDuration / playbackRate;
     const startSlider = document.getElementById("loopStartSlider");
     const endSlider = document.getElementById("loopEndSlider");
-    startSlider.max = durationEffective;
-    endSlider.max = durationEffective;
-    endSlider.value = durationEffective;
+    if (startSlider && endSlider) {
+        startSlider.max = durationEffective;
+        endSlider.max = durationEffective;
+        endSlider.value = durationEffective;
+    }
     loopStartTime = 0;
     loopEndTime = durationEffective;
-    document.getElementById("loopStartValue").textContent = "0.00";
-    document.getElementById("loopEndValue").textContent = durationEffective.toFixed(2);
+    const startLbl = document.getElementById("loopStartValue");
+    const endLbl = document.getElementById("loopEndValue");
+    if (startLbl) startLbl.textContent = "0.00";
+    if (endLbl) endLbl.textContent = durationEffective.toFixed(2);
     updateLoopMarkers();
 }
 
@@ -349,6 +443,9 @@ function renderPlaylistList() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+    // Pré-aquece o piano em segundo plano sem bloquear a UI
+    ensureSharedPianoSampler();
+
     document.getElementById("midiFolder")?.addEventListener("change", async e => {
         const files = Array.from(e.target.files || [])
             .filter(f => /\.(mid|midi)$/i.test(f.name))
@@ -418,14 +515,18 @@ document.addEventListener("DOMContentLoaded", () => {
     document.addEventListener("input", e => {
         if (e.target.matches('input[data-volume-track]')) {
             const idx = parseInt(e.target.dataset.volumeTrack, 10);
-            const db = parseInt(e.target.value, 10);
-            if (volumeNodes[idx]) volumeNodes[idx].volume.value = db;
-            document.getElementById(`volLabel${idx}`).textContent = db;
+            const db = parseFloat(e.target.value);
+            if (trackGains[idx]) {
+                trackGains[idx].gain.value = dbToGain(db);
+            }
+            const lbl = document.getElementById(`volLabel${idx}`);
+            if (lbl) lbl.textContent = db;
         }
     });
 
     document.getElementById("loopToggle")?.addEventListener("change", e => {
-        document.getElementById("loopControls").style.display = e.target.checked ? "block" : "none";
+        const ctrl = document.getElementById("loopControls");
+        if (ctrl) ctrl.style.display = e.target.checked ? "block" : "none";
         updateLoopMarkers();
         if (isPlaying) restartPlayback();
     });
