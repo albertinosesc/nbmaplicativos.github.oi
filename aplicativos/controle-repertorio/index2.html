@@ -731,10 +731,14 @@ function doPost(e) {
         </div>
         <div id="copyBookPreviewBox" class="p-3 rounded-xl border border-notion-border bg-notion-sidebar/50 text-xs text-notion-muted">Selecione um aluno e um livro para ver as músicas.</div>
       </div>
-      <div class="px-5 py-3.5 border-t border-notion-border bg-notion-sidebar/40 flex items-center justify-end gap-2">
-        <button type="button" onclick="closeCopyBookModal()" class="px-3.5 py-2 rounded-lg border border-notion-border bg-white text-xs sm:text-sm font-medium text-notion-text hover:bg-notion-hover transition">Cancelar</button>
-        <button type="button" id="confirmCopyBookBtn" onclick="confirmCopyBook()" class="px-4 py-2 rounded-lg bg-notion-blue text-white text-xs sm:text-sm font-semibold hover:bg-blue-600 transition">Copiar Músicas</button>
-      </div>
+      <div class="px-5 py-3.5 border-t border-notion-border bg-notion-sidebar/40 flex flex-wrap items-center justify-end gap-2">
+  <button type="button" onclick="closeCopyBookModal()" class="px-3.5 py-2 rounded-lg border border-notion-border bg-white text-xs sm:text-sm font-medium text-notion-text hover:bg-notion-hover transition">Cancelar</button>
+  <button type="button" id="downloadCopyBookTxtBtn" onclick="downloadSelectedBookTxt()" disabled class="px-3.5 py-2 rounded-lg border border-notion-border bg-white hover:bg-notion-hover text-notion-text text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed" title="Baixar o índice do livro selecionado em .TXT">
+    <span>💾</span>
+    <span>Baixar .TXT</span>
+  </button>
+  <button type="button" id="confirmCopyBookBtn" onclick="confirmCopyBook()" disabled class="px-4 py-2 rounded-lg bg-notion-blue disabled:opacity-40 text-white text-xs sm:text-sm font-semibold hover:bg-blue-600 transition">Copiar Músicas</button>
+</div>
     </div>
   </div>
 
@@ -2345,21 +2349,29 @@ function doPost(e) {
     }
 
     function updateCopyBookPreview() {
-      const box = document.getElementById('copyBookPreviewBox');
-      const btn = document.getElementById('confirmCopyBookBtn');
-      const { bookName, songs } = getSelectedCopyItems();
-      if (!bookName || songs.length === 0) {
-        box.textContent = 'Selecione uma opção válida para visualizar as músicas.';
-        btn.disabled = true;
-        return;
-      }
-      btn.disabled = false;
-      btn.textContent = `Copiar ${songs.length} ${songs.length === 1 ? 'Música' : 'Músicas'}`;
-      box.innerHTML = `
-        <div class="font-semibold text-notion-text mb-1">Livro: ${escapeHtml(bookName)} (${songs.length} músicas)</div>
-        <div class="text-notion-muted line-clamp-3">${escapeHtml(songs.map(s => s.title).join(' • '))}</div>
-      `;
-    }
+  const box = document.getElementById('copyBookPreviewBox');
+  const btn = document.getElementById('confirmCopyBookBtn');
+  const dlBtn = document.getElementById('downloadCopyBookTxtBtn');
+  const { bookName, songs } = getSelectedCopyItems();
+
+  if (!bookName || songs.length === 0) {
+    box.textContent = 'Selecione uma opção válida para visualizar as músicas.';
+    btn.disabled = true;
+    btn.textContent = 'Copiar Músicas';
+    if (dlBtn) dlBtn.disabled = true;
+    return;
+  }
+
+  btn.disabled = false;
+  btn.textContent = `Copiar ${songs.length} ${songs.length === 1 ? 'Música' : 'Músicas'}`;
+  if (dlBtn) dlBtn.disabled = false;
+
+  box.innerHTML = `
+    <div class="font-semibold text-notion-text mb-1">Livro: ${escapeHtml(bookName)} (${songs.length} músicas)</div>
+    <div class="text-notion-muted line-clamp-3">${escapeHtml(songs.map(s => s.title).join(' • '))}</div>
+  `;
+}
+    
 
     function confirmCopyBook() {
       const targetPage = getActiveSubpage();
@@ -2384,6 +2396,30 @@ function doPost(e) {
       showToast(`${songs.length} música(s) de "${bookName}" copiada(s)!`);
     }
 
+    function downloadSelectedBookTxt() {
+  const { bookName, songs } = getSelectedCopyItems();
+  if (!bookName || songs.length === 0) {
+    showToast('Selecione um livro com músicas antes de baixar.', '⚠️');
+    return;
+  }
+
+  // Formato: "Título | Livro" — mesmo formato que o app lê ao importar
+  const content = songs.map(s => `${s.title} | ${s.book || bookName}`).join('\n');
+  const fileName = `${slugify(bookName) || 'livro'}.txt`;
+
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+
+  showToast(`Índice de "${bookName}" baixado (${songs.length} músicas)!`);
+}
+    
     /* ============================================================
      *  REPORT
      * ============================================================ */
