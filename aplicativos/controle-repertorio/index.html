@@ -247,13 +247,17 @@
 
        <div id="lessonStatsGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
   <!-- Total -->
+         
   <div class="p-3.5 rounded-xl border border-notion-border bg-notion-sidebar/50 flex items-center justify-between">
-    <div>
-      <div class="text-xs font-medium text-notion-muted">Total de Músicas</div>
-      <div id="statTotal" class="text-2xl font-bold text-notion-text mt-0.5">0</div>
+  <div>
+    <div class="text-xs font-medium text-notion-muted">
+      Total de Músicas
+      <span id="statBookHint" class="block text-[10px] font-normal text-notion-muted/80 truncate max-w-[140px]"></span>
     </div>
-    <div class="w-9 h-9 rounded-lg bg-white border border-notion-border flex items-center justify-center text-notion-muted font-semibold text-sm">#</div>
+    <div id="statTotal" class="text-2xl font-bold text-notion-text mt-0.5">0</div>
   </div>
+  <div class="w-9 h-9 rounded-lg bg-white border border-notion-border flex items-center justify-center text-notion-muted font-semibold text-sm">#</div>
+</div>
 
   <!-- Já sabe -->
   <div class="p-3.5 rounded-xl border border-notion-border bg-notion-greenBg/35 flex items-center justify-between">
@@ -1473,11 +1477,17 @@ function doPost(e) {
       document.getElementById('footerMasteredLabel').textContent = `${masteredTotal} ${masteredTotal === 1 ? 'dominada' : 'dominadas'}`;
     }
 
-    function updateStats() {
+   function updateStats() {
   const page = getActiveSubpage();
   if (!page) return;
 
-  const songs = page.songs || [];
+  const allSongs = page.songs || [];
+
+  // Aplica o mesmo filtro de livro que a tabela usa
+  const songs = appState.bookFilter === 'all'
+    ? allSongs
+    : allSongs.filter(s => ((s.book || '').trim() || 'Sem livro') === appState.bookFilter);
+
   const total = songs.length;
   const mastered = songs.filter(s => s.mastered).length;
   const inProgress = songs.filter(s => !s.mastered && s.inProgress).length;
@@ -1486,12 +1496,25 @@ function doPost(e) {
 
   document.getElementById('statTotal').textContent = total;
   document.getElementById('statMastered').textContent = mastered;
+
   const elInProg = document.getElementById('statInProgress');
   if (elInProg) elInProg.textContent = inProgress;
+
   const elNotStart = document.getElementById('statNotStarted');
   if (elNotStart) elNotStart.textContent = notStarted;
+
   document.getElementById('statPercent').textContent = `${percent}%`;
   document.getElementById('statProgressBar').style.width = `${percent}%`;
+
+  // Hint: mostra qual livro está filtrado no card "Total de Músicas"
+  const hint = document.getElementById('statBookHint');
+  if (hint) {
+    hint.textContent = appState.bookFilter === 'all'
+      ? ''
+      : appState.bookFilter.length > 30
+        ? '📚 ' + appState.bookFilter.slice(0, 30) + '…'
+        : '📚 ' + appState.bookFilter;
+  }
 }
 
     /* ============================================================
@@ -1944,9 +1967,10 @@ function doPost(e) {
     }
 
     function setBookFilter(bookVal) {
-      appState.bookFilter = bookVal || 'all';
-      renderSongsTable();
-    }
+  appState.bookFilter = bookVal || 'all';
+  renderSongsTable();
+  updateStats();
+}
 
     function toggleGroupByBook() {
       appState.groupByBook = !appState.groupByBook;
