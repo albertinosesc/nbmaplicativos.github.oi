@@ -946,6 +946,8 @@ let appState = {
   libraryBooks: [],
   githubTxtUrl: '',
   draggedSongId: null,
+  structure: {},              // { [studentId]: { parentId, children: [] } }
+  expandedParents: new Set(), // parents expandidos na sidebar
   bookMatrix: {}
 };
 
@@ -995,16 +997,30 @@ function initApp() {
     });
   });
 
-  // Migração: studentId
   appState.subpages.forEach((page, idx) => {
     if (!page.studentId) page.studentId = 'stu_' + (page.id || idx) + '_' + idx;
   });
 
-  // bookMatrix
   try {
     const bm = JSON.parse(localStorage.getItem(BOOK_MATRIX_KEY) || '{}');
     appState.bookMatrix = (bm && typeof bm === 'object') ? bm : {};
   } catch (e) { appState.bookMatrix = {}; }
+
+  try {
+    const st = JSON.parse(localStorage.getItem('notion_structure_v1') || '{}');
+    appState.structure = (st && typeof st === 'object') ? st : {};
+  } catch (e) { appState.structure = {}; }
+
+  try {
+    const ep = JSON.parse(localStorage.getItem('notion_expanded_parents_v1') || '[]');
+    appState.expandedParents = new Set(Array.isArray(ep) ? ep : []);
+  } catch (e) { appState.expandedParents = new Set(); }
+
+  // Reconstrói parentId nos filhos a partir da structure
+  appState.subpages.forEach(page => {
+    const st = appState.structure[page.studentId];
+    if (st && st.parentId) page.parentId = st.parentId;
+  });
 
   loadLibraryFromStorage();
   appState.githubTxtUrl = localStorage.getItem(GITHUB_TXT_URL_KEY) || DEFAULT_GITHUB_FOLDER_URL;
@@ -1034,6 +1050,9 @@ function saveStateLocally(markPendingSync = false) {
     }));
     try { localStorage.setItem(COLLAPSED_BOOKS_KEY, JSON.stringify([...appState.collapsedBooks])); } catch (e) {}
     try { localStorage.setItem(BOOK_MATRIX_KEY, JSON.stringify(appState.bookMatrix || {})); } catch (e) {}
+    try { localStorage.setItem('notion_structure_v1', JSON.stringify(appState.structure || {})); } catch (e) {}
+    try { localStorage.setItem('notion_expanded_parents_v1', JSON.stringify([...appState.expandedParents])); } catch (e) {}
+
     const savedLabel = document.getElementById('lastSavedLabel');
     if (savedLabel) savedLabel.textContent = `Salvo localmente às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
   } catch (err) { console.error('Erro ao salvar no localStorage:', err); }
@@ -1047,6 +1066,30 @@ function saveStateLocally(markPendingSync = false) {
 /* ============================================================
  *  HELPERS
  * ============================================================ */
+
+    function isParent(page) {
+  if (!page) return false;
+  if (page.parentId) return false;
+  const st = (appState.structure || {})[page.studentId];
+  return Boolean(st && st.children && st.children.length > 0);
+}
+
+function getSubpageChildren(parentStudentId) {
+  const st = (appState.structure || {})[parentStudentId];
+  if (!st || !st.children || st.children.length === 0) return [];
+  return appState.subpages.filter(p => st.children.includes(p.studentId));
+}
+
+function toggleParentExpanded(parentStudentId) {
+  if (appState.expandedParents.has(parentStudentId)) {
+    appState.expandedParents.delete(parentStudentId);
+  } else {
+    appState.expandedParents.add(parentStudentId);
+  }
+  saveStateLocally(false);
+  renderSidebar();
+}
+    
 function getActiveSubpage() {
   if (!appState.subpages.length) return null;
   let page = appState.subpages.find(p => p.id === appState.activeSubpageId);
@@ -1255,37 +1298,115 @@ function renderAll() {
 function renderSidebar() {
   const listEl = document.getElementById('subpagesList');
   listEl.innerHTML = '';
-  appState.subpages.forEach(page => {
-    const total = (page.songs || []).length;
-    const mastered = (page.songs || []).filter(s => s.mastered).length;
-    const isActive = page.id === appState.activeSubpageId;
+
+  const parents = appState.subpages.filter(p => !p.parentId);
+
+  parents.forEach(parent => {
+    const st = (appState.structure || {})[parent.studentId] || { children: [] };
+    const hasChildren = st.children && st.children.length > 0;
+    const isExpanded = appState.expandedParents.has(parent.studentId);
+    const isActive = parent.id === appState.activeSubpageId;
+
     const row = document.createElement('div');
-    row.className = `group flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition text-sm ${isActive ? 'bg-notion-active text-notion-text font-medium shadow-2xs' : 'text-notion-text/85 hover:bg-notion-hover'}`;
-    row.onclick = () => selectSubpage(page.id);
+    row.className = `group flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition text-sm ${
+      isActive ? 'bg-notion-active text-notion-text font-medium shadow-2xs' : 'text-notion-text/85 hover:bg-notion-hover'
+    }`;
+
+    row.onclick = () => {
+      if (hasChildren) toggleParentExpanded(parent.studentId);
+      else selectSubpage(parent.id);
+    };
+
     const left = document.createElement('div');
     left.className = 'flex items-center gap-2.5 min-w-0 flex-1';
-    left.innerHTML = `<span class="text-base shrink-0">${escapeHtml(page.icon || '🎹')}</span><span class="truncate">${escapeHtml(page.title || 'Sem título')}</span>`;
+
+    if (hasChildren) {
+      const arrow = document.createElement('span');
+      arrow.className = `text-notion-muted text-xs transition-transform ${isExpanded ? 'rotate-90' : ''}`;
+      arrow.textContent = '▶';
+      left.appendChild(arrow);
+    }
+
+    const iconSpan = document.createElement('span');
+    iconSpan.className = 'text-base shrink-0';
+    iconSpan.textContent = parent.icon || '🎹';
+    left.appendChild(iconSpan);
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'truncate';
+    titleSpan.textContent = parent.title || 'Sem título';
+    left.appendChild(titleSpan);
+
     const right = document.createElement('div');
     right.className = 'flex items-center gap-1 shrink-0 ml-1.5';
+
+    const total = (parent.songs || []).length;
+    const mastered = (parent.songs || []).filter(s => s.mastered).length;
     const badge = document.createElement('span');
-    badge.className = `text-[11px] px-1.5 py-0.5 rounded-md font-medium ${total > 0 && mastered === total ? 'bg-notion-greenBg text-notion-green' : 'bg-notion-border/70 text-notion-muted'}`;
+    badge.className = `text-[11px] px-1.5 py-0.5 rounded-md font-medium ${
+      total > 0 && mastered === total ? 'bg-notion-greenBg text-notion-green' : 'bg-notion-border/70 text-notion-muted'
+    }`;
     badge.textContent = `${mastered}/${total}`;
+
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
     editBtn.className = 'p-1 rounded hover:bg-black/10 text-notion-muted hover:text-notion-text opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition';
     editBtn.title = 'Editar ou excluir aluno';
     editBtn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>';
-    editBtn.onclick = (e) => { e.stopPropagation(); openEditStudentModal(page.id); };
+    editBtn.onclick = (e) => { e.stopPropagation(); openEditStudentModal(parent.id); };
+
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'p-1 rounded hover:bg-red-100 text-notion-muted hover:text-red-600 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition';
     delBtn.title = 'Excluir aluno';
     delBtn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>';
-    delBtn.onclick = (e) => { e.stopPropagation(); openEditStudentModal(page.id, true); };
-    right.appendChild(badge); right.appendChild(editBtn); right.appendChild(delBtn);
-    row.appendChild(left); row.appendChild(right);
+    delBtn.onclick = (e) => { e.stopPropagation(); openEditStudentModal(parent.id, true); };
+
+    right.appendChild(badge);
+    right.appendChild(editBtn);
+    right.appendChild(delBtn);
+    row.appendChild(left);
+    row.appendChild(right);
     listEl.appendChild(row);
+
+    // Filhos (se expandido)
+    if (hasChildren && isExpanded) {
+      appState.subpages.filter(c => c.parentId === parent.id).forEach(child => {
+        const cRow = document.createElement('div');
+        cRow.className = `group flex items-center justify-between px-2.5 py-2 pl-8 rounded-lg cursor-pointer transition text-sm ${
+          child.id === appState.activeSubpageId ? 'bg-notion-active text-notion-text font-medium shadow-2xs' : 'text-notion-text/85 hover:bg-notion-hover'
+        }`;
+        cRow.onclick = () => selectSubpage(child.id);
+
+        const cLeft = document.createElement('div');
+        cLeft.className = 'flex items-center gap-2.5 min-w-0 flex-1';
+        const cIcon = document.createElement('span');
+        cIcon.className = 'text-base shrink-0';
+        cIcon.textContent = child.icon || '🎹';
+        const cTitle = document.createElement('span');
+        cTitle.className = 'truncate';
+        cTitle.textContent = child.title || 'Sem título';
+        cLeft.appendChild(cIcon);
+        cLeft.appendChild(cTitle);
+
+        const cRight = document.createElement('div');
+        cRight.className = 'flex items-center gap-1 shrink-0 ml-1.5';
+        const cTotal = (child.songs || []).length;
+        const cMastered = (child.songs || []).filter(s => s.mastered).length;
+        const cBadge = document.createElement('span');
+        cBadge.className = `text-[11px] px-1.5 py-0.5 rounded-md font-medium ${
+          cTotal > 0 && cMastered === cTotal ? 'bg-notion-greenBg text-notion-green' : 'bg-notion-border/70 text-notion-muted'
+        }`;
+        cBadge.textContent = `${cMastered}/${cTotal}`;
+        cRight.appendChild(cBadge);
+
+        cRow.appendChild(cLeft);
+        cRow.appendChild(cRight);
+        listEl.appendChild(cRow);
+      });
+    }
   });
+
   let allSongsCount = 0, allMasteredCount = 0;
   appState.subpages.forEach(p => (p.songs || []).forEach(s => { allSongsCount++; if (s.mastered) allMasteredCount++; }));
   const globalPct = allSongsCount > 0 ? Math.round((allMasteredCount / allSongsCount) * 100) : 0;
@@ -1296,11 +1417,19 @@ function renderSidebar() {
 function renderActivePage() {
   const page = getActiveSubpage();
   if (!page) return;
+
   document.getElementById('headerPageEmoji').textContent = page.icon || '🎹';
   document.getElementById('headerPageTitle').textContent = page.title || 'Sem título';
   document.getElementById('pageIconBtn').textContent = page.icon || '🎹';
   document.getElementById('pageTitleInput').value = page.title || '';
   document.getElementById('pageSubtitleInput').value = page.subtitle || '';
+
+  // Se for pai, esmaece o header (a tabela fica vazia — selecione um filho na sidebar)
+  const header = document.getElementById('lessonHeaderBlock');
+  if (header) {
+    if (isParent(page)) header.classList.add('opacity-60');
+    else header.classList.remove('opacity-60');
+  }
 }
 
 function renderBooksDatalist() {
@@ -1716,6 +1845,14 @@ function toggleFocusMode() {
  *  SUBPÁGINAS
  * ============================================================ */
 function selectSubpage(id) {
+  const page = appState.subpages.find(p => p.id === id);
+  if (!page) return;
+
+  if (isParent(page)) {
+    toggleParentExpanded(page.studentId);
+    return;
+  }
+
   appState.activeSubpageId = id;
   appState.bookFilter = 'all';
   appState.bookStatusFilter = 'all';
@@ -1726,21 +1863,57 @@ function selectSubpage(id) {
 }
 
 function createNewSubpage() {
+  const parents = appState.subpages.filter(p => !p.parentId);
+
   openInputDialog({
-    title: 'Nova Subpágina (Aluno ou Turma)',
-    message: 'Digite o nome do aluno ou turma.',
-    placeholder: 'Ex: Mariana - Violão',
+    title: 'Nova Subpágina (Aluno ou Instrumento)',
+    message: 'Digite o nome. Se for um instrumento (filho), escolha o aluno (pai).',
+    placeholder: 'Ex: Jeff - Violão',
     confirmText: 'Criar Subpágina',
     onConfirm: (name) => {
       const cleanName = (name || '').trim() || `Novo Aluno ${appState.subpages.length + 1}`;
+
+      const isChild = parents.length > 0 && window.confirm(
+        'É um instrumento (filho) de um aluno existente?\n\n' +
+        'OK = Sim, escolher pai\n' +
+        'Cancelar = Não, é um aluno (pai)'
+      );
+
       const newPage = {
         id: 'sub_' + Date.now(),
-        studentId: 'stu_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        studentId: 'stu_' + cleanName
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-zA-Z0-9]/g, '_')
+          .replace(/_+/g, '_')
+          .replace(/^_|_$/g, '')
+          .toLowerCase()
+          .substring(0, 60),
         icon: PAGE_ICONS[appState.subpages.length % PAGE_ICONS.length],
         title: cleanName,
-        subtitle: 'Clique aqui para adicionar observações ou horário da aula...',
+        subtitle: 'Clique aqui para adicionar observações...',
+        parentId: null,
         songs: []
       };
+
+      if (isChild) {
+        const parentNames = parents.map((p, i) => `${i + 1}. ${p.title}`).join('\n');
+        const choice = window.prompt('Escolha o aluno (pai) pelo número:\n\n' + parentNames, '1');
+        const idx = parseInt(choice, 10) - 1;
+        if (idx >= 0 && idx < parents.length) {
+          const parent = parents[idx];
+          newPage.parentId = parent.id;
+          if (!appState.structure[parent.studentId]) {
+            appState.structure[parent.studentId] = { parentId: null, children: [] };
+          }
+          if (!appState.structure[parent.studentId].children.includes(newPage.studentId)) {
+            appState.structure[parent.studentId].children.push(newPage.studentId);
+          }
+          appState.structure[newPage.studentId] = { parentId: parent.studentId, children: [] };
+          // Expande automaticamente o pai
+          appState.expandedParents.add(parent.studentId);
+        }
+      }
+
       appState.subpages.push(newPage);
       appState.activeSubpageId = newPage.id;
       appState.bookFilter = 'all';
@@ -1831,27 +2004,7 @@ function saveEditStudentModal() {
   showToast('Dados do aluno atualizados!');
 }
 
-function confirmDeleteEditingStudent() {
-  const targetId = appState.editingStudentId;
-  if (!targetId) return;
-  const idx = appState.subpages.findIndex(p => p.id === targetId);
-  if (idx === -1) return;
-  const removedTitle = appState.subpages[idx].title || 'Aluno';
-  appState.subpages.splice(idx, 1);
-  if (appState.subpages.length === 0) {
-    const fallback = { id: 'sub_' + Date.now(), studentId: 'stu_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), icon: '🎹', title: 'Novo Aluno', subtitle: 'Adicione observações...', songs: [] };
-    appState.subpages.push(fallback);
-    appState.activeSubpageId = fallback.id;
-  } else if (appState.activeSubpageId === targetId) {
-    appState.activeSubpageId = appState.subpages[Math.min(idx, appState.subpages.length - 1)].id;
-  }
-  appState.bookFilter = 'all';
-  saveStateLocally(true);
-  renderAll();
-  updateBookStatusFilterCounts();
-  closeEditStudentModal();
-  showToast(`Aluno "${removedTitle}" excluído!`, '🗑️');
-}
+confirmDeleteEditingStudent 
 
 /* ============================================================
  *  ADICIONAR / EDITAR MÚSICA
@@ -2655,7 +2808,8 @@ function buildSheetsPayload() {
       }))
     })),
     bookMatrix: appState.bookMatrix || {},
-    studentNames: studentNames
+    studentNames: studentNames,
+    structure: appState.structure || {}
   };
 }
 
@@ -2766,7 +2920,6 @@ async function loadFromSheets() {
 
     appState.subpages = data.students.map((st, idx) => ({
       id: 'sub_sheets_' + idx + '_' + Date.now(),
-      // ID estável derivado do nome da aba (não muda entre buscas)
       studentId: 'stu_' + String(st.aba || ('aluno_' + idx))
         .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-zA-Z0-9]/g, '_')
@@ -2777,6 +2930,7 @@ async function loadFromSheets() {
       icon: PAGE_ICONS[idx % PAGE_ICONS.length],
       title: st.aba || `Aluno ${idx + 1}`,
       subtitle: 'Importado da Planilha Google',
+      parentId: null,
       songs: (st.songs || []).map((song, sIdx) => ({
         id: 'song_sheets_' + idx + '_' + sIdx + '_' + Math.random().toString(36).slice(2, 5),
         title: song.musica || '',
@@ -2790,8 +2944,14 @@ async function loadFromSheets() {
     }));
     appState.activeSubpageId = appState.subpages[0].id;
 
-    // bookMatrix (junta _Livros + _Arquivados devolvidos pelo doGet)
     appState.bookMatrix = data.bookMatrix || {};
+    appState.structure = data.structure || {};
+
+    // Reconstrói parentId a partir da structure
+    appState.subpages.forEach(page => {
+      const st = appState.structure[page.studentId];
+      if (st && st.parentId) page.parentId = st.parentId;
+    });
 
     appState.hasPendingSync = false;
     saveStateLocally(false);
