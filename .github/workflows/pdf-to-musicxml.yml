@@ -23,18 +23,30 @@ permissions:
 jobs:
   omr:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
 
       - name: Instalar poppler e Java
         run: |
           sudo apt-get update
           sudo apt-get install -y poppler-utils default-jre-headless
 
-      - name: Configurar Python
+      - name: Configurar Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Cache de checkpoints OMR e pip
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/oemer
+            ~/.cache/pip
+          key: oemer-cache-v1-${{ runner.os }}-${{ hashFiles('.github/workflows/pdf-to-musicxml.yml') }}
+          restore-keys: |
+            oemer-cache-v1-${{ runner.os }}-
 
       - name: Converter PDF em imagens
         env:
@@ -46,21 +58,43 @@ jobs:
           pdftoppm -png -r 300 "$PDF_INPUT" pages/page
           ls -la pages | tee logs/pages.txt
 
-      - name: Rodar OMR (oemer)
+      - name: Instalar e rodar OMR (oemer)
         if: ${{ (github.event.inputs.engine || 'oemer') == 'oemer' }}
         run: |
-          pip install --upgrade pip oemer > logs/pip_oemer.txt 2>&1 || true
+          set -u
+          python -m venv .venv
+          source .venv/bin/activate
+          python -m pip install --upgrade pip oemer > logs/pip_oemer.txt 2>&1
+          pip uninstall -y onnxruntime-gpu >> logs/pip_oemer.txt 2>&1 || true
+          pip install --no-deps onnxruntime >> logs/pip_oemer.txt 2>&1 || true
+
+          # Garante que checkpoints baixados no venv fiquem espelhados no cache se existirem
+          SITE_PKG=$(python -c "import site; print(site.getsitepackages()[0])")
+          mkdir -p "$HOME/.cache/oemer"
+          if [ -d "$SITE_PKG/oemer/checkpoints" ]; then
+            cp -rn "$SITE_PKG/oemer/checkpoints/." "$HOME/.cache/oemer/" 2>/dev/null || true
+            cp -rn "$HOME/.cache/oemer/." "$SITE_PKG/oemer/checkpoints/" 2>/dev/null || true
+          fi
+
           for img in pages/*.png; do
             echo "=== Processando $img ===" | tee -a logs/oemer.log
-            oemer -o out "$img" >> logs/oemer.log 2>&1 || echo "FALHOU em $img" >> logs/oemer.log
+            timeout -k 15 600 oemer -o out "$img" >> logs/oemer.log 2>&1
+            code=$?
+            echo "EXIT_CODE=$code para $img" | tee -a logs/oemer.log
           done
+
+      - name: Aviso para motor não configurado
+        if: ${{ (github.event.inputs.engine || 'oemer') != 'oemer' }}
+        run: |
+          mkdir -p logs
+          echo "Motor '${{ github.event.inputs.engine }}' ainda não configurado no workflow." | tee logs/erro.txt
 
       - name: Preparar pacote de saída e diagnóstico
         run: |
-          mkdir -p bundle
+          mkdir -p bundle/logs
           find out -type f \( -name "*.musicxml" -o -name "*.mxl" -o -name "*.xml" \) -exec cp {} bundle/ \; 2>/dev/null || true
-          cp -r logs bundle/logs 2>/dev/null || true
-          if [ -z "$(ls -A bundle 2>/dev/null)" ]; then
+          cp -r logs/. bundle/logs/ 2>/dev/null || true
+          if ! find bundle -maxdepth 1 -type f \( -name "*.musicxml" -o -name "*.mxl" -o -name "*.xml" \) | grep -q .; then
             echo "Sem saída OMR nesta execução" > bundle/aviso.txt
           fi
           ls -laR bundle
