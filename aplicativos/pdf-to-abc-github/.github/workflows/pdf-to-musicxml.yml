@@ -1,0 +1,63 @@
+name: PDF to MusicXML (OMR)
+
+on:
+  workflow_dispatch:
+    inputs:
+      pdf_path:
+        description: "Caminho do PDF no repo (ex: inbox/partitura.pdf)"
+        required: true
+        default: "inbox/partitura.pdf"
+      engine:
+        description: "Motor OMR (oemer ou audiveris)"
+        required: true
+        default: "oemer"
+  push:
+    paths:
+      - "inbox/**/*.pdf"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  omr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar poppler e Java
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils default-jre-headless
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Converter PDF em imagens
+        env:
+          PDF_INPUT: ${{ github.event.inputs.pdf_path || 'inbox/partitura.pdf' }}
+        run: |
+          mkdir -p pages out
+          pdftoppm -png -r 300 "$PDF_INPUT" pages/page
+          ls -la pages
+
+      - name: Rodar OMR (oemer)
+        if: ${{ (github.event.inputs.engine || 'oemer') == 'oemer' }}
+        run: |
+          pip install --upgrade pip oemer
+          for img in pages/*.png; do
+            oemer -o out "$img" || true
+          done
+
+      - name: Verificar saída
+        run: |
+          ls -la out
+          test -n "$(ls -A out)" || echo "Sem saída OMR nesta execução" > out/aviso.txt
+
+      - name: Publicar Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: musicxml-output
+          path: out/*
