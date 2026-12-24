@@ -1044,6 +1044,23 @@ function initApp() {
     if (!page.studentId) page.studentId = 'stu_' + (page.id || idx) + '_' + idx;
   });
 
+  // Migração: emoji → ID de imagem
+  const emojiMap = {
+    '🎹': 'tecladoeletronico',
+    '🎸': 'violaoclassico',
+    '🎻': 'violino',
+    '🎷': 'saxofonealto',
+    '🎺': 'trompete',
+    '🥁': 'bateria',
+    '🎤': 'tecladoeletronico',
+    '🎼': 'tecladoeletronico',
+    '🎵': 'tecladoeletronico',
+    '🎶': 'tecladoeletronico'
+  };
+  appState.subpages.forEach(page => {
+    if (page.icon && emojiMap[page.icon]) page.icon = emojiMap[page.icon];
+  });
+
   try {
     const bm = JSON.parse(localStorage.getItem(BOOK_MATRIX_KEY) || '{}');
     appState.bookMatrix = (bm && typeof bm === 'object') ? bm : {};
@@ -1059,7 +1076,6 @@ function initApp() {
     appState.expandedParents = new Set(Array.isArray(ep) ? ep : []);
   } catch (e) { appState.expandedParents = new Set(); }
 
-  // Reconstrói parentId nos filhos a partir da structure
   appState.subpages.forEach(page => {
     const st = appState.structure[page.studentId];
     if (st && st.parentId) page.parentId = st.parentId;
@@ -1384,7 +1400,7 @@ function renderSidebar() {
       left.appendChild(arrow);
     }
 
-    // Ícone: pai com filhos NÃO mostra ícone; pai sem filhos mostra
+    // Ícone: pai com filhos NÃO mostra ícone; pai sem filhos mostra (imagem)
     if (!hasChildren) {
       const iconWrap = document.createElement('span');
       iconWrap.innerHTML = renderIconHtml(parent.icon, 'w-5 h-5', '🎹');
@@ -1518,6 +1534,8 @@ function renderActivePage() {
   if (!page) return;
 
   const isParentPage = isParent(page);
+
+  // Header emoji/ícone
   const headerEmoji = document.getElementById('headerPageEmoji');
   if (headerEmoji) {
     if (isParentPage) {
@@ -1527,11 +1545,23 @@ function renderActivePage() {
     }
   }
 
+  // Título
   document.getElementById('headerPageTitle').textContent = page.title || 'Sem título';
-  document.getElementById('pageIconBtn').innerHTML = renderIconHtml(page.icon, 'w-8 h-8', '🎹');
+
+  // Botão do ícone (pageIconBtn) — se for pai, mostra 📁; senão, a imagem
+  const pageIconBtn = document.getElementById('pageIconBtn');
+  if (pageIconBtn) {
+    if (isParentPage) {
+      pageIconBtn.textContent = '📁';
+    } else {
+      pageIconBtn.innerHTML = renderIconHtml(page.icon, 'w-8 h-8', '🎹');
+    }
+  }
+
   document.getElementById('pageTitleInput').value = page.title || '';
   document.getElementById('pageSubtitleInput').value = page.subtitle || '';
 
+  // Header esmaecido se for pai
   const header = document.getElementById('lessonHeaderBlock');
   if (header) {
     if (isParentPage) header.classList.add('opacity-60');
@@ -1995,7 +2025,7 @@ function createNewSubpage() {
           .replace(/^_|_$/g, '')
           .toLowerCase()
           .substring(0, 60),
-        icon: PAGE_ICONS[appState.subpages.length % PAGE_ICONS.length],
+        icon: PAGE_ICONS[appState.subpages.length % PAGE_ICONS.length].id,
         title: cleanName,
         subtitle: 'Clique aqui para adicionar observações...',
         parentId: null,
@@ -2016,7 +2046,6 @@ function createNewSubpage() {
             appState.structure[parent.studentId].children.push(newPage.studentId);
           }
           appState.structure[newPage.studentId] = { parentId: parent.studentId, children: [] };
-          // Expande automaticamente o pai
           appState.expandedParents.add(parent.studentId);
         }
       }
@@ -3105,7 +3134,7 @@ async function loadFromSheets() {
     }));
     appState.activeSubpageId = appState.subpages[0].id;
 
-    // Migração: se o icon for emoji antigo, converte para ID de imagem
+    // Migração: emoji → ID de imagem
     const emojiMap = {
       '🎹': 'tecladoeletronico',
       '🎸': 'violaoclassico',
@@ -3122,21 +3151,14 @@ async function loadFromSheets() {
       if (page.icon && emojiMap[page.icon]) page.icon = emojiMap[page.icon];
     });
 
-    // bookMatrix (junta _Livros + _Arquivados devolvidos pelo doGet)
     appState.bookMatrix = data.bookMatrix || {};
-
-    // structure (hierarquia pai → filhos, da aba _Estrutura)
     appState.structure = data.structure || {};
 
-    // Reconstrói parentId nos filhos a partir da structure
     appState.subpages.forEach(page => {
       const st = appState.structure[page.studentId];
-      if (st && st.parentId) {
-        page.parentId = st.parentId;
-      }
+      if (st && st.parentId) page.parentId = st.parentId;
     });
 
-    // Reconstrói children nos pais a partir dos parentId (redundância segura)
     appState.subpages.forEach(page => {
       if (page.parentId) {
         if (!appState.structure[page.parentId]) {
