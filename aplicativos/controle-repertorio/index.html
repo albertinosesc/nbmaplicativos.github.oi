@@ -2735,20 +2735,38 @@ async function syncNow() { if (!appState.sheetsUrl) { openSheetsModal(); return;
 async function loadFromSheets() {
   const inputEl = document.getElementById('appsScriptUrlInput');
   const inputVal = ((inputEl && inputEl.value) || appState.sheetsUrl || '').trim();
-  if (!inputVal) { setSheetsFeedback('Cole a URL do Web App antes de buscar.', 'error'); openSheetsModal(); return; }
+  if (!inputVal) {
+    setSheetsFeedback('Cole a URL do Web App antes de buscar da planilha.', 'error');
+    openSheetsModal();
+    return;
+  }
   appState.sheetsUrl = inputVal;
   localStorage.setItem(SHEETS_URL_KEY, inputVal);
   updateSyncUIState();
   setSheetsFeedback('Buscando abas da Planilha Google...', 'info');
+
   try {
     const res = await fetch(inputVal);
     const data = await res.json();
-    if (!data || data.status === 'error') { setSheetsFeedback(`Erro: ${(data && data.message) || 'desconhecido'}`, 'error'); return; }
-    if (!Array.isArray(data.students) || data.students.length === 0) { setSheetsFeedback('Nenhuma aba de aluno encontrada.', 'error'); return; }
+    if (!data || data.status === 'error') {
+      setSheetsFeedback(`Erro na planilha: ${(data && data.message) || 'desconhecido'}`, 'error');
+      return;
+    }
+    if (!Array.isArray(data.students) || data.students.length === 0) {
+      setSheetsFeedback('Nenhuma aba de aluno encontrada na planilha.', 'error');
+      return;
+    }
 
     appState.subpages = data.students.map((st, idx) => ({
       id: 'sub_sheets_' + idx + '_' + Date.now(),
-      studentId: 'stu_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 6),
+      // ID estável derivado do nome da aba (não muda entre buscas)
+      studentId: 'stu_' + String(st.aba || ('aluno_' + idx))
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_|_$/g, '')
+        .toLowerCase()
+        .substring(0, 60),
       icon: PAGE_ICONS[idx % PAGE_ICONS.length],
       title: st.aba || `Aluno ${idx + 1}`,
       subtitle: 'Importado da Planilha Google',
@@ -2765,17 +2783,15 @@ async function loadFromSheets() {
     }));
     appState.activeSubpageId = appState.subpages[0].id;
 
+    // bookMatrix (junta _Livros + _Arquivados devolvidos pelo doGet)
     appState.bookMatrix = data.bookMatrix || {};
-    appState.subpages.forEach((page, idx) => {
-      if (!page.studentId) page.studentId = 'stu_' + (page.id || idx) + '_' + idx;
-    });
 
     appState.hasPendingSync = false;
     saveStateLocally(false);
     updateSyncUIState();
     renderAll();
     updateBookStatusFilterCounts();
-    setSheetsFeedback(`Buscadas ${appState.subpages.length} aba(s)!`, 'success');
+    setSheetsFeedback(`Buscadas ${appState.subpages.length} aba(s) da Planilha Google!`, 'success');
     showToast('Dados buscados da Planilha Google!');
   } catch (err) {
     setSheetsFeedback('Não foi possível buscar da planilha.', 'error');
