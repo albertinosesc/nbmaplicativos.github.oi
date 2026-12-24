@@ -27,7 +27,6 @@ jobs:
     env:
       PDF_INPUT: ${{ github.event.inputs.pdf_path || 'aplicativos/pdf-to-abc-github/inbox/partitura.pdf' }}
       OMR_ENGINE: ${{ github.event.inputs.engine || 'oemer' }}
-      # Opcional: defina AUDIVERIS_ZIP_URL em Repository Variables se quiser usar Audiveris via download
       AUDIVERIS_ZIP_URL: ${{ vars.AUDIVERIS_ZIP_URL || '' }}
     steps:
       - name: Checkout do repositório
@@ -66,42 +65,37 @@ jobs:
           path: |
             ~/.cache/oemer
             .oemer-checkpoints
-          key: oemer-checkpoints-v4-${{ runner.os }}
+          key: oemer-checkpoints-v5-${{ runner.os }}
           restore-keys: |
-            oemer-checkpoints-v4-
+            oemer-checkpoints-v5-
 
       - name: Rodar OMR (oemer)
         if: ${{ env.OMR_ENGINE == 'oemer' }}
         run: |
-          set -u
+          set -euo pipefail
           python -m venv .venv
           source .venv/bin/activate
 
           python -m pip install --upgrade pip >> logs/pip_oemer.txt 2>&1
-          if ! pip install oemer >> logs/pip_oemer.txt 2>&1; then
-            echo "Falha ao instalar oemer. Veja logs/pip_oemer.txt" | tee -a logs/erro.txt
-            exit 1
-          fi
+          pip install "numpy<2" "onnxruntime==1.17.3" oemer >> logs/pip_oemer.txt 2>&1
 
           SITE_PKG=$(python -c "import site; print(site.getsitepackages()[0])")
           CKPT_DIR="$SITE_PKG/oemer/checkpoints"
-          mkdir -p "$CKPT_DIR" "$HOME/.cache/oemer" .oemer-checkpoints
+          mkdir -p "$CKPT_DIR" "$HOME/.cache/oemer" .oemer-checkpoints out
 
           cp -rn .oemer-checkpoints/. "$CKPT_DIR/" 2>/dev/null || true
           cp -rn "$HOME/.cache/oemer/." "$CKPT_DIR/" 2>/dev/null || true
 
           shopt -s nullglob
           imgs=(pages/*.png)
-          if [ ${#imgs[@]} -eq 0 ]; then
-            echo "Nenhuma imagem PNG gerada." | tee -a logs/erro.txt
-            exit 1
-          fi
+          [ ${#imgs[@]} -gt 0 ] || { echo "Nenhuma imagem PNG gerada." | tee -a logs/erro.txt; exit 1; }
 
           for img in "${imgs[@]}"; do
             echo "=== Processando $img ===" | tee -a logs/oemer.log
-            timeout -k 15 600 oemer -o out "$img" >> logs/oemer.log 2>&1
+            timeout -k 15 600 oemer -o out "$img" 2>&1 | tee -a logs/oemer.log
             code=$?
             echo "EXIT_CODE=$code para $img" | tee -a logs/oemer.log
+            [ "$code" -eq 0 ] || exit "$code"
           done
 
           cp -rn "$CKPT_DIR/." .oemer-checkpoints/ 2>/dev/null || true
