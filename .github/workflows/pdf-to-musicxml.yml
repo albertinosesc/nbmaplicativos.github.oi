@@ -24,11 +24,16 @@ jobs:
   omr:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      PDF_INPUT: ${{ github.event.inputs.pdf_path || 'aplicativos/pdf-to-abc-github/inbox/partitura.pdf' }}
+      OMR_ENGINE: ${{ github.event.inputs.engine || 'oemer' }}
+      # Opcional: defina AUDIVERIS_ZIP_URL em Repository Variables se quiser usar Audiveris via download
+      AUDIVERIS_ZIP_URL: ${{ vars.AUDIVERIS_ZIP_URL || '' }}
     steps:
       - name: Checkout do repositório
         uses: actions/checkout@v4
 
-      - name: Preparar diretórios iniciais
+      - name: Preparar diretórios
         run: |
           mkdir -p pages out logs bundle/logs
 
@@ -36,38 +41,37 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends poppler-utils default-jre-headless
-
-      - name: Configurar Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: "pip"
-
-      - name: Cache de checkpoints OMR
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/oemer
-            .oemer-checkpoints
-          key: oemer-checkpoints-v2-${{ runner.os }}
-          restore-keys: |
-            oemer-checkpoints-v2-
+          sudo apt-get install -y --no-install-recommends poppler-utils default-jre-headless unzip curl
 
       - name: Converter PDF em imagens
-        env:
-          PDF_INPUT: ${{ github.event.inputs.pdf_path || 'aplicativos/pdf-to-abc-github/inbox/partitura.pdf' }}
         run: |
           set -euo pipefail
           if [ ! -f "$PDF_INPUT" ]; then
-            echo "PDF não encontrado na branch: $PDF_INPUT" | tee -a logs/erro.txt
+            echo "PDF não encontrado: $PDF_INPUT" | tee -a logs/erro.txt
             exit 1
           fi
           pdftoppm -png -r 300 "$PDF_INPUT" pages/page
           ls -la pages | tee logs/pages.txt
 
-      - name: Instalar e rodar OMR (oemer)
-        if: ${{ (github.event.inputs.engine || 'oemer') == 'oemer' }}
+      - name: Configurar Python 3.11 (oemer)
+        if: ${{ env.OMR_ENGINE == 'oemer' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache de checkpoints oemer
+        if: ${{ env.OMR_ENGINE == 'oemer' }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/oemer
+            .oemer-checkpoints
+          key: oemer-checkpoints-v4-${{ runner.os }}
+          restore-keys: |
+            oemer-checkpoints-v4-
+
+      - name: Rodar OMR (oemer)
+        if: ${{ env.OMR_ENGINE == 'oemer' }}
         run: |
           set -u
           python -m venv .venv
@@ -75,7 +79,7 @@ jobs:
 
           python -m pip install --upgrade pip >> logs/pip_oemer.txt 2>&1
           if ! pip install oemer >> logs/pip_oemer.txt 2>&1; then
-            echo "Falha ao instalar oemer" >> logs/erro.txt
+            echo "Falha ao instalar oemer. Veja logs/pip_oemer.txt" | tee -a logs/erro.txt
             exit 1
           fi
 
@@ -83,14 +87,13 @@ jobs:
           CKPT_DIR="$SITE_PKG/oemer/checkpoints"
           mkdir -p "$CKPT_DIR" "$HOME/.cache/oemer" .oemer-checkpoints
 
-          # Restaura checkpoints cacheados se existirem
           cp -rn .oemer-checkpoints/. "$CKPT_DIR/" 2>/dev/null || true
           cp -rn "$HOME/.cache/oemer/." "$CKPT_DIR/" 2>/dev/null || true
 
           shopt -s nullglob
           imgs=(pages/*.png)
           if [ ${#imgs[@]} -eq 0 ]; then
-            echo "Nenhuma imagem PNG gerada pelo pdftoppm." | tee -a logs/erro.txt
+            echo "Nenhuma imagem PNG gerada." | tee -a logs/erro.txt
             exit 1
           fi
 
@@ -101,14 +104,35 @@ jobs:
             echo "EXIT_CODE=$code para $img" | tee -a logs/oemer.log
           done
 
-          # Salva checkpoints baixados para o cache do próximo run
           cp -rn "$CKPT_DIR/." .oemer-checkpoints/ 2>/dev/null || true
           cp -rn "$CKPT_DIR/." "$HOME/.cache/oemer/" 2>/dev/null || true
 
-      - name: Aviso para motor não configurado
-        if: ${{ (github.event.inputs.engine || 'oemer') != 'oemer' }}
+      - name: Rodar OMR (audiveris)
+        if: ${{ env.OMR_ENGINE == 'audiveris' }}
         run: |
-          echo "Motor '${{ github.event.inputs.engine }}' ainda não configurado no workflow." | tee -a logs/erro.txt
+          set -euo pipefail
+          if [ -z "$AUDIVERIS_ZIP_URL" ]; then
+            echo "AUDIVERIS_ZIP_URL não configurado nas Variables do repositório." | tee -a logs/erro.txt
+            exit 1
+          fi
+
+          mkdir -p /tmp/audiveris
+          curl -fsSL "$AUDIVERIS_ZIP_URL" -o /tmp/audiveris/dist.zip
+          unzip -q /tmp/audiveris/dist.zip -d /tmp/audiveris/app
+
+          BIN_PATH=$(find /tmp/audiveris/app -type f -executable -name "audiveris" | head -n 1 || true)
+          if [ -z "$BIN_PATH" ]; then
+            echo "Executável audiveris não encontrado no pacote." | tee -a logs/erro.txt
+            exit 1
+          fi
+
+          "$BIN_PATH" -batch -export -output out "$PDF_INPUT" >> logs/audiveris.log 2>&1
+
+      - name: Motor inválido
+        if: ${{ env.OMR_ENGINE != 'oemer' && env.OMR_ENGINE != 'audiveris' }}
+        run: |
+          echo "Motor OMR desconhecido: $OMR_ENGINE" | tee -a logs/erro.txt
+          exit 1
 
       - name: Preparar pacote de saída e diagnóstico
         if: always()
@@ -117,7 +141,7 @@ jobs:
           find out -type f \( -name "*.musicxml" -o -name "*.mxl" -o -name "*.xml" \) -exec cp {} bundle/ \; 2>/dev/null || true
           cp -r logs/. bundle/logs/ 2>/dev/null || true
           if ! find bundle -maxdepth 1 -type f \( -name "*.musicxml" -o -name "*.mxl" -o -name "*.xml" \) | grep -q .; then
-            echo "Sem saída OMR nesta execução" > bundle/aviso.txt
+            echo "Sem saída MusicXML/MXL nesta execução." > bundle/aviso.txt
           fi
           ls -laR bundle || true
 
