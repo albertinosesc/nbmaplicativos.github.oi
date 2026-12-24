@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       pdf_path:
-        description: "Caminho do PDF no repo (ex: inbox/partitura.pdf)"
+        description: "Caminho do PDF no repo"
         required: true
-        default: "inbox/partitura.pdf"
+        default: "aplicativos/pdf-to-abc-github/inbox/partitura.pdf"
       engine:
         description: "Motor OMR (oemer ou audiveris)"
         required: true
@@ -14,6 +14,7 @@ on:
   push:
     paths:
       - "inbox/**/*.pdf"
+      - "aplicativos/pdf-to-abc-github/inbox/**/*.pdf"
 
 permissions:
   contents: write
@@ -37,27 +38,36 @@ jobs:
 
       - name: Converter PDF em imagens
         env:
-          PDF_INPUT: ${{ github.event.inputs.pdf_path || 'inbox/partitura.pdf' }}
+          PDF_INPUT: ${{ github.event.inputs.pdf_path || 'aplicativos/pdf-to-abc-github/inbox/partitura.pdf' }}
         run: |
-          mkdir -p pages out
+          set -euo pipefail
+          mkdir -p pages out logs
+          test -f "$PDF_INPUT" || { echo "PDF não encontrado: $PDF_INPUT" | tee logs/erro.txt; exit 1; }
           pdftoppm -png -r 300 "$PDF_INPUT" pages/page
-          ls -la pages
+          ls -la pages | tee logs/pages.txt
 
       - name: Rodar OMR (oemer)
         if: ${{ (github.event.inputs.engine || 'oemer') == 'oemer' }}
         run: |
-          pip install --upgrade pip oemer
+          pip install --upgrade pip oemer > logs/pip_oemer.txt 2>&1 || true
           for img in pages/*.png; do
-            oemer -o out "$img" || true
+            echo "=== Processando $img ===" | tee -a logs/oemer.log
+            oemer -o out "$img" >> logs/oemer.log 2>&1 || echo "FALHOU em $img" >> logs/oemer.log
           done
 
-      - name: Verificar saída
+      - name: Preparar pacote de saída e diagnóstico
         run: |
-          ls -la out
-          test -n "$(ls -A out)" || echo "Sem saída OMR nesta execução" > out/aviso.txt
+          mkdir -p bundle
+          find out -type f \( -name "*.musicxml" -o -name "*.mxl" -o -name "*.xml" \) -exec cp {} bundle/ \; 2>/dev/null || true
+          cp -r logs bundle/logs 2>/dev/null || true
+          if [ -z "$(ls -A bundle 2>/dev/null)" ]; then
+            echo "Sem saída OMR nesta execução" > bundle/aviso.txt
+          fi
+          ls -laR bundle
 
       - name: Publicar Artifact
         uses: actions/upload-artifact@v4
         with:
           name: musicxml-output
-          path: out/*
+          path: bundle/
+          if-no-files-found: warn
