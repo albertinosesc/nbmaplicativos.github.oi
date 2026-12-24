@@ -17,44 +17,52 @@ on:
       - "aplicativos/pdf-to-abc-github/inbox/**/*.pdf"
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 jobs:
   omr:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: Checkout do repositório
         uses: actions/checkout@v4
 
+      - name: Preparar diretórios iniciais
+        run: |
+          mkdir -p pages out logs bundle/logs
+
       - name: Instalar poppler e Java
         run: |
-          sudo apt-get update
-          sudo apt-get install -y poppler-utils default-jre-headless
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends poppler-utils default-jre-headless
 
       - name: Configurar Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
 
-      - name: Cache de checkpoints OMR e pip
+      - name: Cache de checkpoints OMR
         uses: actions/cache@v4
         with:
           path: |
             ~/.cache/oemer
-            ~/.cache/pip
-          key: oemer-cache-v1-${{ runner.os }}-${{ hashFiles('.github/workflows/pdf-to-musicxml.yml') }}
+            .oemer-checkpoints
+          key: oemer-checkpoints-v2-${{ runner.os }}
           restore-keys: |
-            oemer-cache-v1-${{ runner.os }}-
+            oemer-checkpoints-v2-
 
       - name: Converter PDF em imagens
         env:
           PDF_INPUT: ${{ github.event.inputs.pdf_path || 'aplicativos/pdf-to-abc-github/inbox/partitura.pdf' }}
         run: |
           set -euo pipefail
-          mkdir -p pages out logs
-          test -f "$PDF_INPUT" || { echo "PDF não encontrado: $PDF_INPUT" | tee logs/erro.txt; exit 1; }
+          if [ ! -f "$PDF_INPUT" ]; then
+            echo "PDF não encontrado na branch: $PDF_INPUT" | tee -a logs/erro.txt
+            exit 1
+          fi
           pdftoppm -png -r 300 "$PDF_INPUT" pages/page
           ls -la pages | tee logs/pages.txt
 
@@ -64,32 +72,46 @@ jobs:
           set -u
           python -m venv .venv
           source .venv/bin/activate
-          python -m pip install --upgrade pip oemer > logs/pip_oemer.txt 2>&1
-          pip uninstall -y onnxruntime-gpu >> logs/pip_oemer.txt 2>&1 || true
-          pip install --no-deps onnxruntime >> logs/pip_oemer.txt 2>&1 || true
 
-          # Garante que checkpoints baixados no venv fiquem espelhados no cache se existirem
-          SITE_PKG=$(python -c "import site; print(site.getsitepackages()[0])")
-          mkdir -p "$HOME/.cache/oemer"
-          if [ -d "$SITE_PKG/oemer/checkpoints" ]; then
-            cp -rn "$SITE_PKG/oemer/checkpoints/." "$HOME/.cache/oemer/" 2>/dev/null || true
-            cp -rn "$HOME/.cache/oemer/." "$SITE_PKG/oemer/checkpoints/" 2>/dev/null || true
+          python -m pip install --upgrade pip >> logs/pip_oemer.txt 2>&1
+          if ! pip install oemer >> logs/pip_oemer.txt 2>&1; then
+            echo "Falha ao instalar oemer" >> logs/erro.txt
+            exit 1
           fi
 
-          for img in pages/*.png; do
+          SITE_PKG=$(python -c "import site; print(site.getsitepackages()[0])")
+          CKPT_DIR="$SITE_PKG/oemer/checkpoints"
+          mkdir -p "$CKPT_DIR" "$HOME/.cache/oemer" .oemer-checkpoints
+
+          # Restaura checkpoints cacheados se existirem
+          cp -rn .oemer-checkpoints/. "$CKPT_DIR/" 2>/dev/null || true
+          cp -rn "$HOME/.cache/oemer/." "$CKPT_DIR/" 2>/dev/null || true
+
+          shopt -s nullglob
+          imgs=(pages/*.png)
+          if [ ${#imgs[@]} -eq 0 ]; then
+            echo "Nenhuma imagem PNG gerada pelo pdftoppm." | tee -a logs/erro.txt
+            exit 1
+          fi
+
+          for img in "${imgs[@]}"; do
             echo "=== Processando $img ===" | tee -a logs/oemer.log
             timeout -k 15 600 oemer -o out "$img" >> logs/oemer.log 2>&1
             code=$?
             echo "EXIT_CODE=$code para $img" | tee -a logs/oemer.log
           done
 
+          # Salva checkpoints baixados para o cache do próximo run
+          cp -rn "$CKPT_DIR/." .oemer-checkpoints/ 2>/dev/null || true
+          cp -rn "$CKPT_DIR/." "$HOME/.cache/oemer/" 2>/dev/null || true
+
       - name: Aviso para motor não configurado
         if: ${{ (github.event.inputs.engine || 'oemer') != 'oemer' }}
         run: |
-          mkdir -p logs
-          echo "Motor '${{ github.event.inputs.engine }}' ainda não configurado no workflow." | tee logs/erro.txt
+          echo "Motor '${{ github.event.inputs.engine }}' ainda não configurado no workflow." | tee -a logs/erro.txt
 
       - name: Preparar pacote de saída e diagnóstico
+        if: always()
         run: |
           mkdir -p bundle/logs
           find out -type f \( -name "*.musicxml" -o -name "*.mxl" -o -name "*.xml" \) -exec cp {} bundle/ \; 2>/dev/null || true
@@ -97,11 +119,12 @@ jobs:
           if ! find bundle -maxdepth 1 -type f \( -name "*.musicxml" -o -name "*.mxl" -o -name "*.xml" \) | grep -q .; then
             echo "Sem saída OMR nesta execução" > bundle/aviso.txt
           fi
-          ls -laR bundle
+          ls -laR bundle || true
 
       - name: Publicar Artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: musicxml-output
           path: bundle/
-          if-no-files-found: warn
+          if-no-files-found: ignore
