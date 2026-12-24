@@ -3135,58 +3135,58 @@ async function loadFromSheets() {
       return;
     }
 
-    appState.subpages = data.students.map((st, idx) => ({
-      id: 'sub_sheets_' + idx + '_' + Date.now(),
-      studentId: 'stu_' + String(st.aba || ('aluno_' + idx))
+    // Preserva o appState atual (bookMatrix, structure, icons) antes de sobrescrever
+    const oldBookMatrix = appState.bookMatrix || {};
+    const oldStructure = appState.structure || {};
+    const oldSubpages = appState.subpages || [];
+
+    appState.subpages = data.students.map((st, idx) => {
+      const studentId = 'stu_' + String(st.aba || ('aluno_' + idx))
         .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-zA-Z0-9]/g, '_')
         .replace(/_+/g, '_')
         .replace(/^_|_$/g, '')
         .toLowerCase()
-        .substring(0, 60),
-      icon: PAGE_ICONS[idx % PAGE_ICONS.length].id,
-      title: st.aba || `Aluno ${idx + 1}`,
-      subtitle: 'Importado da Planilha Google',
-      parentId: null,
-      songs: (st.songs || []).map((song, sIdx) => ({
-        id: 'song_sheets_' + idx + '_' + sIdx + '_' + Math.random().toString(36).slice(2, 5),
-        title: song.musica || '',
-        book: song.livro || 'Geral',
-        status: song.domina ? 'Dominada' : (song.emAndamento ? 'Andamento Lento' : 'Leitura'),
-        mastered: Boolean(song.domina),
-        inProgress: Boolean(song.emAndamento) && !Boolean(song.domina),
-        masteredDate: song.domina ? new Date().toLocaleDateString('pt-BR') : '',
-        notes: ''
-      }))
-    }));
+        .substring(0, 60);
+
+      // Mantém o icon atual do aluno (se já existia)
+      const oldPage = oldSubpages.find(p => p.studentId === studentId);
+      const icon = oldPage?.icon || PAGE_ICONS[idx % PAGE_ICONS.length].id;
+
+      return {
+        id: 'sub_sheets_' + idx + '_' + Date.now(),
+        studentId,
+        icon,
+        title: st.aba || `Aluno ${idx + 1}`,
+        subtitle: 'Importado da Planilha Google',
+        parentId: null,
+        songs: (st.songs || []).map((song, sIdx) => ({
+          id: 'song_sheets_' + idx + '_' + sIdx + '_' + Math.random().toString(36).slice(2, 5),
+          title: song.musica || '',
+          book: song.livro || 'Geral',
+          status: song.domina ? 'Dominada' : (song.emAndamento ? 'Andamento Lento' : 'Leitura'),
+          mastered: Boolean(song.domina),
+          inProgress: Boolean(song.emAndamento) && !Boolean(song.domina),
+          masteredDate: song.domina ? new Date().toLocaleDateString('pt-BR') : '',
+          notes: ''
+        }))
+      };
+    });
     appState.activeSubpageId = appState.subpages[0].id;
 
-    // Normaliza: se icon for objeto {id, ...}, extrai o id
-    appState.subpages.forEach(page => {
-      if (page.icon && typeof page.icon === 'object' && page.icon.id) {
-        page.icon = page.icon.id;
-      }
-    });
+    // bookMatrix: preserva o atual se o data.bookMatrix vier vazio
+    if (data.bookMatrix && Object.keys(data.bookMatrix).length > 0) {
+      appState.bookMatrix = data.bookMatrix;
+    } else {
+      appState.bookMatrix = oldBookMatrix;
+    }
 
-    // Migração: emoji → ID de imagem
-    const emojiMap = {
-      '🎹': 'tecladoeletronico',
-      '🎸': 'violaoclassico',
-      '🎻': 'violino',
-      '🎷': 'saxofonealto',
-      '🎺': 'trompete',
-      '🥁': 'bateria',
-      '🎤': 'tecladoeletronico',
-      '🎼': 'tecladoeletronico',
-      '🎵': 'tecladoeletronico',
-      '🎶': 'tecladoeletronico'
-    };
-    appState.subpages.forEach(page => {
-      if (page.icon && emojiMap[page.icon]) page.icon = emojiMap[page.icon];
-    });
-
-    appState.bookMatrix = data.bookMatrix || {};
-    appState.structure = data.structure || {};
+    // structure: preserva o atual se o data.structure vier vazio
+    if (data.structure && Object.keys(data.structure).length > 0) {
+      appState.structure = data.structure;
+    } else {
+      appState.structure = oldStructure;
+    }
 
     // Reconstrói parentId nos filhos a partir da structure
     appState.subpages.forEach(page => {
@@ -3217,7 +3217,6 @@ async function loadFromSheets() {
     setSheetsFeedback('Não foi possível buscar da planilha.', 'error');
   }
 }
-
 /* ============================================================
  *  DIALOGS
  * ============================================================ */
