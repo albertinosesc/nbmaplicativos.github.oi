@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PDF → MusicXML / ABC (GitHub Actions)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+    }
+    .wrap { max-width: 1060px; margin: 0 auto; display: grid; gap: 16px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.25rem; }
+    p { margin: 0; color: var(--muted); font-size: 0.92rem; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+    input, select, textarea {
+      background: #0b1220;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.9rem;
+    }
+    input[type="text"], input[type="password"] { flex: 1; min-width: 210px; }
+    button {
+      background: var(--accent);
+      color: #06202c;
+      border: 0;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary { background: #334155; color: var(--text); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+    canvas { max-width: 100%; border-radius: 6px; background: #fff; display: block; margin-top: 10px; }
+    textarea { width: 100%; min-height: 240px; font-family: ui-monospace, Consolas, monospace; margin-top: 10px; }
+    .status { font-size: 0.88rem; color: var(--accent); margin-top: 10px; min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>PDF → MusicXML (GitHub Actions)</h1>
+      <p>
+        Envie o PDF para <code>inbox/</code> no GitHub para disparar o Actions automaticamente, ou use o
+        disparo manual abaixo (o token fica apenas em memória, nunca é salvo).
+      </p>
+      <div class="row">
+        <input id="owner" type="text" placeholder="Usuário ou org (ex: albertinosesc)" />
+        <input id="repo" type="text" placeholder="Repositório (ex: pdf-to-abc-github)" />
+        <input id="pdfPath" type="text" value="inbox/partitura.pdf" placeholder="Caminho no repo" />
+      </div>
+      <div class="row">
+        <select id="engine">
+          <option value="oemer">oemer (Python)</option>
+          <option value="audiveris">audiveris (Java)</option>
+        </select>
+        <input id="token" type="password" placeholder="Fine-grained PAT (apenas para workflow_dispatch)" />
+        <button id="dispatchBtn" type="button">Disparar Actions</button>
+      </div>
+      <div id="status" class="status"></div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <strong>Pré-visualização local do PDF</strong>
+        <div class="row">
+          <input id="pdfFile" type="file" accept="application/pdf" />
+          <input id="pageNum" type="number" min="1" value="1" style="width:76px" />
+          <button id="renderBtn" class="secondary" type="button">Ver página</button>
+        </div>
+        <canvas id="pdfCanvas"></canvas>
+      </div>
+
+      <div class="card">
+        <strong>Teste rápido de MusicXML (local)</strong>
+        <div class="row">
+          <input id="quickNotes" type="text" value="C4 D4 E4 F4 G4 A4 B4 C5" />
+          <button id="genFallbackBtn" class="secondary" type="button">Gerar XML</button>
+          <button id="downloadBtn" class="secondary" type="button">Baixar .musicxml</button>
+        </div>
+        <textarea id="xmlOut" spellcheck="false"></textarea>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as pdfjsLib from "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs";
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
+
+    const statusEl = document.getElementById("status");
+    const setStatus = (msg) => { statusEl.textContent = msg; };
+
+    let pdfDoc = null;
+    const canvas = document.getElementById("pdfCanvas");
+    const pageNumInput = document.getElementById("pageNum");
+
+    document.getElementById("pdfFile").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      pdfDoc = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      pageNumInput.max = pdfDoc.numPages;
+      setStatus(`PDF carregado (${pdfDoc.numPages} página(s)).`);
+      await renderPage();
+    });
+
+    async function renderPage() {
+      if (!pdfDoc) return;
+      const p = Math.min(Math.max(1, Number(pageNumInput.value) || 1), pdfDoc.numPages);
+      pageNumInput.value = p;
+      const page = await pdfDoc.getPage(p);
+      const vp = page.getViewport({ scale: 1.35 });
+      canvas.width = vp.width;
+      canvas.height = vp.height;
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+    }
+    document.getElementById("renderBtn").addEventListener("click", renderPage);
+
+    document.getElementById("dispatchBtn").addEventListener("click", async () => {
+      const owner = document.getElementById("owner").value.trim();
+      const repo = document.getElementById("repo").value.trim();
+      const pdf_path = document.getElementById("pdfPath").value.trim();
+      const engine = document.getElementById("engine").value;
+      const token = document.getElementById("token").value.trim();
+      if (!owner || !repo || !token) {
+        return setStatus("Preencha owner, repo e um token com permissão Actions: Read and write.");
+      }
+      setStatus("Disparando workflow no GitHub...");
+      const url = `https://api.github.com/repos/${owner}/${repo}/actions/workflows/pdf-to-musicxml.yml/dispatches`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ ref: "main", inputs: { pdf_path, engine } })
+      });
+      setStatus(res.ok ? "Workflow disparado! Baixe o resultado na aba Actions." : `Erro HTTP ${res.status}.`);
+    });
+
+    const xmlOut = document.getElementById("xmlOut");
+    document.getElementById("genFallbackBtn").addEventListener("click", () => {
+      const notes = document.getElementById("quickNotes").value.trim().split(/\s+/).filter(Boolean);
+      const body = notes.map((t) => {
+        const m = t.match(/^([A-G])([#b]?)(-?\d)$/i);
+        if (!m) return "";
+        const alter = m[2] === "#" ? "<alter>1</alter>" : m[2] === "b" ? "<alter>-1</alter>" : "";
+        return `<note><pitch><step>${m[1].toUpperCase()}</step>${alter}<octave>${m[3]}</octave></pitch><duration>1</duration><type>quarter</type></note>`;
+      }).join("\n      ");
+
+      xmlOut.value = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Music</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+      ${body || "<note><rest/><duration>4</duration><type>whole</type></note>"}
+    </measure>
+  </part>
+</score-partwise>`;
+      setStatus("XML de teste gerado.");
+    });
+
+    document.getElementById("downloadBtn").addEventListener("click", () => {
+      if (!xmlOut.value.trim()) return;
+      const blob = new Blob([xmlOut.value], { type: "application/vnd.recordare.musicxml+xml;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "partitura.musicxml";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+  </script>
+</body>
+</html>
