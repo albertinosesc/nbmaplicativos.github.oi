@@ -1380,17 +1380,20 @@ function renderSidebar() {
 
         const cLeft = document.createElement('div');
         cLeft.className = 'flex items-center gap-2.5 min-w-0 flex-1';
+
         const cIcon = document.createElement('span');
         cIcon.className = 'text-base shrink-0';
         cIcon.textContent = child.icon || '🎹';
+        cLeft.appendChild(cIcon);
+
         const cTitle = document.createElement('span');
         cTitle.className = 'truncate';
         cTitle.textContent = child.title || 'Sem título';
-        cLeft.appendChild(cIcon);
         cLeft.appendChild(cTitle);
 
         const cRight = document.createElement('div');
         cRight.className = 'flex items-center gap-1 shrink-0 ml-1.5';
+
         const cTotal = (child.songs || []).length;
         const cMastered = (child.songs || []).filter(s => s.mastered).length;
         const cBadge = document.createElement('span');
@@ -1400,6 +1403,22 @@ function renderSidebar() {
         cBadge.textContent = `${cMastered}/${cTotal}`;
         cRight.appendChild(cBadge);
 
+        const cEditBtn = document.createElement('button');
+        cEditBtn.type = 'button';
+        cEditBtn.className = 'p-1 rounded hover:bg-black/10 text-notion-muted hover:text-notion-text opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition';
+        cEditBtn.title = 'Editar instrumento';
+        cEditBtn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>';
+        cEditBtn.onclick = (e) => { e.stopPropagation(); openEditStudentModal(child.id); };
+        cRight.appendChild(cEditBtn);
+
+        const cDelBtn = document.createElement('button');
+        cDelBtn.type = 'button';
+        cDelBtn.className = 'p-1 rounded hover:bg-red-100 text-notion-muted hover:text-red-600 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition';
+        cDelBtn.title = 'Excluir instrumento';
+        cDelBtn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>';
+        cDelBtn.onclick = (e) => { e.stopPropagation(); openEditStudentModal(child.id, true); };
+        cRight.appendChild(cDelBtn);
+
         cRow.appendChild(cLeft);
         cRow.appendChild(cRight);
         listEl.appendChild(cRow);
@@ -1407,8 +1426,37 @@ function renderSidebar() {
     }
   });
 
+  // ============ Total Geral no contexto ============
   let allSongsCount = 0, allMasteredCount = 0;
-  appState.subpages.forEach(p => (p.songs || []).forEach(s => { allSongsCount++; if (s.mastered) allMasteredCount++; }));
+  const activePage = appState.subpages.find(p => p.id === appState.activeSubpageId);
+
+  if (activePage) {
+    if (activePage.parentId) {
+      // Ativo é filho → soma só ele
+      allSongsCount = (activePage.songs || []).length;
+      allMasteredCount = (activePage.songs || []).filter(s => s.mastered).length;
+    } else if (isParent(activePage)) {
+      // Ativo é pai → soma os filhos
+      const children = getSubpageChildren(activePage.studentId);
+      children.forEach(c => {
+        allSongsCount += (c.songs || []).length;
+        allMasteredCount += (c.songs || []).filter(s => s.mastered).length;
+      });
+    } else {
+      // Ativo é aluno sem filhos → soma só ele
+      allSongsCount = (activePage.songs || []).length;
+      allMasteredCount = (activePage.songs || []).filter(s => s.mastered).length;
+    }
+  } else {
+    // Fallback: soma todos
+    appState.subpages.forEach(p => {
+      (p.songs || []).forEach(s => {
+        allSongsCount++;
+        if (s.mastered) allMasteredCount++;
+      });
+    });
+  }
+
   const globalPct = allSongsCount > 0 ? Math.round((allMasteredCount / allSongsCount) * 100) : 0;
   document.getElementById('globalStatsBadge').textContent = `${allMasteredCount} / ${allSongsCount}`;
   document.getElementById('globalProgressBar').style.width = `${globalPct}%`;
