@@ -108,6 +108,14 @@
     .group-toggle-arrow.collapsed { transform: rotate(0deg); }
     .group-toggle-arrow.expanded { transform: rotate(90deg); }
     tr.next-song-row { box-shadow: inset 3px 0 0 #2383E2; background-color: #E7F3F8 !important; }
+    /* Botões de arquivo (PDF / Áudio / ABC) ao lado do status */
+    .file-buttons { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .file-btn { padding: 2px 7px; border-radius: 6px; border: 1px solid #E9E9E7; font-size: 10px; font-weight: 700; line-height: 1.5; transition: all .15s ease; white-space: nowrap; }
+    .file-btn-pdf:not(:disabled) { background: #FDECEA; color: #B3261E; border-color: #F3C2BE; }
+    .file-btn-audio:not(:disabled) { background: #F3E8FD; color: #6D28A8; border-color: #DDC6F5; }
+    .file-btn-abc:not(:disabled) { background: #E7F3F8; color: #1A6FA8; border-color: #B9D9EC; }
+    .file-btn:not(:disabled):hover { filter: brightness(0.96); cursor: pointer; }
+    .file-btn:disabled { background: #F1F1EF; color: #B8B8B3; border-color: #E9E9E7; cursor: not-allowed; }
     @media (max-width: 640px) {
       #repertoireTable thead, #repertoireTable tfoot, #repertoireTable colgroup { display: none; }
       #repertoireTable, #repertoireTable tbody, #repertoireTable tr, #repertoireTable td { display: block; width: 100% !important; }
@@ -430,9 +438,9 @@
             <table id="repertoireTable" class="w-full border-collapse text-left table-fixed">
               <colgroup>
                 <col id="col-num" style="width: 78px;" />
-                <col id="col-title" style="width: 40%;" />
-                <col id="col-book" style="width: 30%;" />
-                <col id="col-mastered" style="width: 220px;" />
+                <col id="col-title" style="width: 34%;" />
+                <col id="col-book" style="width: 24%;" />
+                <col id="col-mastered" style="width: 360px;" />
               </colgroup>
               <thead class="sticky top-0 z-10 bg-notion-sidebar shadow-[0_1px_0_0_#E9E9E7]">
                 <tr class="text-xs font-medium text-notion-muted">
@@ -966,9 +974,9 @@ const BOOK_TAG_STYLES = [
 ];
 const DEFAULT_COL_WIDTHS = {
   'col-num': '78px',
-  'col-title': '40%',
-  'col-book': '30%',
-  'col-mastered': '220px'
+  'col-title': '34%',
+  'col-book': '24%',
+  'col-mastered': '360px'
 };
 
 const DEFAULT_DATA = {
@@ -1027,7 +1035,11 @@ let appState = {
   sortByDifficulty: false,
   abcCatalog: null,
   abcCatalogPromise: null,
-  pendingAbc: null
+  pendingAbc: null,
+  abcIndexSet: null,        // números de música que têm ABC na Biblioteca ABC
+  booksCatalogMap: null,    // número do livro -> link PDF (TeraBox) em dados/livros.json
+  fileAvailabilityPromise: null,
+  fileAvailabilityLoaded: false
 };
 
 /* ============================================================
@@ -1791,6 +1803,7 @@ progLabel.appendChild(progCheckbox);
 progLabel.appendChild(progText);
 
   statusBox.appendChild(startLabel); statusBox.appendChild(doneLabel); statusBox.appendChild(progLabel);
+  statusBox.appendChild(createFileButtons(songFileLinks(song), 'música'));
   tdStatus.appendChild(statusBox);
 
   tr.appendChild(tdNum); tr.appendChild(tdTitle); tr.appendChild(tdBook); tr.appendChild(tdStatus);
@@ -1798,6 +1811,7 @@ progLabel.appendChild(progText);
 }
 
 function renderSongsTable() {
+  ensureFileAvailabilityLoaded();
   const page = getActiveSubpage();
   const tbody = document.getElementById('songsTableBody');
   if (!page || !tbody) return;
@@ -1877,7 +1891,7 @@ function renderSongsTable() {
         wrapper.className = 'flex items-center justify-between gap-2';
 
         const left = document.createElement('span');
-        left.className = 'inline-flex items-center gap-2 min-w-0';
+        left.className = 'inline-flex items-center gap-2 min-w-0 flex-wrap';
         left.innerHTML = `
           <span class="group-toggle-arrow ${isCollapsed ? 'collapsed' : 'expanded'} text-notion-muted">▶</span>
           <span>📚</span>
@@ -1897,6 +1911,8 @@ function renderSongsTable() {
           });
           left.appendChild(statusBtn);
         }
+
+        left.appendChild(createFileButtons(groupFileLinks(bookName, items), 'livro'));
 
         const right = document.createElement('span');
         right.className = 'text-notion-muted font-medium shrink-0';
@@ -3379,6 +3395,107 @@ if ('serviceWorker' in navigator) {
  *  MELHORIAS: Biblioteca ABC, livros concluídos, próxima música
  * ============================================================ */
 const BIBLIOTECA_ABC_BASE = 'https://albertinosesc.github.io/biblioteca-abc/';
+/* ============================================================
+ *  ARQUIVOS POR MÚSICA (PDF / Áudio / ABC)
+ *  Cada música tem um número (o da Biblioteca ABC), ex. 23003:
+ *  23003.pdf, 23003.mp3, 23003.abc.
+ *  Para ativar PDF e Áudio quando as pastas do TeraBox existirem,
+ *  basta preencher as bases abaixo com a URL pública da pasta,
+ *  terminando em '/'. Ex.: 'https://.../pdf/' -> .../pdf/23003.pdf
+ *  Enquanto estiverem vazias, os botões ficam cinza (desativados),
+ *  salvo se a música tiver link próprio nos dados (pdf/audio).
+ * ============================================================ */
+const PDF_BASE_URL = '';
+const AUDIO_BASE_URL = '';
+function songFileNumber(song) {
+  const n = parseInt(song && song.abcId, 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+function buildFileUrl(base, number, ext) {
+  if (!base || !number) return '';
+  return String(base).replace(/\/?$/, '/') + number + ext;
+}
+function songFileLinks(song) {
+  const n = songFileNumber(song);
+  return {
+    pdf: (song && (song.pdf || song.pdfUrl)) || buildFileUrl(PDF_BASE_URL, n, '.pdf'),
+    audio: (song && (song.audio || song.audioUrl || song.mp3)) || buildFileUrl(AUDIO_BASE_URL, n, '.mp3'),
+    abc: (song && song.abcUrl) || (n && appState.abcIndexSet && appState.abcIndexSet.has(n)
+      ? BIBLIOTECA_ABC_BASE + '?musica=' + n : '')
+  };
+}
+function extractBookNumber(bookName, items) {
+  for (const item of (items || [])) {
+    const song = item.song || item;
+    const fromSong = parseInt(song.bookNumber, 10);
+    if (Number.isFinite(fromSong) && fromSong > 0) return fromSong;
+    const idMatch = String(song.bookId || '').match(/^(\d+)\b/);
+    if (idMatch) return parseInt(idMatch[1], 10);
+  }
+  const name = String(bookName || '').trim();
+  const lead = name.match(/^(\d+)\b/);
+  if (lead) return parseInt(lead[1], 10);
+  const idLike = name.match(/\b(\d+)-(?:pdf|abc|piano|violao|flauta-doce)\b/i);
+  return idLike ? parseInt(idLike[1], 10) : null;
+}
+function groupFileLinks(bookName, items) {
+  // No livro: PDF abre o livro no TeraBox (dados/livros.json);
+  // Áudio/ABC ficam ativos se alguma música do grupo tiver o arquivo
+  // e o clique abre a primeira música do grupo que tiver.
+  const bookNumber = extractBookNumber(bookName, items);
+  const songs = (items || []).map(i => i.song || i);
+  const firstWith = (key) => {
+    for (const song of songs) { const url = songFileLinks(song)[key]; if (url) return url; }
+    return '';
+  };
+  const bookPdf = songs.map(s => s.bookPdf || s.bookPdfUrl).find(Boolean)
+    || (bookNumber && appState.booksCatalogMap ? (appState.booksCatalogMap.get(bookNumber) || '') : '');
+  return { pdf: bookPdf, audio: firstWith('audio'), abc: firstWith('abc') };
+}
+function createFileButtons(links, context) {
+  const box = document.createElement('span');
+  box.className = 'file-buttons';
+  [['pdf', 'PDF', 'file-btn-pdf'], ['audio', 'Áudio', 'file-btn-audio'], ['abc', 'ABC', 'file-btn-abc']].forEach(([key, label, cls]) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'file-btn ' + cls;
+    btn.textContent = label;
+    const url = links && links[key];
+    if (url) {
+      btn.title = context === 'livro' && key !== 'pdf'
+        ? `Abrir ${label} da primeira música do livro que tiver`
+        : `Abrir ${label} ${context === 'livro' ? 'do livro' : 'da música'}`;
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation(); ev.preventDefault();
+        window.open(url, '_blank', 'noopener');
+      });
+    } else {
+      btn.disabled = true;
+      btn.title = `Sem arquivo ${label} ${context === 'livro' ? 'para este livro' : 'para esta música'}`;
+    }
+    box.appendChild(btn);
+  });
+  return box;
+}
+function ensureFileAvailabilityLoaded() {
+  if (appState.fileAvailabilityLoaded || appState.fileAvailabilityPromise) return;
+  appState.fileAvailabilityPromise = Promise.allSettled([
+    loadAbcCatalog(),
+    fetch(BIBLIOTECA_ABC_BASE + 'dados/livros.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  ]).then(([abcRes, booksRes]) => {
+    appState.abcIndexSet = new Set(
+      abcRes.status === 'fulfilled' ? (abcRes.value || []).map(m => Number(m.linha)).filter(Boolean) : []);
+    appState.booksCatalogMap = new Map();
+    if (booksRes.status === 'fulfilled') {
+      (booksRes.value.livros || []).forEach(l => {
+        if (l.link && l.linha) appState.booksCatalogMap.set(Number(l.linha), l.link);
+      });
+    }
+    appState.fileAvailabilityLoaded = true;
+    appState.fileAvailabilityPromise = null;
+    renderSongsTable();
+  });
+}
 function brDateToIso(br) { const m = String(br||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; }
 function isoDateToBr(iso) { const m = String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; }
 function parseBrDate(br) { const iso = brDateToIso(br); return iso ? new Date(iso + 'T12:00:00') : null; }
@@ -3550,7 +3667,7 @@ async function importBookById() {
             title: m ? cleanAbcTitle(m.titulo, id) : ('Música ' + id),
             book: bookName, status: 'Leitura', mastered: false, inProgress: false,
             masteredDate: '', notes: '', abcId: id,
-            difficulty: m ? m.total : null, addedDate: todayBr()
+            difficulty: m ? m.total : null, addedDate: todayBr(), bookId: book.id, bookNumber: book.numero
           });
         });
         input.value = '';
