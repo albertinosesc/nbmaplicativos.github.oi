@@ -1403,6 +1403,7 @@ let appState = {
   draggedSongId: null,
   structure: {},              // { [studentId]: { parentId, children: [] } }
   expandedParents: new Set(), // parents expandidos na sidebar
+  collapsedParents: new Set(), // pais recolhidos explicitamente (padrao: expandido, inclusive tablet)
   bookMatrix: {},
   sortByDifficulty: false,
   abcCatalog: null,
@@ -1505,7 +1506,9 @@ function initApp() {
   try {
     const ep = JSON.parse(localStorage.getItem('notion_expanded_parents_v1') || '[]');
     appState.expandedParents = new Set(Array.isArray(ep) ? ep : []);
-  } catch (e) { appState.expandedParents = new Set(); }
+    const cp = JSON.parse(localStorage.getItem('notion_collapsed_parents_v1') || '[]');
+    appState.collapsedParents = new Set(Array.isArray(cp) ? cp : []);
+  } catch (e) { appState.expandedParents = new Set(); appState.collapsedParents = new Set(); }
 
   appState.subpages.forEach(page => {
     const st = appState.structure[page.studentId];
@@ -1542,7 +1545,7 @@ function saveStateLocally(markPendingSync = false) {
     try { localStorage.setItem(COLLAPSED_BOOKS_KEY, JSON.stringify([...appState.collapsedBooks])); } catch (e) {}
     try { localStorage.setItem(BOOK_MATRIX_KEY, JSON.stringify(appState.bookMatrix || {})); } catch (e) {}
     try { localStorage.setItem('notion_structure_v1', JSON.stringify(appState.structure || {})); } catch (e) {}
-    try { localStorage.setItem('notion_expanded_parents_v1', JSON.stringify([...appState.expandedParents])); } catch (e) {}
+    try { localStorage.setItem('notion_expanded_parents_v1', JSON.stringify([...appState.expandedParents])); localStorage.setItem('notion_collapsed_parents_v1', JSON.stringify([...(appState.collapsedParents||[])])); } catch (e) {}
 
     const savedLabel = document.getElementById('lastSavedLabel');
     if (savedLabel) savedLabel.textContent = `Salvo localmente às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
@@ -1572,10 +1575,13 @@ function getSubpageChildren(parentStudentId) {
 }
 
 function toggleParentExpanded(parentStudentId) {
-  if (appState.expandedParents.has(parentStudentId)) {
-    appState.expandedParents.delete(parentStudentId);
-  } else {
+  if (!appState.collapsedParents) appState.collapsedParents = new Set();
+  if (appState.collapsedParents.has(parentStudentId)) {
+    appState.collapsedParents.delete(parentStudentId);
     appState.expandedParents.add(parentStudentId);
+  } else {
+    appState.collapsedParents.add(parentStudentId);
+    appState.expandedParents.delete(parentStudentId);
   }
   saveStateLocally(false);
   renderSidebar();
@@ -1817,8 +1823,10 @@ function renderSidebar() {
 
   parents.forEach(parent => {
     const st = (appState.structure || {})[parent.studentId] || { children: [] };
-    const hasChildren = st.children && st.children.length > 0;
-    const isExpanded = appState.expandedParents.has(parent.studentId);
+    const childPages = appState.subpages.filter(c => c.parentId === parent.studentId || (st.children || []).includes(c.studentId));
+    const hasChildren = childPages.length > 0;
+    // Padrao expandido (tablet/aparelho novo nao esconde os filhos); so recolhe se o usuario recolher.
+    const isExpanded = !(appState.collapsedParents && appState.collapsedParents.has(parent.studentId));
     const isActive = parent.id === appState.activeSubpageId;
 
     const row = document.createElement('div');
@@ -1835,9 +1843,14 @@ function renderSidebar() {
     left.className = 'flex items-center gap-2.5 min-w-0 flex-1';
 
     if (hasChildren) {
-      const arrow = document.createElement('span');
-      arrow.className = `text-notion-muted text-xs transition-transform ${isExpanded ? 'rotate-90' : ''}`;
-      arrow.textContent = '▶';
+      const arrow = document.createElement('button');
+      arrow.type = 'button';
+      arrow.className = 'shrink-0 w-8 h-8 -ml-1 rounded-md flex items-center justify-center text-notion-muted hover:bg-black/10 active:bg-black/15 transition';
+      arrow.title = isExpanded ? 'Recolher instrumentos' : 'Mostrar instrumentos';
+      arrow.setAttribute('aria-label', arrow.title);
+      arrow.setAttribute('aria-expanded', String(isExpanded));
+      arrow.innerHTML = `<span class="inline-block text-sm transition-transform ${isExpanded ? 'rotate-90' : ''}">▶</span>`;
+      arrow.onclick = (e) => { e.stopPropagation(); toggleParentExpanded(parent.studentId); };
       left.appendChild(arrow);
     }
 
@@ -1887,9 +1900,9 @@ function renderSidebar() {
 
     // Filhos (se expandido) — mostram ícone sempre
     if (hasChildren && isExpanded) {
-      appState.subpages.filter(c => c.parentId === parent.studentId).forEach(child => {
+      childPages.forEach(child => {
         const cRow = document.createElement('div');
-        cRow.className = `group flex items-center justify-between px-2.5 py-2 pl-8 rounded-lg cursor-pointer transition text-sm ${
+        cRow.className = `group flex items-center justify-between px-2.5 py-2.5 pl-9 ml-3 border-l-2 border-notion-border rounded-lg cursor-pointer transition text-sm ${
           child.id === appState.activeSubpageId ? 'bg-notion-active text-notion-text font-medium shadow-2xs' : 'text-notion-text/85 hover:bg-notion-hover'
         }`;
         cRow.onclick = () => selectSubpage(child.id);
@@ -2512,7 +2525,7 @@ function createNewSubpage() {
             appState.structure[parent.studentId].children.push(newPage.studentId);
           }
           appState.structure[newPage.studentId] = { parentId: parent.studentId, children: [] };
-          appState.expandedParents.add(parent.studentId);
+          appState.expandedParents.add(parent.studentId); if (appState.collapsedParents) appState.collapsedParents.delete(parent.studentId);
         }
       }
 
