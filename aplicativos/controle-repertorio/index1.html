@@ -1570,8 +1570,34 @@ function saveStateLocally(markPendingSync = false) {
 
 function getSubpageChildren(parentStudentId) {
   const st = (appState.structure || {})[parentStudentId];
-  if (!st || !st.children || st.children.length === 0) return [];
-  return appState.subpages.filter(p => st.children.includes(p.studentId));
+  const childIds = new Set((st && st.children) || []);
+  return appState.subpages.filter(p => p.parentId === parentStudentId || childIds.has(p.studentId));
+}
+
+// Todas as subpaginas abaixo de uma pagina (filhos, netos...), sem repetir.
+function getDescendantPages(page) {
+  const result = [];
+  const seen = new Set(page ? [page.id] : []);
+  const queue = page ? getSubpageChildren(page.studentId) : [];
+  while (queue.length) {
+    const child = queue.shift();
+    if (!child || seen.has(child.id)) continue;
+    seen.add(child.id);
+    result.push(child);
+    queue.push(...getSubpageChildren(child.studentId));
+  }
+  return result;
+}
+
+// Dominadas/total da pagina somando as listas dela e de todos os filhos.
+function getPageTotals(page) {
+  let total = 0, mastered = 0;
+  [page, ...getDescendantPages(page)].forEach(pg => {
+    const songs = (pg && pg.songs) || [];
+    total += songs.length;
+    mastered += songs.filter(s => s.mastered).length;
+  });
+  return { total, mastered };
 }
 
 function toggleParentExpanded(parentStudentId) {
@@ -1869,8 +1895,7 @@ function renderSidebar() {
     const right = document.createElement('div');
     right.className = 'flex items-center gap-1 shrink-0 ml-1.5';
 
-    const total = (parent.songs || []).length;
-    const mastered = (parent.songs || []).filter(s => s.mastered).length;
+    const { total, mastered } = getPageTotals(parent); // pai + filhos
     const badge = document.createElement('span');
     badge.className = `text-[11px] px-1.5 py-0.5 rounded-md font-medium ${
       total > 0 && mastered === total ? 'bg-notion-greenBg text-notion-green' : 'bg-notion-border/70 text-notion-muted'
@@ -1922,8 +1947,7 @@ function renderSidebar() {
         const cRight = document.createElement('div');
         cRight.className = 'flex items-center gap-1 shrink-0 ml-1.5';
 
-        const cTotal = (child.songs || []).length;
-        const cMastered = (child.songs || []).filter(s => s.mastered).length;
+        const { total: cTotal, mastered: cMastered } = getPageTotals(child); // filho + netos
         const cBadge = document.createElement('span');
         cBadge.className = `text-[11px] px-1.5 py-0.5 rounded-md font-medium ${
           cTotal > 0 && cMastered === cTotal ? 'bg-notion-greenBg text-notion-green' : 'bg-notion-border/70 text-notion-muted'
@@ -1954,24 +1978,14 @@ function renderSidebar() {
     }
   });
 
-  // Total Geral no contexto
+  // Total Geral no contexto: pagina ativa + todos os filhos (recursivo)
   let allSongsCount = 0, allMasteredCount = 0;
   const activePage = appState.subpages.find(p => p.id === appState.activeSubpageId);
 
   if (activePage) {
-    if (activePage.parentId) {
-      allSongsCount = (activePage.songs || []).length;
-      allMasteredCount = (activePage.songs || []).filter(s => s.mastered).length;
-    } else if (isParent(activePage)) {
-      const children = getSubpageChildren(activePage.studentId);
-      children.forEach(c => {
-        allSongsCount += (c.songs || []).length;
-        allMasteredCount += (c.songs || []).filter(s => s.mastered).length;
-      });
-    } else {
-      allSongsCount = (activePage.songs || []).length;
-      allMasteredCount = (activePage.songs || []).filter(s => s.mastered).length;
-    }
+    const totals = getPageTotals(activePage);
+    allSongsCount = totals.total;
+    allMasteredCount = totals.mastered;
   } else {
     appState.subpages.forEach(p => (p.songs || []).forEach(s => { allSongsCount++; if (s.mastered) allMasteredCount++; }));
   }
@@ -3893,7 +3907,7 @@ function cleanAbcTitle(titulo, linha) {
 }
 function renderStudentSelector() {
   const sel = document.getElementById('studentSelector'); if (!sel) return;
-  sel.innerHTML = appState.subpages.map(pg => `<option value="${escapeHtml(pg.id)}" ${pg.id===appState.activeSubpageId?'selected':''}>${escapeHtml(pg.title || 'Aluno')} (${(pg.songs||[]).length})</option>`).join('');
+  sel.innerHTML = appState.subpages.map(pg => `<option value="${escapeHtml(pg.id)}" ${pg.id===appState.activeSubpageId?'selected':''}>${escapeHtml(pg.title || 'Aluno')} (${getPageTotals(pg).total})</option>`).join('');
 }
 function toggleSortByDifficulty() { appState.sortByDifficulty = !appState.sortByDifficulty; renderSongsTable(); }
 function isBookArchived(page, bookName) {
