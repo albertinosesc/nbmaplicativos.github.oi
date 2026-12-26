@@ -107,6 +107,14 @@
     .group-toggle-arrow { display: inline-block; transition: transform 0.15s ease; }
     .group-toggle-arrow.collapsed { transform: rotate(0deg); }
     .group-toggle-arrow.expanded { transform: rotate(90deg); }
+    tr.next-song-row { box-shadow: inset 3px 0 0 #2383E2; background-color: #E7F3F8 !important; }
+    @media (max-width: 640px) {
+      #repertoireTable thead, #repertoireTable tfoot, #repertoireTable colgroup { display: none; }
+      #repertoireTable, #repertoireTable tbody, #repertoireTable tr, #repertoireTable td { display: block; width: 100% !important; }
+      #repertoireTable tbody tr { border: 1px solid #E9E9E7; border-radius: 12px; margin: 8px; padding: 6px 4px; width: calc(100% - 16px) !important; background: #fff; }
+      #repertoireTable td { border-right: 0 !important; padding-top: 4px; padding-bottom: 4px; }
+      #tableScrollContainer { max-height: none; overflow-x: hidden; }
+    }
   </style>
 </head>
 <body class="h-screen overflow-hidden flex flex-col md:flex-row bg-notion-bg text-notion-text select-none sm:select-auto">
@@ -245,7 +253,13 @@
           <input id="pageSubtitleInput" type="text" value="" placeholder="Adicione uma observação, horário da aula ou objetivo do aluno..." oninput="updateSubpageSubtitle(this.value)" class="w-full text-sm text-notion-muted bg-transparent border-0 focus:outline-none px-1.5 py-1 rounded hover:bg-notion-sidebar/70 focus:bg-notion-sidebar/70 transition" />
         </div>
 
-       <div id="lessonStatsGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
+       <div class="mb-4 flex flex-wrap items-center gap-2">
+          <label class="text-xs font-semibold uppercase tracking-wider text-notion-muted" for="studentSelector">Aluno:</label>
+          <select id="studentSelector" onchange="selectSubpage(this.value)" class="px-3 py-2 rounded-lg border border-notion-border bg-white text-sm font-medium focus:outline-none focus:border-notion-blue max-w-full"></select>
+          <button type="button" onclick="createNewSubpage()" class="px-3 py-2 rounded-lg border border-notion-border bg-white hover:bg-notion-hover text-xs font-medium">+ Novo aluno</button>
+          <span id="nextSongHint" class="text-xs text-notion-blue font-medium"></span>
+        </div>
+        <div id="lessonStatsGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
 
          <!-- ─── ADICIONAR: card de  concluídos (dentro do lessonStatsGrid) ─── -->
 <div class="p-3.5 rounded-xl border border-notion-border bg-emerald-50/50 flex items-center justify-between">
@@ -337,6 +351,16 @@
               <button type="submit" class="px-4 py-2.5 rounded-lg bg-notion-blue hover:bg-blue-600 active:scale-[0.99] text-white text-sm font-medium transition shadow-2xs shrink-0">Adicionar</button>
             </div>
           </div>
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 mt-2.5">
+            <div class="sm:col-span-7 relative">
+              <input id="abcSearchInput" type="search" placeholder="🔎 Buscar na Biblioteca ABC por número ou título..." oninput="searchBibliotecaABC(this.value)" class="w-full px-3 py-2 text-sm rounded-lg border border-notion-border bg-notion-blueBg/30 focus:bg-white focus:border-notion-blue focus:outline-none" />
+              <div id="abcSearchResults" class="hidden absolute z-30 left-0 right-0 mt-1 bg-white border border-notion-border rounded-xl shadow-lg max-h-64 overflow-y-auto text-sm"></div>
+            </div>
+            <div class="sm:col-span-5 flex gap-2">
+              <input id="bookIdInput" type="text" placeholder="ID do livro (ex: 5988-pdf)" class="flex-1 min-w-0 px-3 py-2 text-sm rounded-lg border border-notion-border bg-notion-sidebar/40 focus:bg-white focus:border-notion-blue focus:outline-none" />
+              <button type="button" onclick="importBookById()" class="px-3 py-2 rounded-lg bg-notion-text text-white text-xs font-semibold hover:bg-black shrink-0">📚 Adicionar livro inteiro</button>
+            </div>
+          </div>
         </form>
 
         <!-- ─── SUBSTITUIR: bloco de filtros acima da tabela ─── -->
@@ -367,6 +391,7 @@
         <option value="all">Todos os Livros (0)</option>
       </select>
 
+      <button type="button" onclick="toggleSortByDifficulty()" id="sortDifficultyBtn" class="px-2.5 py-1.5 rounded-md text-xs font-medium transition text-notion-muted hover:bg-notion-hover flex items-center gap-1.5"><span>🪜</span><span>Ordenar por dificuldade</span></button>
       <button type="button" onclick="toggleGroupByBook()" id="groupByBookBtn" class="px-2.5 py-1.5 rounded-md text-xs font-medium transition text-notion-muted hover:bg-notion-hover flex items-center gap-1.5">
         <span>📑</span><span>Agrupar por Livro</span>
       </button>
@@ -441,6 +466,11 @@
           </div>
         </div>
 
+        <section id="completedBooksSection" class="mt-5 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 hidden">
+          <h3 class="text-sm font-bold text-emerald-800 mb-1">🏆 Livros concluídos deste aluno</h3>
+          <p class="text-xs text-emerald-700/80 mb-3">Livros com todas as músicas "já sabe" saem da lista ativa e ficam aqui.</p>
+          <div id="completedBooksList" class="space-y-2"></div>
+        </section>
         <p id="lessonHelperTip" class="mt-3 text-xs text-notion-muted flex flex-wrap items-center justify-between gap-2">
           <span>💡 Dica: Arraste as bordas entre as colunas para redimensionar, arraste <strong>⋮⋮</strong> para reordenar linhas e use os botões acima da tabela para rolar.</span>
           <span id="lastSavedLabel" class="text-[11px]"></span>
@@ -487,123 +517,122 @@
 
         <div class="space-y-2">
           <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold text-notion-text">Código Google Apps Script (1 Aba por Aluno):</span>
+            <span class="text-xs font-semibold text-notion-text">Código Google Apps Script NOVO (1 Aba por Aluno + colunas extras + livros concluídos):</span>
             <button type="button" onclick="copyAppsScriptCode()" id="copyCodeBtn" class="px-3 py-1.5 rounded-lg bg-notion-text text-white hover:bg-black text-xs font-medium transition flex items-center gap-1.5">
               <span>📋 Copiar Código do Apps Script</span>
             </button>
           </div>
           <pre id="appsScriptCodeBlock" class="p-3.5 rounded-xl bg-neutral-900 text-neutral-100 text-xs overflow-x-auto leading-relaxed font-mono select-all">function sanitizeTabName_(name) {
-  var clean = String(name || 'Aluno')
-    .replace(/[\[\]\*\/\\\?\:]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!clean) clean = 'Aluno';
+  var clean = String(name || &#x27;Aluno&#x27;).replace(/[\[\]\*\/\\\?\:]/g, &#x27; &#x27;).replace(/\s+/g, &#x27; &#x27;).trim();
+  if (!clean) clean = &#x27;Aluno&#x27;;
   return clean.substring(0, 95);
 }
-
 function isTruthy_(value) {
   if (value === true) return true;
   if (value === false || value === null || value === undefined) return false;
   var s = String(value).trim().toLowerCase();
-  return ['sim', 'true', '1', 'x', 's', 'yes', 'y'].indexOf(s) !== -1;
+  return [&#x27;sim&#x27;,&#x27;true&#x27;,&#x27;1&#x27;,&#x27;x&#x27;,&#x27;s&#x27;,&#x27;yes&#x27;,&#x27;y&#x27;].indexOf(s) !== -1;
 }
-
 function jsonResponse_(obj) {
-  return ContentService
-    .createTextOutput(JSON.stringify(obj))
-    .setMimeType(ContentService.MimeType.JSON);
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
-
 function doGet(e) {
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    if (!ss) return jsonResponse_({ status: 'error', message: 'Planilha não encontrada.' });
+    if (!ss) return jsonResponse_({ status: &#x27;error&#x27;, message: &#x27;Planilha não encontrada.&#x27; });
+    var meta = {};
+    var metaSheet = ss.getSheetByName(&#x27;_Meta&#x27;);
+    if (metaSheet) {
+      try { meta = JSON.parse(String(metaSheet.getRange(1,1).getValue() || &#x27;{}&#x27;)); } catch (err) { meta = {}; }
+    }
     var sheets = ss.getSheets();
     var students = [];
     for (var s = 0; s &lt; sheets.length; s++) {
       var sheet = sheets[s];
       var tabName = sheet.getName();
-      if (tabName === '_Meta' || tabName === 'Config') continue;
+      if (tabName === &#x27;_Meta&#x27; || tabName === &#x27;Config&#x27;) continue;
       var data = sheet.getDataRange().getValues();
       var songs = [];
       for (var i = 1; i &lt; data.length; i++) {
-        var title = String(data[i][1] || '').trim();
+        var title = String(data[i][1] || &#x27;&#x27;).trim();
         if (!title) continue;
         var mastered = isTruthy_(data[i][3]);
-        var emAndamento = !mastered &amp;&amp; isTruthy_(data[i][4]);
         songs.push({
           numero: Number(data[i][0] || (songs.length + 1)),
           musica: title,
-          livro: String(data[i][2] || '').trim(),
+          livro: String(data[i][2] || &#x27;&#x27;).trim(),
           domina: mastered,
-          emAndamento: emAndamento
+          emAndamento: !mastered &amp;&amp; isTruthy_(data[i][4]),
+          abcId: data[i][6] || &#x27;&#x27;,
+          dificuldade: (data[i][7] === &#x27;&#x27; || data[i][7] === undefined) ? &#x27;&#x27; : data[i][7],
+          dataConclusao: String(data[i][8] || &#x27;&#x27;),
+          observacao: String(data[i][9] || &#x27;&#x27;),
+          dataInicio: String(data[i][10] || &#x27;&#x27;)
         });
       }
       students.push({ aba: tabName, songs: songs });
     }
-    return jsonResponse_({ status: 'ok', students: students });
+    return jsonResponse_({ status: &#x27;ok&#x27;, students: students,
+      bookMatrix: meta.bookMatrix || {}, completedBooks: meta.completedBooks || {},
+      structure: meta.structure || {}, icons: meta.icons || {} });
   } catch (err) {
-    return jsonResponse_({ status: 'error', message: (err &amp;&amp; err.toString) ? err.toString() : String(err) });
+    return jsonResponse_({ status: &#x27;error&#x27;, message: String(err) });
   }
 }
-
 function doPost(e) {
   var lock = LockService.getScriptLock();
-  try { lock.waitLock(15000); }
-  catch (lockErr) { return jsonResponse_({ status: 'error', message: 'Lock: ' + lockErr.toString() }); }
+  try { lock.waitLock(15000); } catch (lockErr) { return jsonResponse_({ status: &#x27;error&#x27;, message: &#x27;Lock: &#x27; + lockErr }); }
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    if (!ss) return jsonResponse_({ status: 'error', message: 'Planilha não encontrada.' });
-    if (!e || !e.postData || !e.postData.contents) return jsonResponse_({ status: 'error', message: 'Payload vazio.' });
+    if (!ss) return jsonResponse_({ status: &#x27;error&#x27;, message: &#x27;Planilha não encontrada.&#x27; });
+    if (!e || !e.postData || !e.postData.contents) return jsonResponse_({ status: &#x27;error&#x27;, message: &#x27;Payload vazio.&#x27; });
     var payload = JSON.parse(e.postData.contents);
     var students = payload.students || [];
     var pruneTabs = payload.pruneTabs === true;
-    var header = ['Nº', 'Título da Música', 'Livro', 'Domina', 'adm', 'Atualizado em'];
+    var header = [&#x27;Nº&#x27;,&#x27;Título da Música&#x27;,&#x27;Livro&#x27;,&#x27;Domina&#x27;,&#x27;adm&#x27;,&#x27;Atualizado em&#x27;,&#x27;ID Biblioteca ABC&#x27;,&#x27;Dificuldade&#x27;,&#x27;Data de conclusão&#x27;,&#x27;Observação&#x27;,&#x27;Data de início&#x27;];
     var activeTabNames = [];
-    var nowString = new Date().toLocaleString('pt-BR');
+    var nowString = new Date().toLocaleString(&#x27;pt-BR&#x27;);
     for (var s = 0; s &lt; students.length; s++) {
       var st = students[s] || {};
       var baseName = sanitizeTabName_(st.nome);
-      var tabName = baseName;
-      var suffix = 2;
-      while (activeTabNames.indexOf(tabName) !== -1) {
-        tabName = baseName.substring(0, 90) + ' (' + suffix + ')';
-        suffix++;
-      }
+      var tabName = baseName, suffix = 2;
+      while (activeTabNames.indexOf(tabName) !== -1) { tabName = baseName.substring(0,90) + &#x27; (&#x27; + suffix + &#x27;)&#x27;; suffix++; }
       activeTabNames.push(tabName);
       var sheet = ss.getSheetByName(tabName);
-      if (!sheet) sheet = ss.insertSheet(tabName);
-      else sheet.clearContents();
+      if (!sheet) sheet = ss.insertSheet(tabName); else sheet.clearContents();
       var rows = [header];
       var songs = st.songs || [];
       for (var i = 0; i &lt; songs.length; i++) {
         var song = songs[i] || {};
-        rows.push([
-          i + 1,
-          song.musica || '',
-          song.livro || '',
-          song.domina ? 'Sim' : 'Não',
-          song.emAndamento ? 'Sim' : 'Não',
-          song.atualizadoEm || nowString
-        ]);
+        rows.push([i+1, song.musica || &#x27;&#x27;, song.livro || &#x27;&#x27;, song.domina ? &#x27;Sim&#x27; : &#x27;Não&#x27;,
+          song.emAndamento ? &#x27;Sim&#x27; : &#x27;Não&#x27;, song.atualizadoEm || nowString,
+          song.abcId || &#x27;&#x27;, (song.dificuldade === undefined ? &#x27;&#x27; : song.dificuldade),
+          song.dataConclusao || &#x27;&#x27;, song.observacao || &#x27;&#x27;, song.dataInicio || &#x27;&#x27;]);
       }
-      sheet.getRange(1, 1, rows.length, header.length).setValues(rows);
-      sheet.getRange(1, 1, 1, header.length).setFontWeight('bold');
+      sheet.getRange(1,1,rows.length,header.length).setValues(rows);
+      sheet.getRange(1,1,1,header.length).setFontWeight(&#x27;bold&#x27;);
       sheet.setFrozenRows(1);
     }
+    var metaSheet = ss.getSheetByName(&#x27;_Meta&#x27;);
+    if (!metaSheet) metaSheet = ss.insertSheet(&#x27;_Meta&#x27;);
+    metaSheet.getRange(1,1).setValue(JSON.stringify({
+      bookMatrix: payload.bookMatrix || {}, completedBooks: payload.completedBooks || {},
+      structure: payload.structure || {}, icons: payload.icons || {},
+      studentNames: payload.studentNames || {}
+    }));
     if (pruneTabs &amp;&amp; activeTabNames.length &gt; 0) {
       var allSheets = ss.getSheets();
       for (var k = allSheets.length - 1; k &gt;= 0; k--) {
         var existingName = allSheets[k].getName();
-        if (existingName === '_Meta' || existingName === 'Config') continue;
+        if (existingName === &#x27;_Meta&#x27; || existingName === &#x27;Config&#x27;) continue;
         if (activeTabNames.indexOf(existingName) === -1 &amp;&amp; ss.getSheets().length &gt; 1) {
           try { ss.deleteSheet(allSheets[k]); } catch (delErr) {}
         }
       }
     }
-    return jsonResponse_({ status: 'ok', tabs: activeTabNames.length, pruned: pruneTabs });
+    return jsonResponse_({ status: &#x27;ok&#x27;, tabs: activeTabNames.length, pruned: pruneTabs });
   } catch (err) {
-    return jsonResponse_({ status: 'error', message: (err &amp;&amp; err.toString) ? err.toString() : String(err) });
+    return jsonResponse_({ status: &#x27;error&#x27;, message: String(err) });
   } finally {
     try { lock.releaseLock(); } catch (relErr) {}
   }
@@ -823,6 +852,9 @@ function doPost(e) {
         </button>
       </div>
       <div class="p-5 space-y-3 text-sm">
+        <label class="block text-xs font-semibold text-notion-muted uppercase tracking-wider">Data de conclusão</label>
+        <input id="songMasteredDateInput" type="date" class="w-full px-3 py-2 rounded-lg border border-notion-border bg-white text-sm focus:outline-none focus:border-notion-blue" />
+        <label class="block text-xs font-semibold text-notion-muted uppercase tracking-wider">Observação</label>
         <textarea id="songNotesTextarea" rows="5" placeholder="Ex: Dedilhado do compasso 8, metrônomo em 84 BPM..." class="w-full p-3 rounded-xl border border-notion-border bg-white text-sm focus:outline-none focus:border-notion-blue"></textarea>
         <div class="flex justify-end gap-2">
           <button type="button" onclick="closeSongNotesModal()" class="px-3.5 py-2 rounded-lg border border-notion-border bg-white text-xs sm:text-sm font-medium text-notion-text hover:bg-notion-hover transition">Cancelar</button>
@@ -991,7 +1023,11 @@ let appState = {
   draggedSongId: null,
   structure: {},              // { [studentId]: { parentId, children: [] } }
   expandedParents: new Set(), // parents expandidos na sidebar
-  bookMatrix: {}
+  bookMatrix: {},
+  sortByDifficulty: false,
+  abcCatalog: null,
+  abcCatalogPromise: null,
+  pendingAbc: null
 };
 
 /* ============================================================
@@ -1033,7 +1069,11 @@ function initApp() {
 
   appState.subpages.forEach(page => {
     if (!Array.isArray(page.songs)) page.songs = [];
+    if (!Array.isArray(page.completedBooks)) page.completedBooks = [];
     page.songs.forEach(s => {
+      if (s.abcId === undefined) s.abcId = null;
+      if (s.difficulty === undefined) s.difficulty = null;
+      if (!s.addedDate) s.addedDate = '';
       s.mastered = Boolean(s.mastered);
       s.inProgress = s.mastered ? false : Boolean(s.inProgress);
       if (!s.status) s.status = s.mastered ? 'Dominada' : (s.inProgress ? 'Andamento Lento' : 'Leitura');
@@ -1101,6 +1141,7 @@ function initApp() {
   const inputEl = document.getElementById('appsScriptUrlInput');
   if (inputEl) inputEl.value = savedUrl;
 
+  appState.subpages.forEach(pg => checkAllBooksCompletion(pg, true));
   updateSyncUIState();
   renderAll();
   updateBookStatusFilterCounts();
@@ -1374,12 +1415,14 @@ function updateBookStatusFilterCounts() {
  *  RENDER
  * ============================================================ */
 function renderAll() {
+  renderStudentSelector();
   renderSidebar();
   renderActivePage();
   renderBooksDatalist();
   renderBookFilterDropdown();
   renderSongsTable();
   updateStats();
+  renderCompletedBooks();
 }
 
 function renderSidebar() {
@@ -1611,7 +1654,8 @@ function renderBookFilterDropdown() {
 function createSongRowElement(song, displayNumber, page) {
   const tr = document.createElement('tr');
   tr.dataset.songId = song.id;
-  tr.className = `group transition-colors ${song.mastered ? 'bg-notion-greenBg/20 hover:bg-notion-greenBg/35' : (song.inProgress ? 'bg-amber-50/35 hover:bg-amber-50/60' : 'hover:bg-notion-sidebar/60')}`;
+  const isNext = getNextSongId(page) === song.id;
+  tr.className = `group transition-colors ${isNext ? 'next-song-row ' : ''}${song.mastered ? 'bg-notion-greenBg/20 hover:bg-notion-greenBg/35' : (song.inProgress ? 'bg-amber-50/35 hover:bg-amber-50/60' : 'hover:bg-notion-sidebar/60')}`;
 
   tr.addEventListener('dragover', (e) => { e.preventDefault(); if (appState.draggedSongId && appState.draggedSongId !== song.id) tr.classList.add('drag-over-row'); });
   tr.addEventListener('dragleave', () => tr.classList.remove('drag-over-row'));
@@ -1672,6 +1716,16 @@ function createSongRowElement(song, displayNumber, page) {
   actionsDiv.appendChild(noteBtn); actionsDiv.appendChild(delSongBtn);
   titleRow.appendChild(titleInput); titleRow.appendChild(actionsDiv);
   tdTitle.appendChild(titleRow);
+  const metaDiv = document.createElement('div');
+  metaDiv.className = 'flex flex-wrap items-center gap-1.5 px-1.5 pt-0.5 text-[11px] text-notion-muted';
+  let metaHtml = '';
+  if (isNext) metaHtml += '<span class="px-1.5 py-0.5 rounded bg-notion-blue text-white font-semibold">▶ Próxima</span>';
+  if (song.abcId) metaHtml += `<span class="font-medium">#${song.abcId}</span><a class="text-notion-blue hover:underline font-medium" target="_blank" rel="noopener" href="https://albertinosesc.github.io/biblioteca-abc/?musica=${song.abcId}">🎼 Partitura</a><a class="text-notion-blue hover:underline font-medium" target="_blank" rel="noopener" href="https://albertinosesc.github.io/biblioteca-abc/treino.html?musica=${song.abcId}">▶ Treino</a>`;
+  if (song.difficulty !== null && song.difficulty !== undefined && song.difficulty !== '') metaHtml += `<span class="px-1.5 py-0.5 rounded border border-notion-border bg-notion-sidebar" title="Dificuldade 0-12">🪜 ${song.difficulty}</span>`;
+  if (song.mastered && song.masteredDate) metaHtml += `<span>✓ ${escapeHtml(song.masteredDate)}</span>`;
+  if (song.notes && song.notes.trim()) metaHtml += `<span class="truncate max-w-[220px]" title="${escapeHtml(song.notes)}">📝 ${escapeHtml(song.notes)}</span>`;
+  metaDiv.innerHTML = metaHtml;
+  if (metaHtml) tdTitle.appendChild(metaDiv);
 
   const tdBook = document.createElement('td');
   tdBook.className = 'py-2 px-3.5 border-r border-notion-border align-middle';
@@ -1764,7 +1818,8 @@ function renderSongsTable() {
 
   const indexedSongs = allSongs.map((song, idx) => ({ song, seqNum: idx + 1 }));
 
-  const filtered = indexedSongs.filter(({ song }) => {
+  let filtered = indexedSongs.filter(({ song }) => {
+    if (isBookArchived(page, (song.book || '').trim() || 'Sem livro') && appState.bookStatusFilter !== 'concluido') return false;
     if (bookAllowedSet && !bookAllowedSet.has((song.book || '').trim() || 'Sem livro')) return false;
     if (appState.statusFilter === 'mastered' && !song.mastered) return false;
     if (appState.statusFilter === 'progress' && (song.mastered || !song.inProgress)) return false;
@@ -1780,6 +1835,9 @@ function renderSongsTable() {
     return true;
   });
 
+  if (appState.sortByDifficulty) filtered = [...filtered].sort((a,b) => ((a.song.difficulty ?? 99) - (b.song.difficulty ?? 99)) || (a.seqNum - b.seqNum));
+  const sortBtn = document.getElementById('sortDifficultyBtn');
+  if (sortBtn) sortBtn.className = appState.sortByDifficulty ? 'px-2.5 py-1.5 rounded-md text-xs font-semibold transition bg-notion-blueBg text-notion-blue flex items-center gap-1.5' : 'px-2.5 py-1.5 rounded-md text-xs font-medium transition text-notion-muted hover:bg-notion-hover flex items-center gap-1.5';
   const groupBtn = document.getElementById('groupByBookBtn');
   if (groupBtn) {
     groupBtn.className = appState.groupByBook
@@ -1842,7 +1900,8 @@ function renderSongsTable() {
 
         const right = document.createElement('span');
         right.className = 'text-notion-muted font-medium shrink-0';
-        right.textContent = `${masteredInGroup}/${items.length} concluídas`;
+        const pct = items.length ? Math.round(masteredInGroup/items.length*100) : 0;
+        right.innerHTML = `${masteredInGroup}/${items.length} concluídas · ${pct}% <span class="inline-block align-middle w-20 h-2 bg-notion-border rounded-full overflow-hidden ml-1"><span class="block h-full bg-notion-green" style="width:${pct}%"></span></span>`;
 
         wrapper.appendChild(left);
         wrapper.appendChild(right);
@@ -1878,6 +1937,8 @@ function renderSongsTable() {
     : `${filtered.length} de ${allSongs.length} músicas`;
   document.getElementById('footerBooksLabel').textContent = `${distinctBooks.size} ${distinctBooks.size === 1 ? 'livro' : 'livros'}`;
   document.getElementById('footerMasteredLabel').textContent = `${masteredTotal} ${masteredTotal === 1 ? 'dominada' : 'dominadas'}`;
+  renderCompletedBooks();
+  updateNextSongHint();
 }
 
 function updateStats() {
@@ -1909,7 +1970,10 @@ function updateStats() {
     const distinctBooks = new Set(allSongs.map(s => (s.book || '').trim()).filter(Boolean));
     let concluidos = 0;
     distinctBooks.forEach(bn => { if (getBookStatus(bn, page) === 'concluido') concluidos++; });
-    elBooksConc.textContent = `${concluidos}/${distinctBooks.size}`;
+    elBooksConc.textContent = `${(page.completedBooks || []).length}/${distinctBooks.size}`;
+    const setF = (id,label,n) => { const b=document.getElementById(id); if(b) b.textContent = `${label} (${n})`; };
+    setF('filterAllBtn','Todas',total); setF('filterMasteredBtn','✅ Concluídas',mastered);
+    setF('filterProgressBtn','⏳ Estudando',inProgress); setF('filterNotStartedBtn','🆕 Iniciar',notStarted);
   }
 }
 
@@ -2243,8 +2307,14 @@ function handleAddSong(e) {
     status: mastered ? 'Dominada' : 'Leitura',
     mastered, inProgress: false,
     masteredDate: mastered ? new Date().toLocaleDateString('pt-BR') : '',
-    notes: ''
+    notes: '',
+    abcId: appState.pendingAbc ? appState.pendingAbc.abcId : null,
+    difficulty: appState.pendingAbc ? appState.pendingAbc.difficulty : null,
+    addedDate: new Date().toLocaleDateString('pt-BR')
   });
+  appState.pendingAbc = null;
+  const abcInp = document.getElementById('abcSearchInput'); if (abcInp) abcInp.value = '';
+  checkBookCompletion(page, book);
   titleInput.value = ''; masteredInput.checked = false; titleInput.focus();
   saveStateLocally(true);
   renderAll();
@@ -2265,6 +2335,7 @@ function toggleSongMastered(songId, isMastered) {
     song.masteredDate = '';
     if (!song.inProgress) song.status = 'Leitura';
   }
+  checkBookCompletion(page, (song.book || '').trim() || 'Sem livro');
   saveStateLocally(true);
   renderSidebar(); renderSongsTable(); updateStats(); updateBookStatusFilterCounts();
   showToast(song.mastered ? `"${song.title}" concluída!` : `"${song.title}" desmarcada.`);
@@ -2315,7 +2386,9 @@ function updateSongBook(songId, newBook) {
   if (!page) return;
   const song = page.songs.find(s => s.id === songId);
   if (!song) return;
+  const oldBook = (song.book || '').trim() || 'Sem livro';
   song.book = (newBook || '').trim() || 'Geral';
+  checkBookCompletion(page, oldBook); checkBookCompletion(page, song.book);
   saveStateLocally(true);
   renderBooksDatalist();
   renderBookFilterDropdown();
@@ -2335,7 +2408,9 @@ function deleteSong(songId) {
     confirmText: 'Excluir',
     danger: true,
     onConfirm: () => {
+      const delBook = (song.book || '').trim() || 'Sem livro';
       page.songs = page.songs.filter(s => s.id !== songId);
+      checkBookCompletion(page, delBook);
       saveStateLocally(true);
       renderAll();
       updateBookStatusFilterCounts();
@@ -2356,6 +2431,8 @@ function openSongNotesModal(songId) {
   document.getElementById('notesModalSongTitle').textContent = song.title || 'Música';
   document.getElementById('notesModalSongMeta').textContent = `${page.title} • ${song.book || 'Sem livro'}`;
   document.getElementById('songNotesTextarea').value = song.notes || '';
+  const dInp = document.getElementById('songMasteredDateInput');
+  if (dInp) dInp.value = brDateToIso(song.masteredDate);
   const modal = document.getElementById('songNotesModal');
   modal.classList.remove('hidden'); modal.classList.add('flex');
   setTimeout(() => document.getElementById('songNotesTextarea').focus(), 50);
@@ -2373,6 +2450,9 @@ function saveSongNotesModal() {
   const song = page.songs.find(s => s.id === appState.editingNotesSongId);
   if (!song) return;
   song.notes = (document.getElementById('songNotesTextarea').value || '').trim();
+  const dVal = document.getElementById('songMasteredDateInput')?.value || '';
+  if (dVal) { song.masteredDate = isoDateToBr(dVal); if (!song.mastered) { song.mastered = true; song.inProgress = false; song.status = 'Dominada'; } }
+  checkBookCompletion(page, (song.book || '').trim() || 'Sem livro');
   saveStateLocally(true);
   renderSongsTable();
   closeSongNotesModal();
@@ -2846,7 +2926,9 @@ function exportBackupJSON() {
     activeSubpageId: appState.activeSubpageId,
     subpages: appState.subpages,
     libraryBooks: appState.libraryBooks,
-    bookMatrix: appState.bookMatrix
+    bookMatrix: appState.bookMatrix,
+    structure: appState.structure,
+    version: 2
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -2867,6 +2949,8 @@ function importBackupJSON(event) {
       appState.activeSubpageId = parsed.activeSubpageId || parsed.subpages[0].id;
       if (Array.isArray(parsed.libraryBooks) && parsed.libraryBooks.length > 0) { appState.libraryBooks = parsed.libraryBooks; saveLibraryToStorage(); }
       if (parsed.bookMatrix && typeof parsed.bookMatrix === 'object') appState.bookMatrix = parsed.bookMatrix;
+      if (parsed.structure && typeof parsed.structure === 'object') appState.structure = parsed.structure;
+      appState.subpages.forEach(pg => { if (!Array.isArray(pg.completedBooks)) pg.completedBooks = []; checkAllBooksCompletion(pg, true); });
       saveStateLocally(false);
       renderAll();
       updateBookStatusFilterCounts();
@@ -3026,10 +3110,14 @@ function buildSheetsPayload() {
         livro: s.book || '',
         domina: Boolean(s.mastered),
         emAndamento: !s.mastered && Boolean(s.inProgress),
+        abcId: s.abcId || '', dificuldade: (s.difficulty ?? ''),
+        dataConclusao: s.masteredDate || '', observacao: s.notes || '',
+        dataInicio: s.addedDate || '',
         atualizadoEm: new Date().toLocaleString('pt-BR')
       }))
     })),
     bookMatrix: appState.bookMatrix || {},
+    completedBooks: Object.fromEntries(appState.subpages.map(st => [st.studentId, st.completedBooks || []])),
     studentNames: studentNames,
     structure: appState.structure || {},
     icons: icons
@@ -3173,8 +3261,11 @@ async function loadFromSheets() {
           status: song.domina ? 'Dominada' : (song.emAndamento ? 'Andamento Lento' : 'Leitura'),
           mastered: Boolean(song.domina),
           inProgress: Boolean(song.emAndamento) && !Boolean(song.domina),
-          masteredDate: song.domina ? new Date().toLocaleDateString('pt-BR') : '',
-          notes: ''
+          masteredDate: song.dataConclusao || (song.domina ? new Date().toLocaleDateString('pt-BR') : ''),
+          notes: song.observacao || '',
+          abcId: song.abcId ? Number(song.abcId) : null,
+          difficulty: (song.dificuldade === '' || song.dificuldade === undefined || song.dificuldade === null) ? null : Number(song.dificuldade),
+          addedDate: song.dataInicio || ''
         }))
       };
     });
@@ -3220,6 +3311,10 @@ if (data.icons && Object.keys(data.icons).length > 0) {
       }
     });
 
+    if (data.completedBooks && typeof data.completedBooks === 'object') {
+      appState.subpages.forEach(pg => { if (Array.isArray(data.completedBooks[pg.studentId])) pg.completedBooks = data.completedBooks[pg.studentId]; });
+    }
+    appState.subpages.forEach(pg => { if (!Array.isArray(pg.completedBooks)) pg.completedBooks = []; checkAllBooksCompletion(pg, true); });
     appState.hasPendingSync = false;
     saveStateLocally(false);
     updateSyncUIState();
@@ -3278,6 +3373,194 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
+}
+
+/* ============================================================
+ *  MELHORIAS: Biblioteca ABC, livros concluídos, próxima música
+ * ============================================================ */
+const BIBLIOTECA_ABC_BASE = 'https://albertinosesc.github.io/biblioteca-abc/';
+function brDateToIso(br) { const m = String(br||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; }
+function isoDateToBr(iso) { const m = String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; }
+function parseBrDate(br) { const iso = brDateToIso(br); return iso ? new Date(iso + 'T12:00:00') : null; }
+function todayBr() { return new Date().toLocaleDateString('pt-BR'); }
+function normalizeText(t) { return String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(); }
+function cleanAbcTitle(titulo, linha) {
+  let t = String(titulo || '').trim();
+  t = t.replace(new RegExp('^0*' + linha + '\\s*-\\s*'), '');
+  return t || String(linha);
+}
+function renderStudentSelector() {
+  const sel = document.getElementById('studentSelector'); if (!sel) return;
+  sel.innerHTML = appState.subpages.map(pg => `<option value="${escapeHtml(pg.id)}" ${pg.id===appState.activeSubpageId?'selected':''}>${escapeHtml(pg.title || 'Aluno')} (${(pg.songs||[]).length})</option>`).join('');
+}
+function toggleSortByDifficulty() { appState.sortByDifficulty = !appState.sortByDifficulty; renderSongsTable(); }
+function isBookArchived(page, bookName) {
+  return Array.isArray(page.completedBooks) && page.completedBooks.some(c => c.book === bookName);
+}
+function checkBookCompletion(page, bookName, silent) {
+  if (!page || !bookName) return false;
+  if (!Array.isArray(page.completedBooks)) page.completedBooks = [];
+  const songs = (page.songs || []).filter(s => ((s.book || '').trim() || 'Sem livro') === bookName);
+  const idx = page.completedBooks.findIndex(c => c.book === bookName);
+  if (songs.length > 0 && songs.every(s => s.mastered)) {
+    if (idx === -1) {
+      const dates = songs.flatMap(s => [parseBrDate(s.addedDate), parseBrDate(s.masteredDate)]).filter(Boolean).sort((a,b)=>a-b);
+      const doneDates = songs.map(s => parseBrDate(s.masteredDate)).filter(Boolean).sort((a,b)=>a-b);
+      const completed = doneDates.length ? doneDates[doneDates.length-1] : new Date();
+      const started = dates.length ? dates[0] : completed;
+      page.completedBooks.push({
+        book: bookName, songCount: songs.length,
+        completedDate: completed.toLocaleDateString('pt-BR'),
+        startedDate: started.toLocaleDateString('pt-BR'),
+        durationDays: Math.max(0, Math.round((completed - started) / 86400000))
+      });
+      if (!silent) setTimeout(() => showToast(`🏆 Livro concluído: ${bookName} — foi para a lista de concluídos!`, '🏆'), 50);
+      return true;
+    }
+    page.completedBooks[idx].songCount = songs.length;
+  } else if (idx !== -1) {
+    page.completedBooks.splice(idx, 1); // música desmarcada/adicionada: livro volta à ativa
+  }
+  return false;
+}
+function checkAllBooksCompletion(page, silent) {
+  const books = new Set((page.songs || []).map(s => (s.book || '').trim() || 'Sem livro'));
+  books.forEach(b => checkBookCompletion(page, b, silent));
+}
+function reopenBook(bookName) {
+  const page = getActiveSubpage(); if (!page) return;
+  page.completedBooks = (page.completedBooks || []).filter(c => c.book !== bookName);
+  if (!appState.bookMatrix) appState.bookMatrix = {};
+  if (!appState.bookMatrix[bookName]) appState.bookMatrix[bookName] = {};
+  appState.bookMatrix[bookName][page.studentId] = 'em_estudo';
+  saveStateLocally(true); renderAll(); updateBookStatusFilterCounts();
+  showToast(`📖 Livro reaberto: ${bookName}`);
+}
+function renderCompletedBooks() {
+  const page = getActiveSubpage();
+  const section = document.getElementById('completedBooksSection');
+  const list = document.getElementById('completedBooksList');
+  if (!page || !section || !list) return;
+  const done = [...(page.completedBooks || [])].sort((a,b) => (parseBrDate(b.completedDate)||0) - (parseBrDate(a.completedDate)||0));
+  section.classList.toggle('hidden', done.length === 0);
+  list.innerHTML = done.map(c => `
+    <div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-emerald-200 rounded-lg px-3.5 py-2.5">
+      <div class="min-w-0">
+        <div class="text-sm font-semibold text-notion-text truncate">✅ ${escapeHtml(c.book)}</div>
+        <div class="text-xs text-notion-muted">${c.songCount} músicas · concluído em ${escapeHtml(c.completedDate || '')}${c.startedDate ? ` · início ${escapeHtml(c.startedDate)}` : ''}${c.durationDays ? ` · levou ${c.durationDays} dia${c.durationDays===1?'':'s'}` : ''}</div>
+      </div>
+      <button type="button" onclick="reopenBook(${JSON.stringify(c.book).replace(/"/g,'&quot;')})" class="px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-800 shrink-0">↩️ Reabrir livro</button>
+    </div>`).join('');
+}
+function getNextSongId(page) {
+  if (!page) return null;
+  const active = (page.songs || []).filter(s => !isBookArchived(page, (s.book || '').trim() || 'Sem livro'));
+  const next = active.find(s => !s.mastered && s.inProgress) || active.find(s => !s.mastered);
+  return next ? next.id : null;
+}
+function updateNextSongHint() {
+  const el = document.getElementById('nextSongHint'); const page = getActiveSubpage();
+  if (!el || !page) return;
+  const id = getNextSongId(page);
+  const song = id ? page.songs.find(s => s.id === id) : null;
+  el.textContent = song ? `▶ Próxima: ${song.title}` : '';
+}
+async function loadAbcCatalog() {
+  if (appState.abcCatalog) return appState.abcCatalog;
+  if (!appState.abcCatalogPromise) {
+    appState.abcCatalogPromise = fetch(BIBLIOTECA_ABC_BASE + 'dados/catalogo-ordenado.json')
+      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(data => { appState.abcCatalog = data.musicas || []; return appState.abcCatalog; })
+      .catch(err => { appState.abcCatalogPromise = null; throw err; });
+  }
+  return appState.abcCatalogPromise;
+}
+let abcSearchTimer = null;
+function searchBibliotecaABC(query) {
+  clearTimeout(abcSearchTimer);
+  const box = document.getElementById('abcSearchResults');
+  const q = normalizeText(query).trim();
+  if (!box) return;
+  if (q.length < 2) { box.classList.add('hidden'); box.innerHTML=''; return; }
+  box.classList.remove('hidden');
+  box.innerHTML = '<div class="px-3.5 py-2.5 text-notion-muted text-xs">Buscando na Biblioteca ABC...</div>';
+  abcSearchTimer = setTimeout(async () => {
+    try {
+      const catalog = await loadAbcCatalog();
+      const isNum = /^\d+$/.test(q);
+      const results = catalog.filter(m => isNum ? String(m.linha) === q : normalizeText(m.titulo).includes(q)).slice(0, 20);
+      if (!results.length) { box.innerHTML = '<div class="px-3.5 py-2.5 text-notion-muted text-xs">Nenhuma música encontrada.</div>'; return; }
+      box.innerHTML = results.map(m => `
+        <button type="button" onclick="pickAbcSong(${m.linha})" class="w-full text-left px-3.5 py-2 hover:bg-notion-hover flex items-center justify-between gap-2 border-b border-notion-border/60 last:border-0">
+          <span class="truncate"><span class="text-notion-muted font-medium">#${m.linha}</span> ${escapeHtml(cleanAbcTitle(m.titulo, m.linha))}</span>
+          <span class="text-[11px] px-1.5 py-0.5 rounded border border-notion-border bg-notion-sidebar shrink-0" title="Dificuldade 0-12">🪜 ${m.total}</span>
+        </button>`).join('');
+    } catch (e) {
+      box.innerHTML = '<div class="px-3.5 py-2.5 text-red-600 text-xs">Não consegui carregar a Biblioteca ABC (sem internet?).</div>';
+    }
+  }, 250);
+}
+async function pickAbcSong(linha) {
+  const catalog = await loadAbcCatalog();
+  const m = catalog.find(x => x.linha === linha); if (!m) return;
+  appState.pendingAbc = { abcId: m.linha, difficulty: m.total };
+  document.getElementById('newSongTitle').value = cleanAbcTitle(m.titulo, m.linha);
+  const bookInp = document.getElementById('newSongBook');
+  if (!bookInp.value.trim()) bookInp.value = 'Biblioteca ABC';
+  document.getElementById('abcSearchResults').classList.add('hidden');
+  document.getElementById('abcSearchInput').value = `#${m.linha} · dificuldade ${m.total}`;
+  showToast(`🎼 #${m.linha} selecionada — clique Adicionar.`);
+}
+async function importBookById() {
+  const page = getActiveSubpage(); if (!page) return;
+  const input = document.getElementById('bookIdInput');
+  const raw = (input.value || '').trim().toLowerCase();
+  if (!raw) { showToast('Digite o ID do livro, ex: 5988-pdf', '⚠️'); return; }
+  showToast('Buscando livro na Biblioteca ABC...');
+  try {
+    const idxRes = await fetch(BIBLIOTECA_ABC_BASE + 'repertorios/indice.json');
+    if (!idxRes.ok) throw new Error('indice HTTP ' + idxRes.status);
+    const indice = await idxRes.json();
+    const livros = indice.livros || [];
+    let book = livros.find(l => String(l.id).toLowerCase() === raw);
+    if (!book && /^\d+$/.test(raw)) {
+      const opts = livros.filter(l => String(l.numero) === raw);
+      if (opts.length === 1) book = opts[0];
+      else if (opts.length > 1) { showToast('Há mais de um tipo: ' + opts.map(o => o.id).join(', ') + ' — digite o ID completo.', '⚠️'); return; }
+    }
+    if (!book) { showToast(`Livro "${raw}" não encontrado no índice de repertórios.`, '⚠️'); return; }
+    const txtRes = await fetch(BIBLIOTECA_ABC_BASE + 'repertorios/' + encodeURIComponent(book.id) + '.txt');
+    if (!txtRes.ok) throw new Error('txt HTTP ' + txtRes.status);
+    const ids = (await txtRes.text()).split(/[^0-9]+/).filter(Boolean).map(Number);
+    if (!ids.length) { showToast('Livro sem músicas no repertório.', '⚠️'); return; }
+    const catalog = await loadAbcCatalog();
+    const byLine = new Map(catalog.map(m => [m.linha, m]));
+    const existing = new Set((page.songs || []).map(s => s.abcId).filter(Boolean));
+    const bookName = book.referencia || book.titulo || book.id;
+    const toAdd = ids.filter(id => !existing.has(id));
+    openConfirmDialog({
+      title: 'Adicionar livro inteiro',
+      message: `${bookName}\n${ids.length} músicas (${toAdd.length} novas para ${page.title}). Adicionar ao repertório?`,
+      confirmText: 'Adicionar livro',
+      onConfirm: () => {
+        toAdd.forEach((id, i) => {
+          const m = byLine.get(id);
+          page.songs.push({
+            id: 'song_abc_' + Date.now() + '_' + i + '_' + id,
+            title: m ? cleanAbcTitle(m.titulo, id) : ('Música ' + id),
+            book: bookName, status: 'Leitura', mastered: false, inProgress: false,
+            masteredDate: '', notes: '', abcId: id,
+            difficulty: m ? m.total : null, addedDate: todayBr()
+          });
+        });
+        input.value = '';
+        saveStateLocally(true); renderAll(); updateBookStatusFilterCounts();
+        showToast(`📚 ${toAdd.length} músicas de ${book.id} adicionadas!`);
+      }
+    });
+  } catch (e) {
+    showToast('Erro ao buscar o livro (sem internet?).', '⚠️');
+  }
 }
 
 /* ============================================================
