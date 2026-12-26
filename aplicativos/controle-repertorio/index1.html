@@ -188,6 +188,14 @@
         <span id="sidebarSyncDot" class="w-2 h-2 rounded-full bg-amber-400" title="Status da planilha"></span>
       </button>
 
+      <button type="button" onclick="forcePageUpdate()" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-notion-muted hover:text-notion-text hover:bg-notion-hover transition" title="Limpar o cache desta página e buscar a versão mais nova (não apaga seus dados)">
+        <span class="flex items-center gap-2">
+          <span aria-hidden="true">🔄</span>
+          <span>Atualizar página</span>
+        </span>
+        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 26/12</span>
+      </button>
+
       <div id="sidebarSheetsManualActions" class="hidden grid-cols-2 gap-1.5 pt-0.5">
         <button type="button" onclick="syncNow()" class="px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-notion-blue text-white hover:bg-blue-600 transition flex items-center justify-center gap-1" title="Salvar alterações atuais na Planilha Google">
           <span>💾</span><span>Salvar Planilha</span>
@@ -4025,12 +4033,46 @@ function openConfirmDialog({ title, message, confirmText = 'Confirmar', danger =
 }
 
 /* ============================================================
- *  SERVICE WORKER (OFFLINE)
+ *  SERVICE WORKER (OFFLINE) — network-first
+ *  Busca a página nova na rede primeiro; cache só offline.
  * ============================================================ */
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  // Quando um service worker novo assume, recarrega uma vez para
+  // sair da versão antiga guardada no aparelho.
+  let swReloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swReloading) return;
+    if (sessionStorage.getItem('swAtualizou2612')) return;
+    swReloading = true;
+    sessionStorage.setItem('swAtualizou2612', '1');
+    window.location.reload();
   });
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+      .then((registration) => registration.update())
+      .catch(() => {});
+  });
+}
+
+/* Botão "🔄 Atualizar página": limpa os caches do site e
+ * recarrega forçando a rede. Não apaga localStorage/dados. */
+async function forcePageUpdate() {
+  try {
+    if ('caches' in window) {
+      const names = await caches.keys();
+      await Promise.all(names.map((name) => caches.delete(name)));
+    }
+    if ('serviceWorker' in navigator) {
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (registration) {
+        try { await registration.update(); } catch (e) {}
+        try { await registration.unregister(); } catch (e) {}
+      }
+    }
+  } catch (e) { /* segue para recarregar mesmo assim */ }
+  const url = new URL(window.location.href);
+  url.searchParams.set('v', String(Date.now()));
+  window.location.replace(url.toString());
 }
 
 /* ============================================================

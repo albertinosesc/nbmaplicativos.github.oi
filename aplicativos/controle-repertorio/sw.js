@@ -1,32 +1,57 @@
-const CACHE_NAME = 'repertorio-v1';
-const ASSETS = ['./', './index.html'];
+/* Controle de Repertório — service worker
+ * Network-first: busca a versão nova na rede primeiro;
+ * o cache é só reserva para uso offline.
+ * (Antes era cache-first e segurava a página antiga para sempre.)
+ */
+const CACHE_NAME = 'controle-repertorio-v20261226';
+const OFFLINE_URLS = ['./index1.html', './index.html', './habilidades.json'];
 
-self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE_NAME).then(c => Promise.allSettled(ASSETS.map(u => c.add(u).catch(() => null)))));
+self.addEventListener('install', (event) => {
   self.skipWaiting();
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then((cache) => Promise.allSettled(OFFLINE_URLS.map((url) => cache.add(url))))
+      .catch(() => {})
+  );
 });
 
-self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))));
-  self.clients.claim();
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((names) => Promise.all(
+        names.filter((name) => name !== CACHE_NAME).map((name) => caches.delete(name))
+      ))
+      .then(() => self.clients.claim())
+  );
 });
 
-self.addEventListener('fetch', (e) => {
-  const url = e.request.url;
-  if (url.includes('script.google.com') || url.includes('api.github.com')) return;
+self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  if (request.method !== 'GET') return;
 
-  e.respondWith(
-    caches.match(e.request).then(cached => {
-      if (cached) return cached;
-      return fetch(e.request).then(res => {
-        if (res && res.status === 200 && e.request.method === 'GET') {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then(c => c.put(e.request, clone));
+  const url = new URL(request.url);
+  // Só cuida dos arquivos do próprio aplicativo; o resto vai direto à rede.
+  if (url.origin !== self.location.origin) return;
+
+  event.respondWith(
+    fetch(request)
+      .then((response) => {
+        if (response && response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME)
+            .then((cache) => cache.put(request, copy))
+            .catch(() => {});
         }
-        return res;
-      }).catch(() => {
-        if (e.request.mode === 'navigate') return caches.match('./index.html');
-      });
-    })
+        return response;
+      })
+      .catch(() =>
+        caches.match(request, { ignoreSearch: true }).then((cached) => {
+          if (cached) return cached;
+          if (request.mode === 'navigate') {
+            return caches.match('./index1.html', { ignoreSearch: true });
+          }
+          return Response.error();
+        })
+      )
   );
 });
