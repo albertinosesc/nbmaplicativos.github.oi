@@ -525,125 +525,497 @@
 
         <div class="space-y-2">
           <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold text-notion-text">Código Google Apps Script NOVO (1 Aba por Aluno + colunas extras + livros concluídos):</span>
+            <span class="text-xs font-semibold text-notion-text">Código Google Apps Script MESCLADO (abas antigas _Livros/_Arquivados/_Estrutura/_Icones + colunas extras + livros concluídos):</span>
             <button type="button" onclick="copyAppsScriptCode()" id="copyCodeBtn" class="px-3 py-1.5 rounded-lg bg-notion-text text-white hover:bg-black text-xs font-medium transition flex items-center gap-1.5">
               <span>📋 Copiar Código do Apps Script</span>
             </button>
           </div>
-          <pre id="appsScriptCodeBlock" class="p-3.5 rounded-xl bg-neutral-900 text-neutral-100 text-xs overflow-x-auto leading-relaxed font-mono select-all">function sanitizeTabName_(name) {
-  var clean = String(name || &#x27;Aluno&#x27;).replace(/[\[\]\*\/\\\?\:]/g, &#x27; &#x27;).replace(/\s+/g, &#x27; &#x27;).trim();
+          <pre id="appsScriptCodeBlock" class="p-3.5 rounded-xl bg-neutral-900 text-neutral-100 text-xs overflow-x-auto leading-relaxed font-mono select-all">/* ============================================================
+ *  CONTROLE DE REPERTÓRIO — Apps Script MESCLADO
+ *  Base antiga completa (_Livros/_Arquivados, _Estrutura,
+ *  _Icones, diagnóstico) + colunas G–K nas abas de aluno
+ *  (ID Biblioteca ABC, Dificuldade, Data de conclusão,
+ *  Observação, Data de início) + aba _Meta (livros concluídos).
+ *  Cole substituindo TODO o código antigo e implante como
+ *  aplicativo da Web (executar como: eu; acesso: qualquer pessoa).
+ * ============================================================ */
+function sanitizeTabName_(name) {
+  var clean = String(name || &#x27;Aluno&#x27;)
+    .replace(/[\[\]\*\/\\\?\:]/g, &#x27; &#x27;)
+    .replace(/\s+/g, &#x27; &#x27;)
+    .trim();
   if (!clean) clean = &#x27;Aluno&#x27;;
   return clean.substring(0, 95);
 }
+
 function isTruthy_(value) {
   if (value === true) return true;
   if (value === false || value === null || value === undefined) return false;
   var s = String(value).trim().toLowerCase();
-  return [&#x27;sim&#x27;,&#x27;true&#x27;,&#x27;1&#x27;,&#x27;x&#x27;,&#x27;s&#x27;,&#x27;yes&#x27;,&#x27;y&#x27;].indexOf(s) !== -1;
+  return [&#x27;sim&#x27;, &#x27;true&#x27;, &#x27;1&#x27;, &#x27;x&#x27;, &#x27;s&#x27;, &#x27;yes&#x27;, &#x27;y&#x27;].indexOf(s) !== -1;
 }
+
 function jsonResponse_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
 }
+
+function isSystemTab_(name) {
+  return [&#x27;_Meta&#x27;, &#x27;Config&#x27;, &#x27;_Livros&#x27;, &#x27;_Arquivados&#x27;, &#x27;_Estrutura&#x27;, &#x27;_Icones&#x27;].indexOf(name) !== -1;
+}
+
+function formatCellDate_(value) {
+  if (value === null || value === undefined || value === &#x27;&#x27;) return &#x27;&#x27;;
+  if (Object.prototype.toString.call(value) === &#x27;[object Date]&#x27;) {
+    return Utilities.formatDate(value, Session.getScriptTimeZone(), &#x27;dd/MM/yyyy&#x27;);
+  }
+  return String(value);
+}
+
+/* ============================================================
+ *  _Meta — livros concluídos por aluno (JSON na célula A1)
+ * ============================================================ */
+function readMeta_(ss) {
+  var sheet = ss.getSheetByName(&#x27;_Meta&#x27;);
+  if (!sheet) return {};
+  try { return JSON.parse(String(sheet.getRange(1, 1).getValue() || &#x27;{}&#x27;)); }
+  catch (err) { return {}; }
+}
+
+function writeMeta_(ss, meta) {
+  var sheet = ss.getSheetByName(&#x27;_Meta&#x27;) || ss.insertSheet(&#x27;_Meta&#x27;);
+  sheet.getRange(1, 1).setValue(JSON.stringify(meta || {}));
+}
+
+/* ============================================================
+ *  ESTRUTURA (hierarquia aluno → instrumentos) — aba _Estrutura
+ *  Formato: | Aluno (id) | Pai (id ou &quot;&quot;) | Filhos (ids separados por vírgula) |
+ * ============================================================ */
+function readStructure_(ss) {
+  var sheet = ss.getSheetByName(&#x27;_Estrutura&#x27;);
+  if (!sheet) return {};
+  var data = sheet.getDataRange().getValues();
+  if (data.length &lt; 2) return {};
+
+  var structure = {};
+  for (var r = 1; r &lt; data.length; r++) {
+    var id = String(data[r][0] || &#x27;&#x27;).trim();
+    if (!id) continue;
+    var parentId = String(data[r][1] || &#x27;&#x27;).trim() || null;
+    var childrenRaw = String(data[r][2] || &#x27;&#x27;).trim();
+    var children = childrenRaw ? childrenRaw.split(&#x27;,&#x27;).map(function(s) { return s.trim(); }).filter(Boolean) : [];
+    structure[id] = { parentId: parentId, children: children };
+  }
+  return structure;
+}
+
+function writeStructure_(ss, structure) {
+  var sheet = ss.getSheetByName(&#x27;_Estrutura&#x27;) || ss.insertSheet(&#x27;_Estrutura&#x27;);
+  sheet.clearContents();
+  sheet.clearFormats();
+
+  var header = [&#x27;Aluno (id)&#x27;, &#x27;Pai (id)&#x27;, &#x27;Filhos (ids)&#x27;];
+  var rows = [header];
+
+  var ids = Object.keys(structure || {}).sort();
+  ids.forEach(function(id) {
+    var st = structure[id] || {};
+    var children = (st.children || []).join(&#x27;, &#x27;);
+    rows.push([id, st.parentId || &#x27;&#x27;, children]);
+  });
+
+  sheet.getRange(1, 1, rows.length, header.length).setValues(rows);
+  sheet.getRange(1, 1, 1, header.length).setFontWeight(&#x27;bold&#x27;);
+  sheet.setFrozenRows(1);
+}
+
+/* ============================================================
+ *  ÍCONES — aba _Icones (studentId | icon)
+ * ============================================================ */
+function readIcons_(ss) {
+  var sheet = ss.getSheetByName(&#x27;_Icones&#x27;);
+  if (!sheet) return {};
+  var data = sheet.getDataRange().getValues();
+  var icons = {};
+  for (var r = 1; r &lt; data.length; r++) {
+    var sid = String(data[r][0] || &#x27;&#x27;).trim();
+    var icon = String(data[r][1] || &#x27;&#x27;).trim();
+    if (sid &amp;&amp; icon) icons[sid] = icon;
+  }
+  return icons;
+}
+
+function writeIcons_(ss, icons) {
+  var sheet = ss.getSheetByName(&#x27;_Icones&#x27;) || ss.insertSheet(&#x27;_Icones&#x27;);
+  sheet.clearContents();
+  sheet.clearFormats();
+
+  var header = [&#x27;studentId&#x27;, &#x27;icon&#x27;];
+  var rows = [header];
+
+  Object.keys(icons || {}).sort().forEach(function(sid) {
+    rows.push([sid, icons[sid] || &#x27;&#x27;]);
+  });
+
+  sheet.getRange(1, 1, rows.length, header.length).setValues(rows);
+  sheet.getRange(1, 1, 1, header.length).setFontWeight(&#x27;bold&#x27;);
+  sheet.setFrozenRows(1);
+}
+
+/* ============================================================
+ *  LEITURA DA MATRIZ (lê _Livros + _Arquivados e junta)
+ * ============================================================ */
+function readMatrixSheet_(ss, sheetName) {
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet) return {};
+  var data = sheet.getDataRange().getValues();
+  if (data.length &lt; 3) return {};
+
+  var header = data[0];
+  var matrix = {};
+
+  for (var r = 2; r &lt; data.length; r++) {
+    var book = String(data[r][0] || &#x27;&#x27;).trim();
+    if (!book) continue;
+    matrix[book] = {};
+    for (var c = 1; c &lt; header.length; c++) {
+      var sid = String(header[c] || &#x27;&#x27;).trim();
+      if (!sid) continue;
+      var val = String(data[r][c] || &#x27;&#x27;).trim().toLowerCase();
+      if (val) matrix[book][sid] = val;
+    }
+  }
+  return matrix;
+}
+
+function readBookMatrix_(ss) {
+  var m1 = readMatrixSheet_(ss, &#x27;_Livros&#x27;);
+  var m2 = readMatrixSheet_(ss, &#x27;_Arquivados&#x27;);
+  var matrix = {};
+  Object.keys(m1).forEach(function(book) { matrix[book] = Object.assign({}, m1[book]); });
+  Object.keys(m2).forEach(function(book) { matrix[book] = Object.assign({}, matrix[book] || {}, m2[book]); });
+  return matrix;
+}
+
+/* ============================================================
+ *  ESCRITA DA MATRIZ
+ * ============================================================ */
+function writeMatrixSheet_(ss, sheetName, matrix, studentNames) {
+  var sheet = ss.getSheetByName(sheetName) || ss.insertSheet(sheetName);
+  sheet.clearContents();
+  sheet.clearFormats();
+  try { sheet.showRows(1); } catch (e) {}
+
+  var names = studentNames || {};
+  var sidSet = {};
+  Object.keys(matrix || {}).forEach(function(book) {
+    Object.keys(matrix[book] || {}).forEach(function(sid) { sidSet[sid] = true; });
+  });
+  var sids = Object.keys(sidSet).sort();
+
+  var header = [&#x27;Livro&#x27;].concat(sids);
+  var nameRow = [&#x27;Aluno →&#x27;];
+  sids.forEach(function(sid) { nameRow.push(names[sid] || sid); });
+
+  var rows = [header, nameRow];
+
+  var books = Object.keys(matrix || {}).sort(function(a, b) {
+    return a.localeCompare(b, &#x27;pt-BR&#x27;, { numeric: true, sensitivity: &#x27;base&#x27; });
+  });
+  books.forEach(function(book) {
+    var row = [book];
+    sids.forEach(function(sid) { row.push(matrix[book][sid] || &#x27;&#x27;); });
+    rows.push(row);
+  });
+
+  sheet.getRange(1, 1, rows.length, header.length).setValues(rows);
+
+  sheet.getRange(1, 1, 1, header.length).setFontWeight(&#x27;bold&#x27;);
+  sheet.getRange(2, 1, 1, header.length).setFontStyle(&#x27;italic&#x27;).setFontColor(&#x27;#787774&#x27;);
+  sheet.setFrozenRows(2);
+  sheet.setFrozenColumns(1);
+
+  var corNomes = [
+    &#x27;#E7F3F8&#x27;, &#x27;#DDEDEA&#x27;, &#x27;#FEF3C7&#x27;, &#x27;#FCE7F3&#x27;,
+    &#x27;#EDE9FE&#x27;, &#x27;#FFE4E6&#x27;, &#x27;#FEF9C3&#x27;, &#x27;#DBEAFE&#x27;
+  ];
+  for (var c = 0; c &lt; header.length; c++) {
+    var cor = (c === 0) ? &#x27;#F7F7F5&#x27; : corNomes[(c - 1) % corNomes.length];
+    sheet.getRange(2, c + 1).setBackground(cor).setFontWeight(&#x27;bold&#x27;).setFontColor(&#x27;#37352F&#x27;);
+  }
+
+  try { sheet.hideRows(1); } catch (e) {}
+
+  if (sheetName === &#x27;_Arquivados&#x27;) {
+    if (rows.length &gt; 2 &amp;&amp; header.length &gt; 1) {
+      var statusRange = sheet.getRange(3, 2, rows.length - 2, header.length - 1);
+      var statusValues = statusRange.getValues();
+      for (var r = 0; r &lt; statusValues.length; r++) {
+        for (var c2 = 0; c2 &lt; statusValues[r].length; c2++) {
+          var val = String(statusValues[r][c2] || &#x27;&#x27;).trim().toLowerCase();
+          if (val === &#x27;concluido&#x27;) {
+            sheet.getRange(3 + r, 2 + c2)
+              .setBackground(&#x27;#DDEDEA&#x27;)
+              .setFontColor(&#x27;#0F7B6C&#x27;)
+              .setFontWeight(&#x27;bold&#x27;);
+          }
+        }
+      }
+    }
+  }
+
+  if (rows.length &gt; 2 &amp;&amp; header.length &gt; 1) {
+    try {
+      var rule = SpreadsheetApp.newDataValidation()
+        .requireValueInList([&#x27;concluido&#x27;, &#x27;em_estudo&#x27;, &#x27;travado&#x27;], true)
+        .setAllowInvalid(true)
+        .build();
+      sheet.getRange(3, 2, rows.length - 2, header.length - 1).setDataValidation(rule);
+    } catch (e) {}
+  }
+}
+
+function writeBookMatrix_(ss, matrix, studentNames) {
+  var emAndamento = {};
+  var arquivados = {};
+
+  Object.keys(matrix || {}).forEach(function(book) {
+    Object.keys(matrix[book] || {}).forEach(function(sid) {
+      var st = String(matrix[book][sid] || &#x27;&#x27;).trim().toLowerCase();
+      if (!st) return;
+      if (st === &#x27;concluido&#x27;) {
+        if (!arquivados[book]) arquivados[book] = {};
+        arquivados[book][sid] = st;
+      } else {
+        if (!emAndamento[book]) emAndamento[book] = {};
+        emAndamento[book][sid] = st;
+      }
+    });
+  });
+
+  writeMatrixSheet_(ss, &#x27;_Livros&#x27;, emAndamento, studentNames);
+  writeMatrixSheet_(ss, &#x27;_Arquivados&#x27;, arquivados, studentNames);
+}
+
+/* ============================================================
+ *  doGet — students (com colunas G–K) + bookMatrix +
+ *  completedBooks + structure + icons
+ * ============================================================ */
 function doGet(e) {
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     if (!ss) return jsonResponse_({ status: &#x27;error&#x27;, message: &#x27;Planilha não encontrada.&#x27; });
-    var meta = {};
-    var metaSheet = ss.getSheetByName(&#x27;_Meta&#x27;);
-    if (metaSheet) {
-      try { meta = JSON.parse(String(metaSheet.getRange(1,1).getValue() || &#x27;{}&#x27;)); } catch (err) { meta = {}; }
-    }
     var sheets = ss.getSheets();
     var students = [];
+
     for (var s = 0; s &lt; sheets.length; s++) {
       var sheet = sheets[s];
       var tabName = sheet.getName();
-      if (tabName === &#x27;_Meta&#x27; || tabName === &#x27;Config&#x27;) continue;
+      if (isSystemTab_(tabName)) continue;
+
       var data = sheet.getDataRange().getValues();
       var songs = [];
       for (var i = 1; i &lt; data.length; i++) {
         var title = String(data[i][1] || &#x27;&#x27;).trim();
         if (!title) continue;
         var mastered = isTruthy_(data[i][3]);
+        var emAndamento = !mastered &amp;&amp; isTruthy_(data[i][4]);
         songs.push({
           numero: Number(data[i][0] || (songs.length + 1)),
           musica: title,
           livro: String(data[i][2] || &#x27;&#x27;).trim(),
           domina: mastered,
-          emAndamento: !mastered &amp;&amp; isTruthy_(data[i][4]),
-          abcId: data[i][6] || &#x27;&#x27;,
-          dificuldade: (data[i][7] === &#x27;&#x27; || data[i][7] === undefined) ? &#x27;&#x27; : data[i][7],
-          dataConclusao: String(data[i][8] || &#x27;&#x27;),
+          emAndamento: emAndamento,
+          abcId: (data[i][6] === undefined || data[i][6] === null) ? &#x27;&#x27; : data[i][6],
+          dificuldade: (data[i][7] === &#x27;&#x27; || data[i][7] === undefined || data[i][7] === null) ? &#x27;&#x27; : data[i][7],
+          dataConclusao: formatCellDate_(data[i][8]),
           observacao: String(data[i][9] || &#x27;&#x27;),
-          dataInicio: String(data[i][10] || &#x27;&#x27;)
+          dataInicio: formatCellDate_(data[i][10])
         });
       }
       students.push({ aba: tabName, songs: songs });
     }
-    return jsonResponse_({ status: &#x27;ok&#x27;, students: students,
-      bookMatrix: meta.bookMatrix || {}, completedBooks: meta.completedBooks || {},
-      structure: meta.structure || {}, icons: meta.icons || {} });
+
+    var meta = readMeta_(ss);
+
+    return jsonResponse_({
+      status: &#x27;ok&#x27;,
+      students: students,
+      bookMatrix: readBookMatrix_(ss),
+      completedBooks: meta.completedBooks || {},
+      structure: readStructure_(ss),
+      icons: readIcons_(ss)
+    });
   } catch (err) {
-    return jsonResponse_({ status: &#x27;error&#x27;, message: String(err) });
+    return jsonResponse_({ status: &#x27;error&#x27;, message: (err &amp;&amp; err.toString) ? err.toString() : String(err) });
   }
 }
+
+/* ============================================================
+ *  doPost — abas dos alunos (A–K) + _Livros + _Arquivados +
+ *  _Estrutura + _Icones + _Meta (livros concluídos)
+ * ============================================================ */
 function doPost(e) {
   var lock = LockService.getScriptLock();
-  try { lock.waitLock(15000); } catch (lockErr) { return jsonResponse_({ status: &#x27;error&#x27;, message: &#x27;Lock: &#x27; + lockErr }); }
+  try { lock.waitLock(15000); }
+  catch (lockErr) { return jsonResponse_({ status: &#x27;error&#x27;, message: &#x27;Lock: &#x27; + lockErr.toString() }); }
+
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     if (!ss) return jsonResponse_({ status: &#x27;error&#x27;, message: &#x27;Planilha não encontrada.&#x27; });
     if (!e || !e.postData || !e.postData.contents) return jsonResponse_({ status: &#x27;error&#x27;, message: &#x27;Payload vazio.&#x27; });
+
     var payload = JSON.parse(e.postData.contents);
     var students = payload.students || [];
+    var bookMatrix = payload.bookMatrix || {};
+    var studentNames = payload.studentNames || {};
+    var structure = payload.structure || {};
+    var icons = payload.icons || {};
+    var completedBooks = payload.completedBooks || {};
     var pruneTabs = payload.pruneTabs === true;
-    var header = [&#x27;Nº&#x27;,&#x27;Título da Música&#x27;,&#x27;Livro&#x27;,&#x27;Domina&#x27;,&#x27;adm&#x27;,&#x27;Atualizado em&#x27;,&#x27;ID Biblioteca ABC&#x27;,&#x27;Dificuldade&#x27;,&#x27;Data de conclusão&#x27;,&#x27;Observação&#x27;,&#x27;Data de início&#x27;];
+    var header = [&#x27;Nº&#x27;, &#x27;Título da Música&#x27;, &#x27;Livro&#x27;, &#x27;Domina&#x27;, &#x27;adm&#x27;, &#x27;Atualizado em&#x27;,
+      &#x27;ID Biblioteca ABC&#x27;, &#x27;Dificuldade&#x27;, &#x27;Data de conclusão&#x27;, &#x27;Observação&#x27;, &#x27;Data de início&#x27;];
     var activeTabNames = [];
     var nowString = new Date().toLocaleString(&#x27;pt-BR&#x27;);
+
     for (var s = 0; s &lt; students.length; s++) {
       var st = students[s] || {};
       var baseName = sanitizeTabName_(st.nome);
-      var tabName = baseName, suffix = 2;
-      while (activeTabNames.indexOf(tabName) !== -1) { tabName = baseName.substring(0,90) + &#x27; (&#x27; + suffix + &#x27;)&#x27;; suffix++; }
+      var tabName = baseName;
+      var suffix = 2;
+      while (activeTabNames.indexOf(tabName) !== -1) {
+        tabName = baseName.substring(0, 90) + &#x27; (&#x27; + suffix + &#x27;)&#x27;;
+        suffix++;
+      }
       activeTabNames.push(tabName);
+
       var sheet = ss.getSheetByName(tabName);
-      if (!sheet) sheet = ss.insertSheet(tabName); else sheet.clearContents();
+      if (!sheet) sheet = ss.insertSheet(tabName);
+      else sheet.clearContents();
+
       var rows = [header];
       var songs = st.songs || [];
       for (var i = 0; i &lt; songs.length; i++) {
         var song = songs[i] || {};
-        rows.push([i+1, song.musica || &#x27;&#x27;, song.livro || &#x27;&#x27;, song.domina ? &#x27;Sim&#x27; : &#x27;Não&#x27;,
-          song.emAndamento ? &#x27;Sim&#x27; : &#x27;Não&#x27;, song.atualizadoEm || nowString,
-          song.abcId || &#x27;&#x27;, (song.dificuldade === undefined ? &#x27;&#x27; : song.dificuldade),
-          song.dataConclusao || &#x27;&#x27;, song.observacao || &#x27;&#x27;, song.dataInicio || &#x27;&#x27;]);
+        rows.push([
+          i + 1,
+          song.musica || &#x27;&#x27;,
+          song.livro || &#x27;&#x27;,
+          song.domina ? &#x27;Sim&#x27; : &#x27;Não&#x27;,
+          song.emAndamento ? &#x27;Sim&#x27; : &#x27;Não&#x27;,
+          song.atualizadoEm || nowString,
+          (song.abcId === undefined || song.abcId === null) ? &#x27;&#x27; : song.abcId,
+          (song.dificuldade === undefined || song.dificuldade === null) ? &#x27;&#x27; : song.dificuldade,
+          song.dataConclusao || &#x27;&#x27;,
+          song.observacao || &#x27;&#x27;,
+          song.dataInicio || &#x27;&#x27;
+        ]);
       }
-      sheet.getRange(1,1,rows.length,header.length).setValues(rows);
-      sheet.getRange(1,1,1,header.length).setFontWeight(&#x27;bold&#x27;);
+
+      sheet.getRange(1, 1, rows.length, header.length).setValues(rows);
+      sheet.getRange(1, 1, 1, header.length).setFontWeight(&#x27;bold&#x27;);
       sheet.setFrozenRows(1);
     }
-    var metaSheet = ss.getSheetByName(&#x27;_Meta&#x27;);
-    if (!metaSheet) metaSheet = ss.insertSheet(&#x27;_Meta&#x27;);
-    metaSheet.getRange(1,1).setValue(JSON.stringify({
-      bookMatrix: payload.bookMatrix || {}, completedBooks: payload.completedBooks || {},
-      structure: payload.structure || {}, icons: payload.icons || {},
-      studentNames: payload.studentNames || {}
-    }));
+
     if (pruneTabs &amp;&amp; activeTabNames.length &gt; 0) {
       var allSheets = ss.getSheets();
       for (var k = allSheets.length - 1; k &gt;= 0; k--) {
         var existingName = allSheets[k].getName();
-        if (existingName === &#x27;_Meta&#x27; || existingName === &#x27;Config&#x27;) continue;
+        if (isSystemTab_(existingName)) continue;
         if (activeTabNames.indexOf(existingName) === -1 &amp;&amp; ss.getSheets().length &gt; 1) {
           try { ss.deleteSheet(allSheets[k]); } catch (delErr) {}
         }
       }
     }
-    return jsonResponse_({ status: &#x27;ok&#x27;, tabs: activeTabNames.length, pruned: pruneTabs });
+
+    writeBookMatrix_(ss, bookMatrix, studentNames);
+    writeStructure_(ss, structure);
+    writeIcons_(ss, icons);
+    writeMeta_(ss, { completedBooks: completedBooks, studentNames: studentNames });
+    SpreadsheetApp.flush();
+
+    return jsonResponse_({ status: &#x27;ok&#x27;, tabs: activeTabNames.length, pruned: pruneTabs, bookMatrix: bookMatrix, completedBooks: completedBooks, structure: structure, icons: icons });
   } catch (err) {
-    return jsonResponse_({ status: &#x27;error&#x27;, message: String(err) });
+    return jsonResponse_({ status: &#x27;error&#x27;, message: (err &amp;&amp; err.toString) ? err.toString() : String(err) });
   } finally {
     try { lock.releaseLock(); } catch (relErr) {}
   }
+}
+
+/* ============================================================
+ *  Diagnóstico
+ * ============================================================ */
+function limparValidacoesLivros() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  [&#x27;_Livros&#x27;, &#x27;_Arquivados&#x27;].forEach(function(name) {
+    var sheet = ss.getSheetByName(name);
+    if (!sheet) return;
+    var range = sheet.getRange(1, 1, sheet.getLastRow(), sheet.getLastColumn());
+    range.clearDataValidations();
+  });
+}
+
+function testarDoGet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheets = ss.getSheets();
+  Logger.log(&#x27;=== ABAS ===&#x27;);
+  sheets.forEach(function(s) { Logger.log(s.getName() + &#x27; (&#x27; + s.getLastRow() + &#x27;x&#x27; + s.getLastColumn() + &#x27;)&#x27;); });
+  Logger.log(&#x27;=== _Livros ===&#x27;);
+  Logger.log(JSON.stringify(readMatrixSheet_(ss, &#x27;_Livros&#x27;), null, 2));
+  Logger.log(&#x27;=== _Arquivados ===&#x27;);
+  Logger.log(JSON.stringify(readMatrixSheet_(ss, &#x27;_Arquivados&#x27;), null, 2));
+  Logger.log(&#x27;=== _Estrutura ===&#x27;);
+  Logger.log(JSON.stringify(readStructure_(ss), null, 2));
+  Logger.log(&#x27;=== _Icones ===&#x27;);
+  Logger.log(JSON.stringify(readIcons_(ss), null, 2));
+  Logger.log(&#x27;=== _Meta ===&#x27;);
+  Logger.log(JSON.stringify(readMeta_(ss), null, 2));
+}
+
+function verificarTudo() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  Logger.log(&#x27;=== ABAS ===&#x27;);
+  ss.getSheets().forEach(function(s) {
+    Logger.log(s.getName() + &#x27; (&#x27; + s.getLastRow() + &#x27;x&#x27; + s.getLastColumn() + &#x27;)&#x27;);
+  });
+
+  Logger.log(&#x27;=== _Estrutura ===&#x27;);
+  var s1 = ss.getSheetByName(&#x27;_Estrutura&#x27;);
+  if (!s1) Logger.log(&#x27;NÃO EXISTE&#x27;);
+  else Logger.log(JSON.stringify(s1.getDataRange().getValues()));
+
+  Logger.log(&#x27;=== _Icones ===&#x27;);
+  var s2 = ss.getSheetByName(&#x27;_Icones&#x27;);
+  if (!s2) Logger.log(&#x27;NÃO EXISTE&#x27;);
+  else Logger.log(JSON.stringify(s2.getDataRange().getValues()));
+
+  Logger.log(&#x27;=== readStructure_ ===&#x27;);
+  Logger.log(JSON.stringify(readStructure_(ss)));
+
+  Logger.log(&#x27;=== readIcons_ ===&#x27;);
+  Logger.log(JSON.stringify(readIcons_(ss)));
+
+  Logger.log(&#x27;=== readBookMatrix_ ===&#x27;);
+  Logger.log(JSON.stringify(readBookMatrix_(ss)));
+
+  Logger.log(&#x27;=== RESUMO ===&#x27;);
+  Logger.log(&#x27;structure keys: &#x27; + Object.keys(readStructure_(ss)).length);
+  Logger.log(&#x27;icons keys: &#x27; + Object.keys(readIcons_(ss)).length);
+  Logger.log(&#x27;bookMatrix keys: &#x27; + Object.keys(readBookMatrix_(ss)).length);
+  Logger.log(&#x27;completedBooks keys: &#x27; + Object.keys(readMeta_(ss).completedBooks || {}).length);
+}
+
+function limparTudo() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheets = ss.getSheets();
+  for (var i = sheets.length - 1; i &gt;= 0; i--) {
+    var name = sheets[i].getName();
+    if (name === &#x27;_Meta&#x27; || name === &#x27;Config&#x27;) continue;
+    try { ss.deleteSheet(sheets[i]); } catch (e) {}
+  }
+  Logger.log(&#x27;Planilha limpa. Abas restantes: &#x27; + ss.getSheets().map(function(s) { return s.getName(); }).join(&#x27;, &#x27;));
 }</pre>
         </div>
       </div>
