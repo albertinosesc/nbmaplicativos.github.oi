@@ -508,7 +508,6 @@
         <section id="completedBooksSection" class="mt-5 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 hidden">
           <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
             <h3 class="text-sm font-bold text-emerald-800">🏆 Livros concluídos deste aluno</h3>
-            <button type="button" id="toggleBookSuggestionsBtn" onclick="toggleBookSuggestions()" aria-expanded="false" class="px-2.5 py-1 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100 text-emerald-800 text-[11px] font-bold">📚 Mostrar sugestões</button>
           </div>
           <p class="text-xs text-emerald-700/80 mb-3">Livros com todas as músicas "já sabe" saem da lista ativa e ficam aqui.</p>
           <div id="completedBooksList" class="space-y-2"></div>
@@ -1567,10 +1566,17 @@ let appState = {
   presentation: { pageId: null, songId: null },
   editingLessonNoteId: null
 };
-// Sugestões de próximo livro: escondidas ao abrir o app (não persiste entre aberturas).
-let showBookSuggestions = false;
-function toggleBookSuggestions() {
-  showBookSuggestions = !showBookSuggestions;
+// Sugestões de próximo livro: mostrar/esconder individual por livro concluído,
+// todas escondidas ao abrir o app (não persiste entre aberturas).
+const shownBookSuggestions = new Set();
+function bookSuggestionKey(page, book) {
+  return `${(page && (page.studentId || page.id)) || ''}::${book || ''}`;
+}
+function toggleBookSuggestions(book) {
+  const page = getActiveSubpage();
+  const key = bookSuggestionKey(page, book);
+  if (shownBookSuggestions.has(key)) shownBookSuggestions.delete(key);
+  else shownBookSuggestions.add(key);
   renderCompletedBooks();
 }
 
@@ -4880,27 +4886,30 @@ function renderCompletedBooks() {
   if (!page || !section || !list) return;
   const done = [...(page.completedBooks || [])].sort((a,b) => (parseBrDate(b.completedDate)||0) - (parseBrDate(a.completedDate)||0));
   section.classList.toggle('hidden', done.length === 0);
-  const toggleBtn = document.getElementById('toggleBookSuggestionsBtn');
-  if (toggleBtn) {
-    toggleBtn.textContent = showBookSuggestions ? '📚 Esconder sugestões' : '📚 Mostrar sugestões';
-    toggleBtn.setAttribute('aria-expanded', showBookSuggestions ? 'true' : 'false');
-  }
-  list.innerHTML = done.map(c => `
+  list.innerHTML = done.map(c => {
+    const showSuggestions = shownBookSuggestions.has(bookSuggestionKey(page, c.book));
+    return `
     <div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-emerald-200 rounded-lg px-3.5 py-2.5">
       <div class="min-w-0">
         <div class="text-sm font-semibold text-notion-text truncate">✅ ${escapeHtml(c.book)}</div>
         <div class="text-xs text-notion-muted">${c.songCount} músicas · concluído em ${escapeHtml(c.completedDate || '')}${c.startedDate ? ` · início ${escapeHtml(c.startedDate)}` : ''}${c.durationDays ? ` · levou ${c.durationDays} dia${c.durationDays===1?'':'s'}` : ''}</div>
       </div>
       <span class="inline-flex flex-wrap items-center gap-2 shrink-0">
+        <button type="button" data-toggle-book-suggestions="${escapeHtml(c.book)}" aria-expanded="${showSuggestions ? 'true' : 'false'}" class="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-semibold text-emerald-800">${showSuggestions ? '📚 Esconder sugestões' : '📚 Mostrar sugestões'}</button>
         <button type="button" onclick="reopenBook(${JSON.stringify(c.book).replace(/"/g,'&quot;')})" class="px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-800">↩️ Reabrir livro</button>
         <button type="button" data-delete-completed-book="${escapeHtml(c.book)}" class="px-3 py-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-xs font-semibold text-red-600" title="Excluir este livro concluído deste aluno">🗑️ Excluir livro</button>
       </span>
-      <div class="w-full${showBookSuggestions ? '' : ' hidden'}" data-next-book-for="${escapeHtml(c.book)}"><p class="text-xs text-notion-muted">🔎 Procurando próximo livro sugerido...</p></div>
-    </div>`).join('');
+      <div class="w-full${showSuggestions ? '' : ' hidden'}" data-next-book-for="${escapeHtml(c.book)}"><p class="text-xs text-notion-muted">🔎 Procurando próximo livro sugerido...</p></div>
+    </div>`;
+  }).join('');
+  list.querySelectorAll('[data-toggle-book-suggestions]').forEach(btn => {
+    btn.addEventListener('click', () => toggleBookSuggestions(btn.dataset.toggleBookSuggestions));
+  });
   list.querySelectorAll('[data-delete-completed-book]').forEach(btn => {
     btn.addEventListener('click', () => deleteBookFromTable(btn.dataset.deleteCompletedBook));
   });
-  if (showBookSuggestions) done.forEach(c => renderNextBookSuggestions(page, c));
+  done.filter(c => shownBookSuggestions.has(bookSuggestionKey(page, c.book)))
+    .forEach(c => renderNextBookSuggestions(page, c));
 }
 function getNextSongId(page) {
   if (!page) return null;
