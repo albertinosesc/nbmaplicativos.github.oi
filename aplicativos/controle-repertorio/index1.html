@@ -122,6 +122,8 @@
     .file-btn-hab.hab-active { background: #FFF4D6; color: #8A6100; border-color: #F0D48A; }
     .file-btn-hab:hover { filter: brightness(0.96); cursor: pointer; }
     .file-btn:not(:disabled):hover { filter: brightness(0.96); cursor: pointer; }
+    .indice-badge { display: inline-flex; align-items: center; gap: 2px; padding: 2px 7px; border-radius: 999px; border: 1px solid #F0D48A; background: #FFF4D6; color: #8A6100; font-size: 10px; font-weight: 700; line-height: 1.5; white-space: nowrap; text-decoration: none; }
+    .indice-badge:hover { filter: brightness(0.96); }
     .file-btn:disabled { background: #F1F1EF; color: #B8B8B3; border-color: #E9E9E7; cursor: not-allowed; }
     .pres-file-buttons { display:flex; flex-wrap:wrap; gap:12px; justify-content:center; }
     .pres-file-buttons .file-btn { padding: 14px 26px; border-radius: 16px; font-size: 18px; }
@@ -1628,6 +1630,8 @@ let appState = {
   repertoriosIndice: null, repertoriosIndicePromise: null,
   bookDifficultyCache: {}, nextBookSuggestions: {},
   modalitiesMap: null, modalitiesPromise: null,
+  indiceFiles: null, indiceByNumber: null, indiceByName: null,
+  indiceFilesPromise: null, indiceFilesLoaded: false,
   presentation: { pageId: null, songId: null },
   editingLessonNoteId: null,
   instrumentLibraryOpen: false, instrumentLibraryLimit: 50,
@@ -2337,6 +2341,7 @@ function renderBooksDatalist() {
 }
 
 function renderBookFilterDropdown() {
+  ensureIndiceFilesLoaded();
   const page = getActiveSubpage();
   const select = document.getElementById('bookFilterSelect');
   if (!select || !page) return;
@@ -2359,7 +2364,9 @@ function renderBookFilterDropdown() {
     books.map(b => {
       const st = getBookStatus(b, page);
       const icon = { 'concluido': '✅ ', 'em_estudo': '⏳ ', 'iniciado': '🆕 ', 'travado': '⚠️ ', 'vazio': '' }[st] || '';
-      return `<option value="${escapeHtml(b)}" ${appState.bookFilter === b ? 'selected' : ''}>${icon}${escapeHtml(b)} (${counts[b]})</option>`;
+      const bookItems = (page.songs || []).filter(sg => ((sg.book || '').trim() || 'Sem livro') === b).map(song => ({ song }));
+      const indiceIcon = findIndiceFile(b, bookItems) ? '📑 ' : '';
+      return `<option value="${escapeHtml(b)}" ${appState.bookFilter === b ? 'selected' : ''}>${indiceIcon}${icon}${escapeHtml(b)} (${counts[b]})</option>`;
     }).join('');
   updateDeleteSelectedBookButton();
 }
@@ -2519,6 +2526,7 @@ progLabel.appendChild(progText);
 
 function renderSongsTable() {
   ensureFileAvailabilityLoaded();
+  ensureIndiceFilesLoaded();
   const page = getActiveSubpage();
   const tbody = document.getElementById('songsTableBody');
   if (!page || !tbody) return;
@@ -2620,6 +2628,8 @@ function renderSongsTable() {
         }
 
         left.appendChild(createFileButtons(groupFileLinks(bookName, items), 'livro', null, page, items));
+        const indiceBadge = createIndiceBadge(bookName, items);
+        if (indiceBadge) left.appendChild(indiceBadge);
 
         const right = document.createElement('span');
         right.className = 'inline-flex flex-wrap items-center justify-end gap-2 text-notion-muted font-medium shrink-0';
@@ -4241,6 +4251,120 @@ async function forcePageUpdate() {
  * ============================================================ */
 const BIBLIOTECA_ABC_BASE = 'https://albertinosesc.github.io/biblioteca-abc/';
 /* ============================================================
+ *  ÍNDICE DO LIVRO (pasta indice/ no GitHub)
+ *  Selo 📑 índice nos livros que têm arquivo txt na pasta
+ *  aplicativos/controle-repertorio/indice/ — clique abre o txt.
+ *  Lista buscada na API do GitHub, com cache de 1 dia no aparelho;
+ *  se a busca falhar, a página segue sem o selo, sem quebrar.
+ * ============================================================ */
+const INDICE_API_URL = 'https://api.github.com/repos/albertinosesc/nbmaplicativos.github.oi/contents/aplicativos/controle-repertorio/indice?ref=main';
+const INDICE_BLOB_BASE = 'https://github.com/albertinosesc/nbmaplicativos.github.oi/blob/main/aplicativos/controle-repertorio/indice/';
+const INDICE_CACHE_KEY = 'controleRepertorioIndiceFilesV1';
+const INDICE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 1 dia
+function normalizeIndiceKey(name) {
+  return normalizeText(String(name || '').replace(/\.txt$/i, ''))
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+function indiceKeyWithoutNumber(name) {
+  return normalizeIndiceKey(name).replace(/^\d+\s+/, '');
+}
+function applyIndiceFiles(files) {
+  appState.indiceFiles = files;
+  appState.indiceByNumber = new Map();
+  appState.indiceByName = new Map();
+  (files || []).forEach(f => {
+    const lead = String(f.name || '').match(/^(\d+)\b/);
+    if (lead && !appState.indiceByNumber.has(Number(lead[1]))) {
+      appState.indiceByNumber.set(Number(lead[1]), f);
+    }
+    const full = normalizeIndiceKey(f.name);
+    if (full && !appState.indiceByName.has(full)) appState.indiceByName.set(full, f);
+    const noNum = indiceKeyWithoutNumber(f.name);
+    if (noNum && !appState.indiceByName.has(noNum)) appState.indiceByName.set(noNum, f);
+  });
+}
+function readIndiceCache() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(INDICE_CACHE_KEY) || 'null');
+    if (parsed && Array.isArray(parsed.files)) return parsed;
+  } catch (e) { /* cache ilegível: ignora */ }
+  return null;
+}
+function loadIndiceFiles() {
+  if (appState.indiceFilesLoaded) return Promise.resolve(appState.indiceFiles || []);
+  if (appState.indiceFilesPromise) return appState.indiceFilesPromise;
+  const cache = readIndiceCache();
+  if (cache && (Date.now() - Number(cache.ts || 0)) < INDICE_CACHE_TTL_MS) {
+    applyIndiceFiles(cache.files);
+    appState.indiceFilesLoaded = true;
+    return Promise.resolve(cache.files);
+  }
+  appState.indiceFilesPromise = fetch(INDICE_API_URL, { headers: { 'Accept': 'application/vnd.github+json' } })
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(data => {
+      const files = (Array.isArray(data) ? data : [])
+        .filter(f => f && f.type === 'file' && /\.txt$/i.test(f.name || ''))
+        .map(f => ({ name: f.name, url: f.html_url || (INDICE_BLOB_BASE + encodeURIComponent(f.name)) }));
+      try { localStorage.setItem(INDICE_CACHE_KEY, JSON.stringify({ ts: Date.now(), files })); } catch (e) {}
+      applyIndiceFiles(files);
+      return files;
+    })
+    .catch(() => {
+      // Sem internet/API: usa o cache vencido se houver; senão, sem selo.
+      const files = cache ? cache.files : [];
+      applyIndiceFiles(files);
+      return files;
+    })
+    .then(files => {
+      appState.indiceFilesLoaded = true;
+      appState.indiceFilesPromise = null;
+      return files;
+    });
+  return appState.indiceFilesPromise;
+}
+function ensureIndiceFilesLoaded() {
+  if (appState.indiceFilesLoaded || appState.indiceFilesPromise) return;
+  loadIndiceFiles().then(() => {
+    renderBookFilterDropdown();
+    renderSongsTable(); // inclui livros concluídos
+    const sec = document.getElementById('instrumentLibrarySection');
+    if (sec && !sec.classList.contains('hidden')) renderInstrumentLibrary();
+  }).catch(() => { /* sem selo, sem quebrar */ });
+}
+function findIndiceFile(bookName, itemsOrNumber) {
+  if (!appState.indiceByName) return null;
+  const full = normalizeIndiceKey(bookName);
+  if (full && appState.indiceByName.has(full)) return appState.indiceByName.get(full);
+  const noNum = indiceKeyWithoutNumber(bookName);
+  if (noNum && appState.indiceByName.has(noNum)) return appState.indiceByName.get(noNum);
+  const number = (typeof itemsOrNumber === 'number')
+    ? itemsOrNumber
+    : extractBookNumber(bookName, itemsOrNumber || []);
+  if (number && appState.indiceByNumber && appState.indiceByNumber.has(Number(number))) {
+    return appState.indiceByNumber.get(Number(number));
+  }
+  return null;
+}
+function indiceBadgeHtml(bookName, itemsOrNumber) {
+  const file = findIndiceFile(bookName, itemsOrNumber);
+  if (!file) return '';
+  return `<a href="${escapeHtml(file.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" class="indice-badge" title="Este livro tem índice na pasta indice (${escapeHtml(file.name)}) — clique para abrir o arquivo txt">📑 índice</a>`;
+}
+function createIndiceBadge(bookName, itemsOrNumber) {
+  const file = findIndiceFile(bookName, itemsOrNumber);
+  if (!file) return null;
+  const a = document.createElement('a');
+  a.href = file.url;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.className = 'indice-badge';
+  a.textContent = '📑 índice';
+  a.title = `Este livro tem índice na pasta indice (${file.name}) — clique para abrir o arquivo txt`;
+  a.addEventListener('click', (ev) => ev.stopPropagation());
+  return a;
+}
+
+/* ============================================================
  *  ARQUIVOS POR MÚSICA (PDF / Áudio / ABC)
  *  Cada música tem um número (o da Biblioteca ABC), ex. 23003:
  *  23003.pdf, 23003.mp3, 23003.abc.
@@ -4963,10 +5087,14 @@ function renderCompletedBooks() {
   section.classList.toggle('hidden', done.length === 0);
   list.innerHTML = done.map(c => {
     const showSuggestions = shownBookSuggestions.has(bookSuggestionKey(page, c.book));
+    const completedItems = (page.songs || [])
+      .filter(sg => ((sg.book || '').trim() || 'Sem livro') === c.book)
+      .map(song => ({ song }));
+    const indiceBadge = indiceBadgeHtml(c.book, completedItems);
     return `
     <div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-emerald-200 rounded-lg px-3.5 py-2.5">
       <div class="min-w-0">
-        <div class="text-sm font-semibold text-notion-text truncate">✅ ${escapeHtml(c.book)}</div>
+        <div class="flex items-center gap-2 text-sm font-semibold text-notion-text"><span class="truncate">✅ ${escapeHtml(c.book)}</span>${indiceBadge}</div>
         <div class="text-xs text-notion-muted">${c.songCount} músicas · concluído em ${escapeHtml(c.completedDate || '')}${c.startedDate ? ` · início ${escapeHtml(c.startedDate)}` : ''}${c.durationDays ? ` · levou ${c.durationDays} dia${c.durationDays===1?'':'s'}` : ''}</div>
       </div>
       <span class="inline-flex flex-wrap items-center gap-2 shrink-0">
@@ -5332,7 +5460,7 @@ async function renderNextBookSuggestions(page, completed) {
   const cacheKey = page.id + '|' + completed.book;
   try {
     if (!appState.nextBookSuggestions[cacheKey]) {
-      const [livros, indice, catalog] = await Promise.all([loadBooksCatalogFull(), loadRepertoriosIndice(), loadAbcCatalog()]);
+      const [livros, indice, catalog] = await Promise.all([loadBooksCatalogFull(), loadRepertoriosIndice(), loadAbcCatalog(), loadIndiceFiles().catch(() => [])]);
       const catalogByLine = new Map(catalog.map(m => [m.linha, m]));
       const songs = (page.songs || []).filter(s => ((s.book || '').trim() || 'Sem livro') === completed.book);
       const diffs = songs.map(s => (s.habNivel !== null && s.habNivel !== undefined) ? Number(s.habNivel) : Number(s.difficulty))
@@ -5385,6 +5513,7 @@ async function renderNextBookSuggestions(page, completed) {
           <span class="text-notion-muted"> · ${escapeHtml(livro.modalidade || '')}${candAvg !== null && candAvg !== undefined ? ` · dificuldade média 🪜 ${candAvg.toFixed(1)}` : ''} · ${rep.quantidade || '?'} músicas</span>
         </div>
         <span class="flex items-center gap-1.5 shrink-0">
+          ${indiceBadgeHtml(livro.titulo, Number(livro.linha))}
           ${livro.link ? `<a href="${escapeHtml(livro.link)}" target="_blank" rel="noopener" class="px-2.5 py-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-[11px] font-bold text-red-700">PDF</a>` : ''}
           <button type="button" data-add-book="${escapeHtml(rep.id)}" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold">📚 Adicionar livro inteiro</button>
         </span>
@@ -5714,6 +5843,10 @@ async function renderInstrumentLibrary() {
     try { indice = await loadRepertoriosIndice(); } catch (e) { indice = []; }
     if (sec.classList.contains('hidden')) return;
   }
+  if (!appState.indiceFilesLoaded) {
+    try { await loadIndiceFiles(); } catch (e) { /* sem selo, sem quebrar */ }
+    if (sec.classList.contains('hidden')) return;
+  }
   const repByNumber = new Map();
   (indice || []).forEach(r => { if (!repByNumber.has(Number(r.numero))) repByNumber.set(Number(r.numero), r); });
   const sets = pageBookSets(page);
@@ -5782,6 +5915,7 @@ async function renderInstrumentLibrary() {
         </span>
       </label>
       <span class="flex items-center gap-1.5 shrink-0">
+        ${indiceBadgeHtml(l.titulo, Number(l.linha))}
         ${table ? '<span class="px-2 py-1 rounded-full bg-violet-100 text-violet-800 text-[11px] font-bold">na tabela</span>' : ''}
         ${l.link ? `<a href="${escapeHtml(l.link)}" target="_blank" rel="noopener" class="px-2.5 py-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-[11px] font-bold text-red-700">PDF</a>` : ''}
         <button type="button" data-library-add="${l.linha}" ${table ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold ${table ? 'bg-notion-border/60 text-notion-muted cursor-not-allowed' : 'bg-violet-600 hover:bg-violet-700 text-white'}">${table ? 'Já está na tabela' : (rep ? '📚 Adicionar livro inteiro' : '+ Adicionar à tabela')}</button>
