@@ -90,10 +90,29 @@ button.iconBtn{padding:7px 9px;font-size:14px;line-height:1}
 <button class="sec" data-sec="stats">Estatísticas</button>
 <button class="sec" data-sec="escala">Escala</button>
 <button class="sec" data-sec="editor">✏️ Editar checklist</button>
+<button class="sec" data-sec="planilha">☁ Planilha Google</button>
+<span id="nuvem-status" aria-live="polite"></span>
 <button id="exportar" class="sec">Exportar catalogação</button>
 <button id="importarBtn" class="sec">Importar catalogação</button>
 <input id="importar" type="file" accept=".json" class="hidden">
 </div>
+
+<section id="sec-planilha" class="card hidden"><h2>☁ Planilha Google (salvar na nuvem)</h2>
+<p>Com a planilha ligada, a escala (checklist, modalidades e imagens) e a catalogação ficam salvas na nuvem e abrem iguais em qualquer aparelho. O navegador continua como reserva offline.</p>
+<ol>
+<li>Crie uma planilha Google nova (ex.: “Habilidades - Catalogação”).</li>
+<li>Nela: <b>Extensões → Apps Script</b>, apague o conteúdo e cole o código do arquivo <b>apps-script-habilidades.gs</b>. Salve.</li>
+<li>Recarregue a planilha: menu <b>Habilidades → Configurar chave do aplicativo</b> e crie uma chave longa (12+ caracteres).</li>
+<li>No Apps Script: <b>Implantar → Nova implantação → Aplicativo da Web</b>, executar como você, acesso “Qualquer pessoa”, autorizar.</li>
+<li>Copie o endereço <b>/exec</b> e cole abaixo, com a mesma chave. A chave fica só neste aparelho, como uma senha.</li>
+</ol>
+<div class="bar"><input id="planilha-url" type="url" placeholder="https://script.google.com/macros/s/AKfycb.../exec" style="flex:2;min-width:260px">
+<input id="planilha-chave" type="password" placeholder="Chave do aplicativo" style="flex:1;min-width:180px"></div>
+<div class="bar"><button id="planilha-ligar">Ligar e buscar da nuvem</button>
+<button class="sec" id="planilha-buscar">Buscar da nuvem</button>
+<button class="sec" id="planilha-salvar">Salvar na nuvem agora</button>
+<button class="sec" id="planilha-desligar">Desligar neste aparelho</button></div>
+<p id="planilha-status" aria-live="polite"></p></section>
 
 <section id="sec-discordancias" class="card hidden"><h2>⚠ Discordâncias (diferença ≥ 2)</h2>
 <p>Músicas em que o nível do professor difere 2 ou mais do calculado — é aqui que a regra pede calibração.</p>
@@ -169,9 +188,122 @@ const semAcento=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
 const slug=s=>semAcento(s).replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||'grupo';
 const rotulo=g=>(escala.rotulos&&escala.rotulos[g])||ROTULOS[g]||g;
 const nivelObj=n=>escala.niveis.find(x=>x.nivel===n)||escala.niveis[0];
-function salvar(){localStorage.setItem('hab-catalogo',JSON.stringify(catalogo))}
-function salvarEscala(){localStorage.setItem('hab-escala',JSON.stringify(escala))}
-function salvarModalidadesMusicas(){localStorage.setItem('hab-modalidade-musicas',JSON.stringify(modalidadesMusicas));escala.modalidadeMusicas={...modalidadesMusicas}}
+/* ---------- nuvem (planilha Google) ---------- */
+const PLANILHA_URL_PADRAO='';
+let planilhaCfg=JSON.parse(localStorage.getItem('hab-planilha')||'null');
+let nuvemMeta=JSON.parse(localStorage.getItem('hab-nuvem-meta')||'{}');
+let excluidos=JSON.parse(localStorage.getItem('hab-excluidos')||'{}');
+let aplicandoNuvem=false,nuvemTimer=null,nuvemSalvando=false,nuvemPendente=false;
+function salvar(){localStorage.setItem('hab-catalogo',JSON.stringify(catalogo));marcarAlteracao()}
+function salvarEscala(){localStorage.setItem('hab-escala',JSON.stringify(escala));marcarAlteracao(true)}
+function salvarModalidadesMusicas(){localStorage.setItem('hab-modalidade-musicas',JSON.stringify(modalidadesMusicas));escala.modalidadeMusicas={...modalidadesMusicas};marcarAlteracao(true)}
+function marcarAlteracao(daEscala){
+ if(aplicandoNuvem)return;
+ const agora=new Date().toISOString();
+ if(daEscala)nuvemMeta.escalaEm=agora;
+ nuvemMeta.localEm=agora;
+ localStorage.setItem('hab-nuvem-meta',JSON.stringify(nuvemMeta));
+ localStorage.setItem('hab-excluidos',JSON.stringify(excluidos));
+ agendarSalvarNuvem();
+}
+function statusNuvem(txt){
+ const el=$('nuvem-status');if(el)el.textContent=txt;
+ const el2=$('planilha-status');if(el2)el2.textContent=txt;
+}
+function planilhaLigada(){return !!(planilhaCfg&&planilhaCfg.url&&planilhaCfg.chave)}
+function agendarSalvarNuvem(){
+ if(!planilhaLigada()){statusNuvem('☁ Nuvem desligada — salvo só neste aparelho');return}
+ statusNuvem('☁ Ligado · salvando…');
+ clearTimeout(nuvemTimer);
+ nuvemTimer=setTimeout(()=>salvarNuvem(),2500);
+}
+async function salvarNuvem(){
+ if(!planilhaLigada())return;
+ if(nuvemSalvando){nuvemPendente=true;return}
+ nuvemSalvando=true;statusNuvem('☁ Ligado · salvando…');
+ try{
+  prepararEscalaExportar();
+  const r=await fetch(planilhaCfg.url,{method:'POST',
+   headers:{'Content-Type':'text/plain;charset=utf-8'},
+   body:JSON.stringify({chave:planilhaCfg.chave,dados:{
+    escala,catalogo,excluidos,escalaEm:nuvemMeta.escalaEm||''}})});
+  const d=await r.json();
+  if(!d.ok)throw new Error(d.erro||'erro ao salvar');
+  nuvemMeta.sincronizadoEm=d.atualizadoEm;
+  localStorage.setItem('hab-nuvem-meta',JSON.stringify(nuvemMeta));
+  const hora=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  statusNuvem('☁ Ligado · salvo na nuvem às '+hora+
+   (d.avisos&&d.avisos.length?' · ⚠ '+d.avisos.join(' '):''));
+ }catch(e){
+  statusNuvem('☁ Erro ao salvar na nuvem ('+e.message+'). Ficou salvo neste aparelho; tenta de novo na próxima mudança.');
+ }
+ nuvemSalvando=false;
+ if(nuvemPendente){nuvemPendente=false;agendarSalvarNuvem()}
+}
+function mesclarNuvem(dados){
+ aplicandoNuvem=true;
+ try{
+  // exclusões: vale a mais recente dos dois lados
+  const excNuvem=dados.excluidos||{};
+  Object.keys(excNuvem).forEach(l=>{
+   if(!excluidos[l]||excNuvem[l]>excluidos[l])excluidos[l]=excNuvem[l]});
+  // catalogação: união, entrada mais nova vence; exclusão mais nova apaga
+  const catNuvem=dados.catalogo||{};
+  Object.keys(catNuvem).forEach(l=>{
+   const local=catalogo[l],nuvem=catNuvem[l];
+   const tLocal=(local&&local.atualizadoEm)||(local&&local.data)||'';
+   const tNuvem=nuvem.atualizadoEm||nuvem.data||'';
+   if(!local||tNuvem>tLocal)catalogo[l]=nuvem;
+  });
+  Object.keys(excluidos).forEach(l=>{
+   const c=catalogo[l];
+   if(c&&excluidos[l]>((c.atualizadoEm)||c.data||''))delete catalogo[l];
+  });
+  // escala: a versão mais nova vence inteira (checklist, modalidades, imagens)
+  let escalaDaNuvem=false;
+  if(dados.escala&&(dados.escalaEm||'')>(nuvemMeta.escalaEm||'')){
+   escala=dados.escala;escalaDaNuvem=true;
+   nuvemMeta.escalaEm=dados.escalaEm||'';
+   if(escala.modalidadeMusicas)
+    modalidadesMusicas={...escala.modalidadeMusicas,...modalidadesMusicas};
+  }
+  localStorage.setItem('hab-catalogo',JSON.stringify(catalogo));
+  localStorage.setItem('hab-escala',JSON.stringify(escala));
+  localStorage.setItem('hab-modalidade-musicas',JSON.stringify(modalidadesMusicas));
+  localStorage.setItem('hab-excluidos',JSON.stringify(excluidos));
+  localStorage.setItem('hab-nuvem-meta',JSON.stringify(nuvemMeta));
+  return escalaDaNuvem;
+ }finally{aplicandoNuvem=false}
+}
+async function buscarNuvem(){
+ if(!planilhaLigada()){statusNuvem('☁ Nuvem desligada — cole o endereço /exec e a chave para ligar.');return false}
+ statusNuvem('☁ Ligado · buscando da nuvem…');
+ try{
+  const r=await fetch(planilhaCfg.url+'?chave='+encodeURIComponent(planilhaCfg.chave));
+  const d=await r.json();
+  if(!d.ok)throw new Error(d.erro||'erro ao buscar');
+  mesclarNuvem(d.dados||{});
+  garantirModalidades(Object.values(modalidades));
+  renderModalidadesSelects();renderTudo();proximaFila();
+  const hora=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  statusNuvem('☁ Ligado · atualizado da nuvem às '+hora);
+  // se o local tinha coisa mais nova que a nuvem, sobe de volta
+  if((nuvemMeta.localEm||'')>((d.dados&&d.dados.atualizadoEm)||''))agendarSalvarNuvem();
+  return true;
+ }catch(e){
+  statusNuvem('☁ Erro ao buscar da nuvem ('+e.message+'). Usando o que está neste aparelho.');
+  return false;
+ }
+}
+function ligarPlanilha(){
+ const url=$('planilha-url').value.trim(),chave=$('planilha-chave').value.trim();
+ if(!url.startsWith('https://script.google.com/')||!url.endsWith('/exec')){
+  alert('Cole o endereço /exec do aplicativo da Web do Apps Script.');return}
+ if(chave.length<12){alert('A chave precisa ter pelo menos 12 caracteres, igual à criada na planilha.');return}
+ planilhaCfg={url,chave};
+ localStorage.setItem('hab-planilha',JSON.stringify(planilhaCfg));
+ buscarNuvem().then(ok=>{if(ok)agendarSalvarNuvem()});
+}
 function normalizarEscala(){
  escala.grupos=Array.isArray(escala.grupos)?escala.grupos:[];
  escala.niveis=Array.isArray(escala.niveis)?escala.niveis:[];
@@ -663,7 +795,8 @@ function gravar(m,nivel,itens,extra,obs,modalidade){
  definirModalidadeMusica(m.linha,mod);
  catalogo[m.linha]={nivel,itens,extra,obs,titulo:m.titulo,calculado:m.total,
   modalidade:mod,livro:$('f-livro').value||'',
-  data:new Date().toISOString().slice(0,10)};
+  data:new Date().toISOString().slice(0,10),atualizadoEm:new Date().toISOString()};
+ delete excluidos[m.linha];
  salvar();
 }
 function salvarFila(){if(!filaAtual||!filaEstado)return;
@@ -741,6 +874,7 @@ function salvarQ(){
 }
 function limparQ(){
  if(!modalEstado||modalEstado.modo!=='lista')return;
+ excluidos[modalEstado.musica.linha]=new Date().toISOString();
  delete catalogo[modalEstado.musica.linha];salvar();
  if(filaAtual&&filaAtual.linha===modalEstado.musica.linha)filaEstado=null;
  modalEstado.nivel=modalEstado.musica.total;
@@ -955,5 +1089,15 @@ $('importarBtn').onclick=()=>$('importar').click();
 $('importar').onchange=async e=>{
  const d=JSON.parse(await e.target.files[0].text());
  catalogo=d.catalogo||d;salvar();renderTudo();proximaFila();alert('Importado.')};
-carregar();
+if(planilhaCfg){$('planilha-url').value=planilhaCfg.url||PLANILHA_URL_PADRAO;
+ $('planilha-chave').value=planilhaCfg.chave||''}
+else if(PLANILHA_URL_PADRAO)$('planilha-url').value=PLANILHA_URL_PADRAO;
+$('planilha-ligar').onclick=ligarPlanilha;
+$('planilha-buscar').onclick=buscarNuvem;
+$('planilha-salvar').onclick=()=>{clearTimeout(nuvemTimer);salvarNuvem()};
+$('planilha-desligar').onclick=()=>{planilhaCfg=null;
+ localStorage.removeItem('hab-planilha');
+ statusNuvem('☁ Nuvem desligada neste aparelho — os dados continuam na planilha.')};
+statusNuvem(planilhaLigada()?'☁ Ligado':'☁ Nuvem desligada — salvo só neste aparelho');
+carregar().then(()=>{if(planilhaLigada())buscarNuvem()});
 </script></body></html>
