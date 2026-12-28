@@ -377,24 +377,31 @@ function update(){
 function auditBatch(){
   const el=$('batchAudit');
   if(!songBatch.length){el.className='audit ok';el.textContent='Nenhuma música no lote ainda.';return}
-  const counts=new Map(),overlaps=[];
+  const counts=new Map(),sharedPages=new Set();
   songBatch.forEach((b,bi)=>{
     b.pageIds.forEach(id=>{
       const pos=pages.findIndex(p=>p.id===id)+1;if(pos<=0)return;
-      if(counts.has(pos))overlaps.push(`pág. ${pos} (músicas ${counts.get(pos)} e ${bi+1})`);
-      else counts.set(pos,bi+1);
+      if(counts.has(pos)){
+        counts.get(pos).push(bi+1);
+        sharedPages.add(pos);
+      }else counts.set(pos,[bi+1]);
     });
   });
   const missing=[];for(let i=1;i<=pages.length;i++)if(!counts.has(i))missing.push(i);
-  const warnings=[];
-  if(overlaps.length)warnings.push(`Sobreposição: ${overlaps.slice(0,5).join(', ')}`);
-  if(missing.length)warnings.push(`Páginas fora do lote: ${formatRangesFromIndices(missing)}`);
-  if(warnings.length){el.className='audit warn';el.textContent='⚠ '+warnings.join(' · ')}
-  else{
-    const tocInfo=$('includeTocPdf').checked?'com índice':'sem índice';
-    const outInfo=$('outlineNumbering').checked?'com nº':'sem nº';
+  const tocInfo=$('includeTocPdf').checked?'com índice':'sem índice';
+  const outInfo=$('outlineNumbering').checked?'com nº':'sem nº';
+  const parts=[];
+  if(sharedPages.size){
+    const det=[...sharedPages].sort((a,b)=>a-b).map(p=>`pág. ${p} (${counts.get(p).join(', ')})`);
+    parts.push(`Páginas compartilhadas (músicas curtas): ${det.slice(0,6).join(' · ')}`);
+  }
+  if(missing.length)parts.push(`Fora do lote: ${formatRangesFromIndices(missing)}`);
+  if(missing.length){
+    el.className='audit warn';
+    el.textContent='ℹ '+parts.join(' · ');
+  }else{
     el.className='audit ok';
-    el.textContent=`✓ Lote completo, sem sobreposições nem lacunas (${tocInfo}, outlines ${outInfo}).`;
+    el.textContent=`✓ Lote completo (${tocInfo}, outlines ${outInfo})`+(sharedPages.size?` · ${parts[0]}`:'');
   }
 }
 
