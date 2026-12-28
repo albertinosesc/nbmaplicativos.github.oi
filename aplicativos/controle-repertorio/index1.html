@@ -4768,7 +4768,7 @@ async function confirmUpdateNumbersFromIndice() {
  *  faz o navegador baixar o arquivo, então o botão PDF abre a
  *  página pdf.html (visualizador), que desenha as páginas na tela
  *  em tablet, celular e PC, sem baixar. A lista da pasta é
- *  buscada na API do GitHub (cache de 1 dia) para o botão ficar
+ *  buscada na API do GitHub a cada abertura para o botão ficar
  *  cinza onde não houver arquivo; se a busca falhar, o botão fica
  *  ativo para música numerada, montando a URL pelo número.
  *  Áudio: ainda sem pasta; preencher AUDIO_BASE_URL quando existir
@@ -4782,9 +4782,9 @@ async function confirmUpdateNumbersFromIndice() {
  *  Link próprio nos dados da música (pdf/audio/abcUrl) tem prioridade.
  * ============================================================ */
 const PDF_BASE_URL = 'https://raw.githubusercontent.com/musicanplay3-sudo/m-pav/main/partituras/';
-const PDF_API_URL = 'https://api.github.com/repos/musicanplay3-sudo/m-pav/contents/partituras?ref=main';
-const PDF_CACHE_KEY = 'controleRepertorioPdfIndexV2'; // V2: reler a pasta (111.pdf do teste)
-const PDF_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 1 dia
+const PDF_API_URL = 'https://api.github.com/repos/musicanplay3-sudo/m-pav/contents/partituras?ref=main&per_page=1000';
+const PDF_CACHE_KEY = 'controleRepertorioPdfIndexV3'; // V3: PDFs novos 24053-24107 (28/12/2026)
+const PDF_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hora (só reserva; a pasta é relida a cada abertura)
 const AUDIO_BASE_URL = '';
 const ABC_BASE_URL = 'https://raw.githubusercontent.com/albertinosesc/biblioteca-abc/main/musicas/';
 function readPdfCache() {
@@ -4796,10 +4796,9 @@ function readPdfCache() {
 }
 function loadPdfIndex() {
   const cache = readPdfCache();
-  if (cache && (Date.now() - Number(cache.ts || 0)) < PDF_CACHE_TTL_MS) {
-    return Promise.resolve(new Set(cache.numbers.map(Number).filter(Boolean)));
-  }
-  return fetch(PDF_API_URL, { headers: { 'Accept': 'application/vnd.github+json' } })
+  // Relê a pasta a cada abertura, para PDF novo aparecer na hora;
+  // o cache só entra se a busca falhar (offline/limite da API).
+  return fetch(PDF_API_URL, { headers: { 'Accept': 'application/vnd.github+json' }, cache: 'no-store' })
     .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(data => {
       const numbers = (Array.isArray(data) ? data : [])
