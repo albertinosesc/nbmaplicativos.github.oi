@@ -381,10 +381,8 @@ function auditBatch(){
   songBatch.forEach((b,bi)=>{
     b.pageIds.forEach(id=>{
       const pos=pages.findIndex(p=>p.id===id)+1;if(pos<=0)return;
-      if(counts.has(pos)){
-        counts.get(pos).push(bi+1);
-        sharedPages.add(pos);
-      }else counts.set(pos,[bi+1]);
+      if(counts.has(pos)){counts.get(pos).push(bi+1);sharedPages.add(pos);}
+      else counts.set(pos,[bi+1]);
     });
   });
   const missing=[];for(let i=1;i<=pages.length;i++)if(!counts.has(i))missing.push(i);
@@ -393,7 +391,7 @@ function auditBatch(){
   const parts=[];
   if(sharedPages.size){
     const det=[...sharedPages].sort((a,b)=>a-b).map(p=>`pág. ${p} (${counts.get(p).join(', ')})`);
-    parts.push(`Páginas compartilhadas (músicas curtas): ${det.slice(0,6).join(' · ')}`);
+    parts.push(`Páginas compartilhadas: ${det.slice(0,6).join(' · ')}`);
   }
   if(missing.length)parts.push(`Fora do lote: ${formatRangesFromIndices(missing)}`);
   if(missing.length){
@@ -508,12 +506,21 @@ async function addFiles(files){
   restoreMeta();render();msg('Arquivos adicionados ao projeto.','ok');
 }
 
-async function build(list){
+async function build(list, itemCrop=null){
   const out=await PDFDocument.create();
   for(const p of list){
     if(p.blank){out.addPage([595,842]);continue}
     const [copied]=await out.copyPages(p.source.lib,[p.pageNo-1]);
-    copied.setRotation(degrees(p.rotation||0));out.addPage(copied);
+    copied.setRotation(degrees(p.rotation||0));
+    if(itemCrop){
+      const {width,height}=copied.getSize();
+      const l=Math.max(0,Math.min(width*0.9,itemCrop.l||0));
+      const r=Math.max(0,Math.min(width*0.9,itemCrop.r||0));
+      const t=Math.max(0,Math.min(height*0.9,itemCrop.t||0));
+      const b=Math.max(0,Math.min(height*0.9,itemCrop.b||0));
+      copied.setCropBox(l,b,Math.max(20,width-l-r),Math.max(20,height-t-b));
+    }
+    out.addPage(copied);
   }
   return out;
 }
@@ -898,7 +905,7 @@ $('batchZip').onclick=()=>task('Gerando ZIP das músicas',async()=>{
   for(let i=0;i<songBatch.length;i++){
     const item=songBatch[i],list=getSectionPages(item);
     if(!list.length)continue;
-    const pdf=await build(list);
+    const pdf=await build(list,item.crop||null);
     const cleanTitle=sanitizeFileName(item.title);
     let base;
     if(mode==='id')base=sanitizeFileName(extractLeadingId(item,i));
@@ -908,8 +915,9 @@ $('batchZip').onclick=()=>task('Gerando ZIP das músicas',async()=>{
     usedNames.set(base,count);
     const fname=`${count>1?`${base} (${count})`:base}.pdf`;
     zip.file(fname,await pdf.save());
+    const pageNums=item.pageIds.map(id=>pages.findIndex(p=>p.id===id)+1).filter(n=>n>0);
     const extra=[item.key,item.inst,item.note].filter(Boolean).join(' | ');
-    indexLines.push(`${fname} <- ${item.title}${extra?' ['+extra+']':''}`);
+    indexLines.push(`${fname} <- ${item.title} [págs. ${formatRangesFromIndices(pageNums)}${extra?' | '+extra:''}]`);
   }
   zip.file('indice.txt',indexLines.join('\n'));
   download(await zip.generateAsync({type:'blob'}),'livro-musicas-separadas.zip');
