@@ -59,6 +59,9 @@ button.iconBtn{padding:7px 9px;font-size:14px;line-height:1}
 .itemImagemPequena{width:30px;height:30px;object-fit:contain;vertical-align:-9px;border:1px solid #e2e8f0;border-radius:6px;background:#fff}
 .imagemEditor{border:1px dashed #94a3b8;border-radius:10px;padding:9px;margin:4px 0 8px 28px;background:#f8fafc}
 .imagemEditor input[type=text],.imagemEditor input:not([type]){width:100%}
+.tamanhoImagem{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.tamanhoImagem input[type=range]{flex:1;min-width:130px;height:34px}
+.tamanhoImagem output{font-weight:800;min-width:58px;text-align:right}
 .botaoArquivo{display:inline-block;padding:9px 12px;border-radius:8px;background:#e2e8f0;color:#17202a;font-weight:700;cursor:pointer}
 .modalidadeLinha{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
 .modalidadeLinha select{flex:1;min-width:190px}
@@ -306,6 +309,11 @@ function normalizarEscala(){
  escala.grupos=Array.isArray(escala.grupos)?escala.grupos:[];
  escala.niveis=Array.isArray(escala.niveis)?escala.niveis:[];
  escala.imagens=(escala.imagens&&typeof escala.imagens==='object')?escala.imagens:{};
+ escala.imagemTamanhos=(escala.imagemTamanhos&&typeof escala.imagemTamanhos==='object')?escala.imagemTamanhos:{};
+ Object.keys(escala.imagemTamanhos).forEach(k=>{
+  const px=Math.round(+escala.imagemTamanhos[k]);
+  if(px>=24&&px<=200)escala.imagemTamanhos[k]=px;else delete escala.imagemTamanhos[k];
+ });
  escala.modalidadeAliases=(escala.modalidadeAliases&&typeof escala.modalidadeAliases==='object')?escala.modalidadeAliases:{};
  if(escala.modalidadeMusicas&&typeof escala.modalidadeMusicas==='object'){
   modalidadesMusicas={...escala.modalidadeMusicas,...modalidadesMusicas};
@@ -344,16 +352,64 @@ function definirModalidadeMusica(linha,nome){
 }
 function chaveImagem(nivel,g,item){return nivel+'|'+g+'|'+item}
 function imagemItem(nivel,g,item){return (escala.imagens&&escala.imagens[chaveImagem(nivel,g,item)])||''}
+function tamanhoImagemItem(nivel,g,item){
+ const px=escala.imagemTamanhos&&+escala.imagemTamanhos[chaveImagem(nivel,g,item)];
+ return px>=24&&px<=200?Math.round(px):46;
+}
 function imagemHTML(nivel,g,item,pequena){
  const src=imagemItem(nivel,g,item);
- return src?`<img class="${pequena?'itemImagemPequena':'itemImagem'}" src="${esc(src)}" alt="${esc(item)}" title="${esc(item)}" loading="lazy">`:'';
+ if(!src)return '';
+ const base=tamanhoImagemItem(nivel,g,item);
+ const px=pequena?Math.max(20,Math.round(base*30/46)):base;
+ return `<img class="${pequena?'itemImagemPequena':'itemImagem'}" data-chave-imagem="${esc(chaveImagem(nivel,g,item))}" data-base-tamanho="${base}" style="width:${px}px;height:${px}px" src="${esc(src)}" alt="${esc(item)}" title="${esc(item)}" loading="lazy">`;
+}
+function tamanhoImagemHTML(nivel,g,item,origem){
+ const px=tamanhoImagemItem(nivel,g,item);
+ const dados=`data-nivel="${nivel}" data-grupo="${esc(g)}" data-item="${esc(item)}"`;
+ const preset=(valor,rotulo)=>`<button class="sec mini" type="button" ${dados} onclick="presetTamanhoImagem(this,'${origem}',${valor})">${rotulo}</button>`;
+ return `<div class="tamanhoImagem"><b>Tamanho da imagem</b>
+  <input type="range" min="24" max="200" step="2" value="${px}" ${dados}
+   aria-label="Tamanho da imagem de ${esc(item)}"
+   oninput="preverTamanhoImagem(this)" onchange="salvarTamanhoImagem(this,'${origem}')">
+  <output>${px} px</output>
+  ${preset(32,'Pequena')}${preset(64,'Média')}${preset(110,'Grande')}${preset(160,'Enorme')}
+ </div>`;
+}
+function aplicarTamanhoNaTela(nivel,g,item,px){
+ const chave=chaveImagem(nivel,g,item);
+ document.querySelectorAll('img[data-chave-imagem]').forEach(img=>{
+  if(img.dataset.chaveImagem!==chave)return;
+  const exibido=img.classList.contains('itemImagemPequena')?Math.max(20,Math.round(px*30/46)):px;
+  img.style.width=exibido+'px';img.style.height=exibido+'px';img.dataset.baseTamanho=px;
+ });
+}
+function preverTamanhoImagem(input){
+ const px=+input.value;
+ const saida=input.parentElement.querySelector('output');
+ if(saida)saida.textContent=px+' px';
+ aplicarTamanhoNaTela(+input.dataset.nivel,input.dataset.grupo,input.dataset.item,px);
+}
+function definirTamanhoImagemItem(nivel,g,item,px){
+ normalizarEscala();
+ px=Math.min(200,Math.max(24,Math.round(+px)||46));
+ escala.imagemTamanhos[chaveImagem(nivel,g,item)]=px;
+ salvarEscala();
+ return px;
+}
+function salvarTamanhoImagem(input,origem){
+ definirTamanhoImagemItem(+input.dataset.nivel,input.dataset.grupo,input.dataset.item,input.value);
+ if(origem==='modal')escalaMudouModal();else escalaMudou();
+}
+function presetTamanhoImagem(botao,origem,px){
+ definirTamanhoImagemItem(+botao.dataset.nivel,botao.dataset.grupo,botao.dataset.item,px);
+ if(origem==='modal')escalaMudouModal();else escalaMudou();
 }
 function definirImagemItem(nivel,g,item,url){
  url=String(url||'').trim();
  if(url&&!/^(https?:\/\/|data:image\/)/i.test(url)){alert('Use um endereço de imagem começando com http://, https:// ou envie uma imagem do aparelho.');return false}
  normalizarEscala();
  if(url)escala.imagens[chaveImagem(nivel,g,item)]=url;
- else delete escala.imagens[chaveImagem(nivel,g,item)];
+ else{delete escala.imagens[chaveImagem(nivel,g,item)];delete escala.imagemTamanhos[chaveImagem(nivel,g,item)]}
  if(url.length>250000)alert('Atenção: esta imagem ficou grande para guardar no aparelho/exportar. Se der, use uma imagem menor.');
  salvarEscala();return true;
 }
@@ -364,7 +420,7 @@ function processarArquivoImagem(arquivo,pronto){
  const url=URL.createObjectURL(arquivo),img=new Image();
  img.onload=()=>{
   URL.revokeObjectURL(url);
-  let lado=320,qualidade=.85,saida='';
+  let lado=480,qualidade=.85,saida='';
   for(let tentativa=0;tentativa<5;tentativa++){
    const escalaImg=Math.min(1,lado/Math.max(img.naturalWidth,img.naturalHeight));
    const canvas=document.createElement('canvas');
@@ -492,7 +548,7 @@ function checklistModalHTML(estado){
     <button class="mini" type="button" onclick="aplicarImagemModal(${gi},${i})">Usar endereço</button>
     <label class="botaoArquivo">Enviar imagem<input type="file" accept="image/*" class="hidden" onchange="enviarImagemModal(${gi},${i},this)"></label>
     ${img?`<button class="sec mini" type="button" onclick="removerImagemModal(${gi},${i})">Remover imagem</button>`:''}
-   </div><small>A imagem enviada é reduzida e guardada junto da escala exportável.</small>
+   </div>${img?tamanhoImagemHTML(estado.nivel,g,item,'modal'):''}<small>A imagem enviada é reduzida e guardada junto da escala exportável.</small>
   </div>`:''}</div>`}).join('')||'<small>Sem checkbox neste título.</small>'}
   <div class="addLinha">
    <input id="novo-modal-${gi}" placeholder="+ Novo checkbox em ${esc(rotulo(g))}"
@@ -662,6 +718,7 @@ function renomearItemModal(gi,i,valor){
  normalizarEscala();
  const imgAntiga=chaveImagem(modalEstado.nivel,g,antigo);
  if(escala.imagens[imgAntiga]){escala.imagens[chaveImagem(modalEstado.nivel,g,novo)]=escala.imagens[imgAntiga];delete escala.imagens[imgAntiga]}
+ if(escala.imagemTamanhos[imgAntiga]){escala.imagemTamanhos[chaveImagem(modalEstado.nivel,g,novo)]=escala.imagemTamanhos[imgAntiga];delete escala.imagemTamanhos[imgAntiga]}
  const chaveAntiga=g+': '+antigo,chaveNova=g+': '+novo;
  if(modalEstado.selecionados.delete(chaveAntiga))modalEstado.selecionados.add(chaveNova);
  escalaMudouModal();
@@ -672,7 +729,7 @@ function excluirItemModal(gi,i){
  const n=nivelObj(modalEstado.nivel),item=n[g][i];
  if(!confirm('Excluir o checkbox "'+item+'" do nível '+modalEstado.nivel+'?'))return;
  n[g].splice(i,1);modalEstado.selecionados.delete(g+': '+item);
- normalizarEscala();delete escala.imagens[chaveImagem(modalEstado.nivel,g,item)];imagemEditorAberto=null;
+ normalizarEscala();delete escala.imagens[chaveImagem(modalEstado.nivel,g,item)];delete escala.imagemTamanhos[chaveImagem(modalEstado.nivel,g,item)];imagemEditorAberto=null;
  escalaMudouModal();
 }
 function addGrupoModal(){
@@ -701,6 +758,7 @@ function excluirGrupoModal(i){
  if(escala.rotulos)delete escala.rotulos[g];
  normalizarEscala();
  Object.keys(escala.imagens).forEach(k=>{if(k.split('|')[1]===g)delete escala.imagens[k]});
+ Object.keys(escala.imagemTamanhos).forEach(k=>{if(k.split('|')[1]===g)delete escala.imagemTamanhos[k]});
  imagemEditorAberto=null;
  modalEstado.selecionados=new Set([...modalEstado.selecionados].filter(x=>!x.startsWith(g+': ')));
  escalaMudouModal();
@@ -959,7 +1017,7 @@ function renderEditor(){
      <button class="mini" type="button" onclick="aplicarImagemEditor('${g}',${i})">Usar endereço</button>
      <label class="botaoArquivo">Enviar imagem<input type="file" accept="image/*" class="hidden" onchange="enviarImagemEditor('${g}',${i},this)"></label>
      ${img?`<button class="sec mini" type="button" onclick="removerImagemEditor('${g}',${i})">Remover imagem</button>`:''}
-    </div><small>A imagem enviada é reduzida e guardada junto da escala exportável.</small>
+    </div>${img?tamanhoImagemHTML(n.nivel,g,item,'editor'):''}<small>A imagem enviada é reduzida e guardada junto da escala exportável.</small>
    </div>`:''}</div>`}).join('')}
   <div class="editorItem"><input id="novo-${g}" placeholder="Novo item em ${esc(rotulo(g))}">
   <button class="mini" onclick="addItem('${g}')">+ Item</button></div></div>`).join('');
@@ -1026,6 +1084,7 @@ function excluirGrupo(i){const g=escala.grupos[i];
  if(escala.rotulos)delete escala.rotulos[g];
  normalizarEscala();
  Object.keys(escala.imagens).forEach(k=>{if(k.split('|')[1]===g)delete escala.imagens[k]});
+ Object.keys(escala.imagemTamanhos).forEach(k=>{if(k.split('|')[1]===g)delete escala.imagemTamanhos[k]});
  escalaMudou()}
 $('ed-add-grupo').onclick=()=>{const nome=$('ed-novo-grupo').value.trim();if(!nome)return;
  let g=slug(nome),base=g,k=2;while(escala.grupos.includes(g))g=base+'_'+k++;
@@ -1049,12 +1108,17 @@ function editarItem(g,i,v){
   escala.imagens[chaveImagem(n.nivel,g,novo)]=escala.imagens[chaveAntiga];
   delete escala.imagens[chaveAntiga];
  }
+ if(escala.imagemTamanhos[chaveAntiga]){
+  escala.imagemTamanhos[chaveImagem(n.nivel,g,novo)]=escala.imagemTamanhos[chaveAntiga];
+  delete escala.imagemTamanhos[chaveAntiga];
+ }
  escalaMudou();
 }
 function excluirItem(g,i){
  const n=nivelObj(+$('ed-nivel').value),item=n[g][i];
  n[g].splice(i,1);normalizarEscala();
  delete escala.imagens[chaveImagem(n.nivel,g,item)];
+ delete escala.imagemTamanhos[chaveImagem(n.nivel,g,item)];
  imagemEditorEditorAberto=null;escalaMudou();
 }
 function addItem(g){const v=$('novo-'+g).value.trim();if(!v)return;
