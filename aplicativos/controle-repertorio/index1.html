@@ -1633,6 +1633,7 @@ let appState = {
   abcCatalogPromise: null,
   pendingAbc: null,
   abcIndexSet: null,        // números de música que têm ABC na Biblioteca ABC
+  pdfIndexSet: null,        // números de música que têm PDF em m-pav/partituras (null = ainda não sabe)
   booksCatalogMap: null,    // número do livro -> link PDF (TeraBox) em dados/livros.json
   fileAvailabilityPromise: null,
   fileAvailabilityLoaded: false,
@@ -4442,16 +4443,45 @@ function createIndiceBadge(bookName, itemsOrNumber) {
 
 /* ============================================================
  *  ARQUIVOS POR MÚSICA (PDF / Áudio / ABC)
- *  Cada música tem um número (o da Biblioteca ABC), ex. 23003:
- *  23003.pdf, 23003.mp3, 23003.abc.
- *  Para ativar PDF e Áudio quando as pastas do TeraBox existirem,
- *  basta preencher as bases abaixo com a URL pública da pasta,
- *  terminando em '/'. Ex.: 'https://.../pdf/' -> .../pdf/23003.pdf
- *  Enquanto estiverem vazias, os botões ficam cinza (desativados),
- *  salvo se a música tiver link próprio nos dados (pdf/audio).
+ *  Cada música tem um número (o da Biblioteca ABC), ex. 23591.
+ *  PDF: repositório musicanplay3-sudo/m-pav, pasta partituras/,
+ *  arquivo numerado pelo número da música (23591.pdf). A URL raw
+ *  abre o PDF direto no navegador do tablet. A lista da pasta é
+ *  buscada na API do GitHub (cache de 1 dia) para o botão ficar
+ *  cinza onde não houver arquivo; se a busca falhar, o botão fica
+ *  ativo para música numerada, montando a URL pelo número.
+ *  Áudio: ainda sem pasta; preencher AUDIO_BASE_URL quando existir
+ *  (URL pública terminando em '/', ex. 'https://.../audio/').
+ *  Link próprio nos dados da música (pdf/audio) tem prioridade.
  * ============================================================ */
-const PDF_BASE_URL = '';
+const PDF_BASE_URL = 'https://raw.githubusercontent.com/musicanplay3-sudo/m-pav/main/partituras/';
+const PDF_API_URL = 'https://api.github.com/repos/musicanplay3-sudo/m-pav/contents/partituras?ref=main';
+const PDF_CACHE_KEY = 'controleRepertorioPdfIndexV1';
+const PDF_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 1 dia
 const AUDIO_BASE_URL = '';
+function readPdfCache() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PDF_CACHE_KEY) || 'null');
+    if (parsed && Array.isArray(parsed.numbers)) return parsed;
+  } catch (e) { /* cache ilegível: ignora */ }
+  return null;
+}
+function loadPdfIndex() {
+  const cache = readPdfCache();
+  if (cache && (Date.now() - Number(cache.ts || 0)) < PDF_CACHE_TTL_MS) {
+    return Promise.resolve(new Set(cache.numbers.map(Number).filter(Boolean)));
+  }
+  return fetch(PDF_API_URL, { headers: { 'Accept': 'application/vnd.github+json' } })
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(data => {
+      const numbers = (Array.isArray(data) ? data : [])
+        .map(f => { const m = String((f && f.name) || '').match(/^(\d+)\.pdf$/i); return m ? Number(m[1]) : null; })
+        .filter(Boolean);
+      try { localStorage.setItem(PDF_CACHE_KEY, JSON.stringify({ ts: Date.now(), numbers })); } catch (e) {}
+      return new Set(numbers);
+    })
+    .catch(() => cache ? new Set(cache.numbers.map(Number).filter(Boolean)) : null);
+}
 function songFileNumber(song) {
   const n = parseInt(song && song.abcId, 10);
   return Number.isFinite(n) && n > 0 ? n : null;
@@ -4462,8 +4492,9 @@ function buildFileUrl(base, number, ext) {
 }
 function songFileLinks(song) {
   const n = songFileNumber(song);
+  const hasPdf = n && (!appState.pdfIndexSet || appState.pdfIndexSet.has(n));
   return {
-    pdf: (song && (song.pdf || song.pdfUrl)) || buildFileUrl(PDF_BASE_URL, n, '.pdf'),
+    pdf: (song && (song.pdf || song.pdfUrl)) || (hasPdf ? buildFileUrl(PDF_BASE_URL, n, '.pdf') : ''),
     audio: (song && (song.audio || song.audioUrl || song.mp3)) || buildFileUrl(AUDIO_BASE_URL, n, '.mp3'),
     abc: (song && song.abcUrl) || (n && appState.abcIndexSet && appState.abcIndexSet.has(n)
       ? BIBLIOTECA_ABC_BASE + '?musica=' + n : '')
@@ -5081,12 +5112,16 @@ function exportHabilidadesCatalogacao() {
 
 function ensureFileAvailabilityLoaded() {
   if (appState.fileAvailabilityLoaded || appState.fileAvailabilityPromise) return;
+  const pdfCache = readPdfCache();
+  if (pdfCache) appState.pdfIndexSet = new Set(pdfCache.numbers.map(Number).filter(Boolean));
   appState.fileAvailabilityPromise = Promise.allSettled([
     loadAbcCatalog(),
-    fetch(BIBLIOTECA_ABC_BASE + 'dados/livros.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-  ]).then(([abcRes, booksRes]) => {
+    fetch(BIBLIOTECA_ABC_BASE + 'dados/livros.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
+    loadPdfIndex()
+  ]).then(([abcRes, booksRes, pdfRes]) => {
     appState.abcIndexSet = new Set(
       abcRes.status === 'fulfilled' ? (abcRes.value || []).map(m => Number(m.linha)).filter(Boolean) : []);
+    appState.pdfIndexSet = pdfRes.status === 'fulfilled' ? pdfRes.value : null;
     appState.booksCatalogMap = new Map();
     if (booksRes.status === 'fulfilled') {
       (booksRes.value.livros || []).forEach(l => {
