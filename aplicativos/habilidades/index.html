@@ -102,12 +102,11 @@ button.iconBtn{padding:7px 9px;font-size:14px;line-height:1}
 <ol>
 <li>Crie uma planilha Google nova (ex.: “Habilidades - Catalogação”).</li>
 <li>Nela: <b>Extensões → Apps Script</b>, apague o conteúdo e cole o código do arquivo <b>apps-script-habilidades.gs</b>. Salve.</li>
-<li>Recarregue a planilha: menu <b>Habilidades → Configurar chave do aplicativo</b> e crie uma chave longa (12+ caracteres).</li>
 <li>No Apps Script: <b>Implantar → Nova implantação → Aplicativo da Web</b>, executar como você, acesso “Qualquer pessoa”, autorizar.</li>
-<li>Copie o endereço <b>/exec</b> e cole abaixo, com a mesma chave. A chave fica só neste aparelho, como uma senha.</li>
+<li>Copie o endereço <b>/exec</b> e cole abaixo.</li>
 </ol>
 <div class="bar"><input id="planilha-url" type="url" placeholder="https://script.google.com/macros/s/AKfycb.../exec" style="flex:2;min-width:260px">
-<input id="planilha-chave" type="password" placeholder="Chave do aplicativo" style="flex:1;min-width:180px"></div>
+</div>
 <div class="bar"><button id="planilha-ligar">Ligar e buscar da nuvem</button>
 <button class="sec" id="planilha-buscar">Buscar da nuvem</button>
 <button class="sec" id="planilha-salvar">Salvar na nuvem agora</button>
@@ -210,7 +209,7 @@ function statusNuvem(txt){
  const el=$('nuvem-status');if(el)el.textContent=txt;
  const el2=$('planilha-status');if(el2)el2.textContent=txt;
 }
-function planilhaLigada(){return !!(planilhaCfg&&planilhaCfg.url&&planilhaCfg.chave)}
+function planilhaLigada(){return !!(planilhaCfg&&planilhaCfg.url)}
 function agendarSalvarNuvem(){
  if(!planilhaLigada()){statusNuvem('☁ Nuvem desligada — salvo só neste aparelho');return}
  statusNuvem('☁ Ligado · salvando…');
@@ -225,7 +224,7 @@ async function salvarNuvem(){
   prepararEscalaExportar();
   const r=await fetch(planilhaCfg.url,{method:'POST',
    headers:{'Content-Type':'text/plain;charset=utf-8'},
-   body:JSON.stringify({chave:planilhaCfg.chave,dados:{
+   body:JSON.stringify({dados:{
     escala,catalogo,excluidos,escalaEm:nuvemMeta.escalaEm||''}})});
   const d=await r.json();
   if(!d.ok)throw new Error(d.erro||'erro ao salvar');
@@ -276,10 +275,10 @@ function mesclarNuvem(dados){
  }finally{aplicandoNuvem=false}
 }
 async function buscarNuvem(){
- if(!planilhaLigada()){statusNuvem('☁ Nuvem desligada — cole o endereço /exec e a chave para ligar.');return false}
+ if(!planilhaLigada()){statusNuvem('☁ Nuvem desligada — cole o endereço /exec para ligar.');return false}
  statusNuvem('☁ Ligado · buscando da nuvem…');
  try{
-  const r=await fetch(planilhaCfg.url+'?chave='+encodeURIComponent(planilhaCfg.chave));
+  const r=await fetch(planilhaCfg.url);
   const d=await r.json();
   if(!d.ok)throw new Error(d.erro||'erro ao buscar');
   mesclarNuvem(d.dados||{});
@@ -296,11 +295,10 @@ async function buscarNuvem(){
  }
 }
 function ligarPlanilha(){
- const url=$('planilha-url').value.trim(),chave=$('planilha-chave').value.trim();
+ const url=$('planilha-url').value.trim();
  if(!url.startsWith('https://script.google.com/')||!url.endsWith('/exec')){
   alert('Cole o endereço /exec do aplicativo da Web do Apps Script.');return}
- if(chave.length<12){alert('A chave precisa ter pelo menos 12 caracteres, igual à criada na planilha.');return}
- planilhaCfg={url,chave};
+ planilhaCfg={url};
  localStorage.setItem('hab-planilha',JSON.stringify(planilhaCfg));
  buscarNuvem().then(ok=>{if(ok)agendarSalvarNuvem()});
 }
@@ -1089,8 +1087,9 @@ $('importarBtn').onclick=()=>$('importar').click();
 $('importar').onchange=async e=>{
  const d=JSON.parse(await e.target.files[0].text());
  catalogo=d.catalogo||d;salvar();renderTudo();proximaFila();alert('Importado.')};
-if(planilhaCfg){$('planilha-url').value=planilhaCfg.url||PLANILHA_URL_PADRAO;
- $('planilha-chave').value=planilhaCfg.chave||''}
+if(planilhaCfg){planilhaCfg={url:planilhaCfg.url||''};
+ localStorage.setItem('hab-planilha',JSON.stringify(planilhaCfg));
+ $('planilha-url').value=planilhaCfg.url||PLANILHA_URL_PADRAO}
 else if(PLANILHA_URL_PADRAO)$('planilha-url').value=PLANILHA_URL_PADRAO;
 $('planilha-ligar').onclick=ligarPlanilha;
 $('planilha-buscar').onclick=buscarNuvem;
