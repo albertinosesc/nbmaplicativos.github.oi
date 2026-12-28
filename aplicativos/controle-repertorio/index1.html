@@ -4775,11 +4775,15 @@ async function confirmUpdateNumbersFromIndice() {
  *  cinza onde não houver arquivo; se a busca falhar, o botão fica
  *  ativo para música numerada, montando a URL pelo número.
  *  Áudio: archive.org/@albertino29 — cada item é um livro (título =
- *  número do livro) e dentro os MP3 são faixa + título da música
- *  (ex. "01 Winsome Waltz_Practice Tempo.mp3"), não o número da
- *  música. O índice audios.json (mesma pasta) lista livro -> faixas
- *  com a URL direta archive.org/download/<item>/<arquivo>; o botão
- *  casa livro + título e toca num player embutido, sem sair do app.
+ *  número do livro). Dentro, os MP3 antigos são faixa + título da
+ *  música (ex. "01 Winsome Waltz_Practice Tempo.mp3"), mas a regra
+ *  nova do Albertino (28/12/2026) é arquivo só pelo número da
+ *  música, sem título (ex. 24084.mp3, no livro 7019), igual ao PDF
+ *  e ao ABC. O índice audios.json (mesma pasta) lista livro ->
+ *  faixas com a URL direta archive.org/download/<item>/<arquivo>;
+ *  o botão casa primeiro pelo número do arquivo (campo "numero" da
+ *  faixa ou nome "<número>.mp3") e, se não achar, por livro +
+ *  título, tocando num player embutido, sem sair do app.
  *  ABC: repositório albertinosesc/biblioteca-abc, pasta musicas/,
  *  arquivo numerado pelo número da música (23591.abc). O botão ABC
  *  abre a página abc.html (visualizador), que busca o arquivo nessa
@@ -4849,12 +4853,44 @@ function normalizeAudioTitle(t) {
     .replace(/[_\s-]*slow$/, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
 }
+function audioTrackNumber(f) {
+  // Número da música na faixa do audios.json: campo "numero" ou
+  // nome do arquivo só pelo número (ex. "24084.mp3").
+  const n = parseInt(f && f.numero, 10);
+  if (Number.isFinite(n) && n > 0) return n;
+  const base = String((f && (f.arquivo || f.url)) || '').split('/').pop() || '';
+  let nome = base;
+  try { nome = decodeURIComponent(base); } catch (e) { /* mantém como está */ }
+  const m = nome.match(/^(\d+)\.(?:mp3|m4a|ogg|wav)$/i);
+  return m ? parseInt(m[1], 10) : null;
+}
 function audioTrackForSong(song) {
   const idx = appState.audioIndex;
   if (!idx || !idx.livros || !song) return null;
+  const bookNumber = extractBookNumber(song.book, [song]);
+  // 1) Pelo número da música (regra nova: arquivo só pelo número,
+  // ex. 24084.mp3). Vale mesmo sem título casando — ex. a música
+  // "24084 - Fist March" no livro 7019, cuja faixa ainda tinha o
+  // título antigo no índice. Livro da música tem prioridade; fora
+  // dele, só casa se o número for único em todos os livros.
+  const numero = songFileNumber(song);
+  if (numero) {
+    const buscarNumero = (livro) => ((livro && livro.faixas) || [])
+      .find(f => audioTrackNumber(f) === numero) || null;
+    if (bookNumber && idx.livros[String(bookNumber)]) {
+      const noLivro = buscarNumero(idx.livros[String(bookNumber)]);
+      if (noLivro) return noLivro;
+    }
+    let achadaNumero = null;
+    for (const livro of Object.values(idx.livros)) {
+      const f = buscarNumero(livro);
+      if (f) { if (achadaNumero) { achadaNumero = null; break; } achadaNumero = f; }
+    }
+    if (achadaNumero) return achadaNumero;
+  }
+  // 2) Por livro + título (arquivos antigos, faixa + título).
   const titulo = normalizeAudioTitle(song.title);
   if (!titulo) return null;
-  const bookNumber = extractBookNumber(song.book, [song]);
   const buscar = (livro) => {
     const faixas = (livro && livro.faixas) || [];
     // Prefere a versão normal; Practice/Slow só se for a única.
