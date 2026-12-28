@@ -102,7 +102,7 @@ footer{text-align:center;color:#71839d;font-size:10px;padding:16px}
   </div>
   <div class="right">
     <span class="muted" id="summary">Nenhum documento aberto</span>
-    <a class="btn" href="tutorial.html" target="_blank" rel="noopener">📖 Tutorial (1–72)</a>
+    <a class="btn" href="tutorial" target="_blank" rel="noopener">📖 Tutorial (1–72)</a>
     <button class="btn" id="undo" title="Desfazer (Ctrl+Z)">↶ Desfazer</button>
     <button class="btn" id="redo" title="Refazer (Ctrl+Y)">↷ Refazer</button>
     <button class="btn primary" id="saveRangeHeaderBtn" type="button">＋ Salvar intervalo</button>
@@ -117,8 +117,10 @@ footer{text-align:center;color:#71839d;font-size:10px;padding:16px}
       <b>Adicionar documentos</b>
       <p>PDFs ou imagens JPG/PNG</p>
       <button class="btn wide" id="browse" type="button">Selecionar arquivos</button>
+      <button class="btn wide" id="browseFolder" type="button">📁 Importar pasta de imagens</button>
     </div>
     <input hidden type="file" id="files" accept=".pdf,application/pdf,image/png,image/jpeg" multiple>
+    <input hidden type="file" id="folderFiles" accept="image/png,image/jpeg,image/webp" webkitdirectory directory multiple>
     <input hidden type="file" id="insertfile" accept=".pdf,application/pdf,image/png,image/jpeg" multiple>
     <input hidden type="file" id="replacefile" accept=".pdf,application/pdf,image/png,image/jpeg">
     <input hidden type="file" id="loadBatchFile" accept=".json,application/json">
@@ -258,7 +260,7 @@ const menu=[
     ['rename','Renomear arquivos'],['newfolder','Criar pastas de organização'],['alphabetic','Combinar PDFs por ordem alfabética'],['numeric','Combinar PDFs por numeração'],['individual','Dividir em arquivos individuais'],['splitcount','Dividir por quantidade de páginas'],['splitsize','Dividir por tamanho do arquivo'],['index','Criar índice dos documentos'],['toc','Criar sumário com links'],['dupes','Identificar páginas duplicadas']
   ]},
   {folder:'4. Otimização de PDF',icon:'⚡',items:[
-    ['compress','Comprimir PDF'],['reduceimg','Reduzir resolução das imagens'],['imagepdf','Converter imagens em PDF'],['png','Converter PDF em imagens PNG'],['jpg','Converter PDF em imagens JPG'],['extractimg','Extrair imagens de um PDF'],['text','Extrair texto de um PDF'],['stripimg','Remover imagens desnecessárias'],['optimize','Otimizar tamanho do arquivo'],['blankcheck','Verificar páginas em branco']
+    ['compress','Comprimir PDF'],['reduceimg','Reduzir resolução das imagens'],['imagepdf','Converter imagens em PDF'],['rotateImagesZip','Girar pasta de imagens (ZIP)'],['png','Converter PDF em imagens PNG'],['jpg','Converter PDF em imagens JPG'],['extractimg','Extrair imagens de um PDF'],['text','Extrair texto de um PDF'],['stripimg','Remover imagens desnecessárias'],['optimize','Otimizar tamanho do arquivo'],['blankcheck','Verificar páginas em branco']
   ]},
   {folder:'5. Edição e anotações',icon:'🖍️',items:[
     ['addtext','Adicionar textos'],['highlight','Destacar trechos'],['underline','Sublinhar textos'],['strike','Riscar textos'],['draw','Desenhar à mão livre'],['shapes','Adicionar setas e formas'],['addimage','Inserir imagens'],['comment','Adicionar comentários'],['signature','Adicionar assinaturas'],['stamp','Inserir carimbos']
@@ -288,6 +290,7 @@ function persistMeta(){
       zipNameMode:$('zipNameMode').value,
       batch:songBatch.map(b=>({
         title:b.title,key:b.key||'',inst:b.inst||'',note:b.note||'',
+        crop:b.crop||null,
         pageNums:b.pageIds.map(id=>pages.findIndex(p=>p.id===id)+1).filter(n=>n>0)
       }))
     };
@@ -307,6 +310,7 @@ function restoreMeta(){
     if(Array.isArray(d.batch)){
       songBatch=d.batch.map(b=>({
         title:b.title||'Música',key:b.key||'',inst:b.inst||'',note:b.note||'',
+        crop:b.crop||null,
         pageIds:(b.pageNums||[]).map(n=>pages[n-1]?.id).filter(Boolean)
       }));
     }
@@ -410,8 +414,9 @@ function renderBatch(){
   box.innerHTML=songBatch.map((item,i)=>{
     const idxs=item.pageIds.map(id=>pages.findIndex(p=>p.id===id)+1).filter(n=>n>0);
     const meta=[item.key,item.inst,item.note].filter(Boolean).join(' · ');
+    const cropBadge=item.crop?' <span class="muted">[recortada]</span>':'';
     return `<div class="file" style="padding:8px 10px">
-      <span><b>${String(i+1).padStart(2,'0')}.</b> ${esc(item.title)} ${meta?`<span class="muted">[${esc(meta)}]</span>`:''} <span class="muted">(págs. ${esc(formatRangesFromIndices(idxs))})</span></span>
+      <span><b>${String(i+1).padStart(2,'0')}.</b> ${esc(item.title)} ${meta?`<span class="muted">[${esc(meta)}]</span>`:''} <span class="muted">(págs. ${esc(formatRangesFromIndices(idxs))})</span>${cropBadge}</span>
       <span style="display:flex;gap:6px">
         <button class="btn" data-bselect="${i}" type="button">Ver</button>
         <button class="btn danger" data-bdel="${i}" type="button">✕</button>
@@ -465,11 +470,11 @@ function render(){
 async function thumb(p,el){
   try{
     const pg=await p.source.pdf.getPage(p.pageNo);
-    const v=pg.getViewport({scale:Math.min(1.0,220/pg.getViewport({scale:1}).width)});
+    const base=pg.getViewport({scale:1,rotation:p.rotation||0});
+    const v=pg.getViewport({scale:Math.min(1.0,220/Math.max(base.width,base.height)),rotation:p.rotation||0});
     const c=document.createElement('canvas');c.width=v.width;c.height=v.height;
     await pg.render({canvasContext:c.getContext('2d'),viewport:v}).promise;
     el.textContent='';el.append(c);
-    if(p.rotation)c.style.transform=`rotate(${p.rotation}deg)`;
   }catch(_){el.textContent='Prévia indisponível'}
 }
 
@@ -506,7 +511,7 @@ async function addFiles(files){
   restoreMeta();render();msg('Arquivos adicionados ao projeto.','ok');
 }
 
-async function build(list, itemCrop=null){
+async function build(list,itemCrop=null){
   const out=await PDFDocument.create();
   for(const p of list){
     if(p.blank){out.addPage([595,842]);continue}
@@ -552,6 +557,86 @@ function drawPadModal(title,desc,onSave){
   cv.onpointerdown=e=>{drawing=true;ctx.beginPath();ctx.moveTo(...pos(e))};
   cv.onpointermove=e=>{if(!drawing)return;ctx.strokeStyle=$('pcol').value;ctx.lineWidth=+$('pwidth').value;ctx.lineCap='round';ctx.lineTo(...pos(e));ctx.stroke()};
   cv.onpointerup=()=>drawing=false;$('pclear').onclick=()=>ctx.clearRect(0,0,cv.width,cv.height);
+}
+
+function rotateImageFile(file, angle) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      if (angle === 90 || angle === 270) {
+        canvas.width = img.height;
+        canvas.height = img.width;
+      } else {
+        canvas.width = img.width;
+        canvas.height = img.height;
+      }
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate((angle * Math.PI) / 180);
+      ctx.drawImage(img, -img.width / 2, -img.height / 2);
+      canvas.toBlob((blob) => resolve(blob), file.type || 'image/jpeg', 0.92);
+    };
+    img.onerror = reject;
+    img.src = url;
+  });
+}
+
+function openRotateImagesZipModal() {
+  openModal(
+    'Girar pasta de imagens (ZIP)',
+    'Selecione uma pasta de imagens (JPG, PNG, WEBP, BMP), escolha o ângulo e baixe um ZIP com a estrutura original de subpastas.',
+    `<label>Pasta de imagens<input id="rotImgFolder" type="file" webkitdirectory directory multiple accept="image/jpeg,image/png,image/webp,image/bmp"></label>
+     <label>Ângulo de rotação<select id="rotImgAngle">
+       <option value="90">90° (Horário)</option>
+       <option value="180">180° (Inverter)</option>
+       <option value="270">270° (Anti-horário)</option>
+     </select></label>
+     <div class="muted" id="rotImgInfo">Nenhuma pasta selecionada.</div>`,
+    async () => {
+      const files = Array.from($('rotImgFolder').files || []).filter(f => ['image/jpeg','image/png','image/webp','image/bmp'].includes(f.type));
+      if (!files.length) throw Error('Nenhuma imagem válida encontrada na pasta.');
+      const angle = +$('rotImgAngle').value;
+      const zip = new JSZip();
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        msg(`Girando imagem ${i+1} de ${files.length}: ${f.name}…`);
+        const rotatedBlob = await rotateImageFile(f, angle);
+        const pathInZip = f.webkitRelativePath || f.name;
+        zip.file(pathInZip, rotatedBlob);
+      }
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      download(zipBlob, `imagens_giradas_${angle}graus.zip`);
+      msg(`Concluído! ${files.length} imagem(ns) girada(s) em ${angle}° e baixadas em ZIP.`, 'ok');
+    },
+    'Girar e Baixar ZIP'
+  );
+  $('rotImgFolder').onchange = () => {
+    const valid = Array.from($('rotImgFolder').files || []).filter(f => ['image/jpeg','image/png','image/webp','image/bmp'].includes(f.type));
+    $('rotImgInfo').textContent = valid.length ? `${valid.length} imagem(ns) válida(s) encontrada(s).` : 'Nenhuma imagem válida (JPG, PNG, WEBP, BMP) encontrada.';
+  };
+}
+
+function openRotateModal(targets,label){
+  openModal(
+    label,
+    `Escolha o ângulo para girar ${targets.length} página(s) (sem perda de qualidade).`,
+    `<label>Ângulo de rotação<select id="rotAngle">
+      <option value="90">90° (Horário)</option>
+      <option value="180">180° (Inverter / de cabeça para baixo)</option>
+      <option value="270">270° (Anti-horário)</option>
+    </select></label>`,
+    async()=>{
+      const ang=+$('rotAngle').value;
+      snap();
+      targets.forEach(p=>p.rotation=((p.rotation||0)+ang)%360);
+      render();
+      msg(`${targets.length} página(s) girada(s) em ${ang}°.`,'ok');
+    },
+    'Girar'
+  );
 }
 
 async function openVisualCropModal(list){
@@ -712,7 +797,7 @@ async function buildTocPdfDocument({withLinks=true,includeToc=true}={}){
     pg.drawText(tp===0?'SUMÁRIO / ÍNDICE DE MÚSICAS':'SUMÁRIO (CONTINUAÇÃO)',{x:45,y:790,size:18,font:fontBold});
   }
   for(const s of sections){
-    const built=await build(s.list);
+    const built=await build(s.list,s.item.crop||null);
     const copied=await out.copyPages(built,built.getPageIndices());
     copied.forEach(pg=>out.addPage(pg));
   }
@@ -740,7 +825,7 @@ async function buildTocPdfDocument({withLinks=true,includeToc=true}={}){
 
 function tool(id){
   const list=selectedOrAll();
-  const free=['insert','imagepdf','undo','redo','newfolder','protect','unlock','noprint','nocopy','digitalsign'];
+  const free=['insert','imagepdf','rotateImagesZip','undo','redo','newfolder','protect','unlock','noprint','nocopy','digitalsign'];
   if(!pages.length&&!free.includes(id))return msg('Adicione um PDF primeiro.','err');
   switch(id){
     case'undo':doUndo();break;case'redo':doRedo();break;case'insert':$('insertfile').click();break;
@@ -755,8 +840,8 @@ function tool(id){
     case'mirrorcrop':openModal('Corte espelhado (encadernação)','Aplica margem interna maior para lombada/pasta.',`<div class="row"><label>Margem lombada<input id="mb" type="number" value="42"></label><label>Margem externa<input id="mo" type="number" value="18"></label></div><div class="row"><label>Topo<input id="mt" type="number" value="18"></label><label>Base<input id="md" type="number" value="18"></label></div>`,async()=>{snap();const mb=+$('mb').value,mo=+$('mo').value,mt=+$('mt').value,md=+$('md').value;pages.forEach((p,i)=>{const pg=p.source.lib.getPage(p.pageNo-1),s=pg.getSize(),odd=(i+1)%2===1,l=odd?mb:mo,r=odd?mo:mb;pg.setCropBox(l,md,Math.max(50,s.width-l-r),Math.max(50,s.height-mt-md))});msg('Corte espelhado aplicado.','ok')});break;
     case'size':case'fita4':openModal(id==='fita4'?'Ajustar partituras para A4':'Tamanho do papel','Redimensiona e centraliza o conteúdo.',`<label>Tamanho<select id="paper"><option value="595,842">A4</option><option value="842,1191">A3</option><option value="612,792">Carta</option><option value="612,1008">Ofício</option></select></label>`,async()=>{const [w,h]=$('paper').value.split(',').map(Number),out=await PDFDocument.create();for(const p of list){const [emb]=await out.embedPages([p.source.lib.getPage(p.pageNo-1)]);const scale=Math.min((w-24)/emb.width,(h-24)/emb.height),nw=emb.width*scale,nh=emb.height*scale;const pg=out.addPage([w,h]);pg.drawPage(emb,{x:(w-nw)/2,y:(h-nh)/2,width:nw,height:nh});pg.setRotation(degrees(p.rotation||0))}download(new Blob([await out.save()],{type:'application/pdf'}),id==='fita4'?'partituras-a4.pdf':'paginas-redimensionadas.pdf')});break;
     case'orientation':openModal('Orientação','Define retrato ou paisagem.',`<label>Orientação<select id="orient"><option value="portrait">Retrato</option><option value="landscape">Paisagem</option></select></label>`,async()=>{snap();for(const p of list){const pg=p.source.lib.getPage(p.pageNo-1),s=pg.getSize(),land=$('orient').value==='landscape';if((s.width>s.height)!==land)pg.setSize(s.height,s.width)}msg('Orientação alterada.','ok')});break;
-    case'rotateOne':if(!selected.size)return msg('Selecione páginas para girar.','err');snap();chosen().forEach(p=>p.rotation=(p.rotation+90)%360);render();break;
-    case'rotateAll':snap();pages.forEach(p=>p.rotation=(p.rotation+90)%360);render();break;
+    case'rotateOne':if(!selected.size)return msg('Selecione páginas para girar.','err');openRotateModal(chosen(),'Girar páginas selecionadas');break;
+    case'rotateAll':openRotateModal(pages,'Girar todas as páginas');break;
     case'numbers':case'header':case'watermark':case'songnum':{const def={numbers:'Página {n}',header:'Minha coletânea',watermark:'CÓPIA DE ESTUDO',songnum:'Música {n}'};openModal('Sobreposição de texto','Use {n} para numeração.',`<label>Texto<input id="overlayText" value="${def[id]}"></label><div class="row"><label>Tamanho<input id="overlaySize" type="number" value="${id==='watermark'?36:11}"></label><label>Posição<select id="overlayPos"><option value="bottom">Rodapé</option><option value="top">Cabeçalho</option><option value="center">Centro</option></select></label></div>`,async()=>{const out=await build(list),font=await out.embedFont(StandardFonts.Helvetica),txt=$('overlayText').value,size=+$('overlaySize').value,pos=$('overlayPos').value;out.getPages().forEach((pg,i)=>{const s=pg.getSize(),t=txt.replaceAll('{n}',String(i+1)),x=id==='watermark'?s.width/4:24,y=pos==='top'?s.height-28:pos==='center'?s.height/2:18;pg.drawText(t,{x,y,size,font,color:rgb(.35,.4,.5),opacity:id==='watermark'?.25:.95,rotate:id==='watermark'?degrees(-35):degrees(0)})});download(new Blob([await out.save()],{type:'application/pdf'}),id+'.pdf')});break;}
     case'whitebg':task('Adicionando fundo branco',async()=>{const out=await PDFDocument.create();for(const p of list){const [emb]=await out.embedPages([p.source.lib.getPage(p.pageNo-1)]);const pg=out.addPage([emb.width,emb.height]);pg.drawRectangle({x:0,y:0,width:emb.width,height:emb.height,color:rgb(1,1,1)});pg.drawPage(emb,{x:0,y:0,width:emb.width,height:emb.height})}download(new Blob([await out.save()],{type:'application/pdf'}),'fundo-branco.pdf')});break;
     case'rename':if(!sources.length)return;openModal('Renomear arquivo','',`<label>Arquivo<select id="rsrc">${sources.map((s,i)=>`<option value="${i}">${esc(s.name)}</option>`).join('')}</select></label><label>Novo nome<input id="rname" value="${esc(sources[0].name)}"></label>`,async()=>{sources[+$('rsrc').value].name=$('rname').value.trim()||'documento.pdf';render()});break;
@@ -769,6 +854,7 @@ function tool(id){
     case'index':case'toc':task('Criando índice',async()=>{const out=await build(list),pg=out.insertPage(0,[595,842]),font=await out.embedFont(StandardFonts.Helvetica);pg.drawText(id==='toc'?'SUMÁRIO':'ÍNDICE',{x:45,y:790,size:18,font});list.forEach((p,i)=>{if(i<45)pg.drawText(`${i+1}. ${p.source.name} — pág. ${p.pageNo}`,{x:48,y:755-i*15,size:9,font})});download(new Blob([await out.save()],{type:'application/pdf'}),id+'.pdf')});break;
     case'dupes':task('Procurando duplicadas',async()=>{const seen=new Map(),dups=[];for(let i=0;i<list.length;i++){const p=list[i],pg=await p.source.pdf.getPage(p.pageNo),v=pg.getViewport({scale:.15}),c=document.createElement('canvas');c.width=v.width;c.height=v.height;await pg.render({canvasContext:c.getContext('2d'),viewport:v}).promise;const sig=c.toDataURL('image/jpeg',.4);if(seen.has(sig))dups.push(`${i+1} (= ${seen.get(sig)})`);else seen.set(sig,i+1)}openModal('Duplicadas','',`<p>${dups.length?'Possíveis duplicatas: '+dups.join(', '):'Nenhuma duplicata detectada.'}</p>`,null)});break;
     case'compress':case'reduceimg':case'optimize':openModal('Otimizar PDF','Rasteriza as páginas.',`<label>Qualidade<select id="quality"><option value="1.4">Alta</option><option value="1">Média</option><option value="0.7">Baixa</option></select></label>`,async()=>{const out=await PDFDocument.create(),scale=+$('quality').value;for(const p of list){const pg=await p.source.pdf.getPage(p.pageNo),v=pg.getViewport({scale,rotation:p.rotation}),c=document.createElement('canvas');c.width=v.width;c.height=v.height;await pg.render({canvasContext:c.getContext('2d'),viewport:v}).promise;const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.75)),im=await out.embedJpg(await blob.arrayBuffer()),np=out.addPage([im.width/scale,im.height/scale]);np.drawImage(im,{x:0,y:0,width:im.width/scale,height:im.height/scale})}download(new Blob([await out.save()],{type:'application/pdf'}),'pdf-otimizado.pdf')});break;
+    case'rotateImagesZip':openRotateImagesZipModal();break;
     case'imagepdf':openModal('Imagens para PDF','',`<label>Imagens<input id="imgfiles" type="file" accept="image/png,image/jpeg" multiple></label>`,async()=>{const fs=[...$('imgfiles').files];if(!fs.length)throw Error('Escolha imagens.');const out=await PDFDocument.create();for(const f of fs){const b=await f.arrayBuffer(),im=f.type==='image/png'?await out.embedPng(b):await out.embedJpg(b),pg=out.addPage([im.width,im.height]);pg.drawImage(im,{x:0,y:0,width:im.width,height:im.height})}download(new Blob([await out.save()],{type:'application/pdf'}),'imagens-convertidas.pdf')});break;
     case'png':case'jpg':case'extractimg':task('Exportando imagens',async()=>{const ext=id==='jpg'?'jpg':'png',zip=new JSZip();for(let i=0;i<list.length;i++){const p=list[i],pg=await p.source.pdf.getPage(p.pageNo),v=pg.getViewport({scale:1.6,rotation:p.rotation}),c=document.createElement('canvas');c.width=v.width;c.height=v.height;await pg.render({canvasContext:c.getContext('2d'),viewport:v}).promise;const blob=await new Promise(r=>c.toBlob(r,ext==='png'?'image/png':'image/jpeg',.9));zip.file(`pagina-${String(i+1).padStart(3,'0')}.${ext}`,blob)}download(await zip.generateAsync({type:'blob'}),`paginas-${ext}.zip`)});break;
     case'stripimg':openModal('Remover imagens','Use Extrair texto para gerar um arquivo leve apenas com texto.',`<p>Disponível em 4. Otimização → Extrair texto.</p>`,null);break;
@@ -791,7 +877,7 @@ function saveSelectedRangeToBatch(){
   if(!selected.size)return msg('Marque ao menos 1 página no checkbox.','err');
   const orderedIds=pages.filter(p=>selected.has(p.id)).map(p=>p.id);
   const idx=songBatch.length+1;
-  songBatch.push({title:$('songTitle').value.trim()||`Música ${String(idx).padStart(2,'0')}`,key:$('songKey').value.trim(),inst:$('songInst').value.trim(),note:$('songNote').value.trim(),pageIds:orderedIds});
+  songBatch.push({title:$('songTitle').value.trim()||`Música ${String(idx).padStart(2,'0')}`,key:$('songKey').value.trim(),inst:$('songInst').value.trim(),note:$('songNote').value.trim(),pageIds:orderedIds,crop:null});
   $('songTitle').value='';$('songKey').value='';$('songInst').value='';$('songNote').value='';
   selected.clear();render();persistMeta();
   msg(`Intervalo salvo como Música ${String(idx).padStart(2,'0')}.`,'ok');
@@ -816,7 +902,7 @@ $('applyTocBtn').onclick=()=>{
     if(!m||!parts[1])return msg(`Linha inválida: "${line}"`,'err');
     const a=+m[1],b=m[2]?+m[2]:a;
     if(a<1||b<a||b>pages.length)return msg(`Intervalo fora dos limites: "${line}"`,'err');
-    parsed.push({title:parts[1],key:parts[2]||'',inst:parts[3]||'',note:parts[4]||'',pageIds:pages.slice(a-1,b).map(p=>p.id)});
+    parsed.push({title:parts[1],key:parts[2]||'',inst:parts[3]||'',note:parts[4]||'',crop:null,pageIds:pages.slice(a-1,b).map(p=>p.id)});
   }
   songBatch=parsed;renderBatch();persistMeta();msg(`Sumário aplicado (${parsed.length} músicas).`,'ok');
 };
@@ -860,7 +946,7 @@ $('saveBatchJson').onclick=()=>{
     includeTocPdf:$('includeTocPdf').checked,
     outlineNumbering:$('outlineNumbering').checked,
     zipNameMode:$('zipNameMode').value,
-    batch:songBatch.map(b=>({title:b.title,key:b.key,inst:b.inst,note:b.note,pageNums:b.pageIds.map(id=>pages.findIndex(p=>p.id===id)+1).filter(n=>n>0)}))
+    batch:songBatch.map(b=>({title:b.title,key:b.key,inst:b.inst,note:b.note,crop:b.crop||null,pageNums:b.pageIds.map(id=>pages.findIndex(p=>p.id===id)+1).filter(n=>n>0)}))
   };
   download(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'lote-partituras.json');
 };
@@ -874,7 +960,7 @@ $('loadBatchFile').onchange=async e=>{
   if(typeof d.includeTocPdf==='boolean')$('includeTocPdf').checked=d.includeTocPdf;
   if(typeof d.outlineNumbering==='boolean')$('outlineNumbering').checked=d.outlineNumbering;
   if(d.zipNameMode&&['numbered','title','id'].includes(d.zipNameMode))$('zipNameMode').value=d.zipNameMode;
-  if(Array.isArray(d.batch))songBatch=d.batch.map(b=>({title:b.title||'Música',key:b.key||'',inst:b.inst||'',note:b.note||'',pageIds:(b.pageNums||[]).map(n=>pages[n-1]?.id).filter(Boolean)}));
+  if(Array.isArray(d.batch))songBatch=d.batch.map(b=>({title:b.title||'Música',key:b.key||'',inst:b.inst||'',note:b.note||'',crop:b.crop||null,pageIds:(b.pageNums||[]).map(n=>pages[n-1]?.id).filter(Boolean)}));
   render();persistMeta();msg('Lote carregado.','ok');
 };
 
@@ -925,9 +1011,12 @@ $('batchZip').onclick=()=>task('Gerando ZIP das músicas',async()=>{
 
 $('folderFilter').onchange=render;
 $('searchTool').oninput=e=>buildTree(e.target.value);
-$('browse').onclick=()=>$('files').click();$('add').onclick=()=>$('files').click();
-$('drop').onclick=e=>{if(e.target.id!=='browse')$('files').click()};
+$('browse').onclick=()=>$('files').click();
+$('browseFolder').onclick=()=>$('folderFiles').click();
+$('add').onclick=()=>$('files').click();
+$('drop').onclick=e=>{if(e.target.id!=='browse'&&e.target.id!=='browseFolder')$('files').click()};
 $('files').onchange=e=>{task('Importando arquivos',()=>addFiles(e.target.files));e.target.value=''};
+$('folderFiles').onchange=e=>{task('Importando pasta de imagens',()=>addFiles(e.target.files));e.target.value=''};
 $('insertfile').onchange=e=>{task('Inserindo PDF',()=>addFiles(e.target.files));e.target.value=''};
 $('replacefile').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f||!replaceTarget)return;
