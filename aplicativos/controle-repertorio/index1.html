@@ -441,7 +441,7 @@
       <button type="button" id="toggleNotesBtn" aria-pressed="false" onclick="toggleSection('notes')" class="tool-btn" title="Mostrar/esconder observações da aula"><span>📝</span><span class="hidden sm:inline">Observações</span></button>
       <button type="button" id="toggleDifficultyBtn" aria-pressed="false" onclick="toggleSection('difficulty')" class="tool-btn" title="Mostrar/esconder busca por dificuldade"><span>🪜</span><span class="hidden sm:inline">Dificuldade</span></button>
       <button type="button" onclick="toggleInstrumentLibrary()" class="tool-btn" title="Biblioteca completa ou personalizada do instrumento deste aluno"><span>📚</span><span class="hidden sm:inline">Biblioteca</span></button>
-      <button type="button" id="updateNumbersFromIndiceBtn" onclick="updateNumbersFromIndice()" class="tool-btn" title="Relê os arquivos txt da pasta indice e põe o número nas músicas que já estão na tabela sem número, sem perder status, rep, hab nem observações"><span>📑</span><span>Atualizar números pelo índice</span></button>
+      <button type="button" id="updateNumbersFromIndiceBtn" onclick="openUpdateNumbersFromIndiceModal()" class="tool-btn" title="Escolha um livro deste aluno e o arquivo txt do índice dele para pôr o número nas músicas desse livro sem número, sem perder status, rep, hab nem observações"><span>📑</span><span>Atualizar números pelo índice</span></button>
       <button type="button" onclick="toggleFocusMode()" id="focusModeBtn" class="px-2.5 py-1.5 rounded-md text-xs font-medium transition text-notion-muted hover:bg-notion-hover flex items-center gap-1" title="Alternar Modo Foco na Aula">
         <span>🎯</span><span id="focusModeBtnLabel" class="hidden sm:inline">Modo Aula</span>
       </button>
@@ -1463,6 +1463,39 @@ function limparTudo() {
             <button type="button" onclick="closeHabModal()" class="px-3.5 py-2 rounded-lg border border-notion-border bg-white text-xs sm:text-sm font-medium text-notion-text hover:bg-notion-hover transition">Cancelar</button>
             <button type="button" onclick="saveHabModal()" class="px-4 py-2 rounded-lg bg-notion-blue text-white text-xs sm:text-sm font-semibold hover:bg-blue-600 transition">Salvar</button>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Atualizar números pelo índice: escolha do livro e do txt -->
+  <div id="updateNumbersIndiceModal" class="fixed inset-0 bg-black/40 z-50 hidden items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl border border-notion-border shadow-2xl max-w-xl w-full overflow-hidden my-auto">
+      <div class="px-5 py-4 border-b border-notion-border flex items-center justify-between bg-amber-50/70">
+        <div>
+          <h3 class="text-base font-bold text-notion-text">📑 Atualizar números pelo índice</h3>
+          <p id="updateNumbersIndiceStudent" class="text-xs text-notion-muted"></p>
+        </div>
+        <button type="button" onclick="closeUpdateNumbersFromIndiceModal()" class="p-1.5 rounded-lg hover:bg-notion-hover text-notion-muted" aria-label="Fechar">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="p-5 space-y-4 text-sm">
+        <p class="text-xs text-notion-muted leading-relaxed">Escolha o livro e o índice dele. Só as músicas desse livro, neste aluno, serão atualizadas usando somente esse arquivo txt — músicas iguais de outros livros não entram.</p>
+        <div>
+          <label for="updateNumbersBookSelect" class="block text-xs font-semibold text-notion-muted uppercase tracking-wider mb-1.5">1. Livro deste aluno</label>
+          <select id="updateNumbersBookSelect" onchange="onUpdateNumbersBookChange()" class="w-full px-3.5 py-2.5 rounded-lg border border-notion-border bg-white text-sm focus:outline-none focus:border-notion-blue"></select>
+          <p id="updateNumbersBookInfo" class="text-xs text-notion-muted mt-1.5"></p>
+        </div>
+        <div>
+          <label for="updateNumbersIndiceSearch" class="block text-xs font-semibold text-notion-muted uppercase tracking-wider mb-1.5">2. Índice do livro (arquivo txt)</label>
+          <input id="updateNumbersIndiceSearch" type="search" oninput="populateUpdateNumbersIndiceOptions()" placeholder="Buscar índice pelo nome ou número..." class="w-full px-3 py-2 rounded-lg border border-notion-border bg-white text-sm focus:outline-none focus:border-notion-blue mb-2" />
+          <select id="updateNumbersIndiceSelect" size="7" onchange="updateUpdateNumbersIndiceInfo()" class="w-full px-3 py-2 rounded-lg border border-notion-border bg-white text-sm focus:outline-none focus:border-notion-blue"></select>
+          <p id="updateNumbersIndiceInfo" class="text-xs text-notion-muted mt-1.5"></p>
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button type="button" onclick="closeUpdateNumbersFromIndiceModal()" class="px-3.5 py-2 rounded-lg border border-notion-border bg-white text-xs sm:text-sm font-medium text-notion-text hover:bg-notion-hover transition">Cancelar</button>
+          <button type="button" id="confirmUpdateNumbersIndiceBtn" onclick="confirmUpdateNumbersFromIndice()" class="px-4 py-2 rounded-lg bg-notion-blue text-white text-xs sm:text-sm font-semibold hover:bg-blue-600 transition disabled:opacity-40 disabled:cursor-not-allowed">Atualizar este livro</button>
         </div>
       </div>
     </div>
@@ -4451,15 +4484,15 @@ function createIndiceBadge(bookName, itemsOrNumber) {
 
 /* ============================================================
  *  ATUALIZAR NÚMEROS PELO ÍNDICE
- *  Botão "Atualizar números pelo índice": relê os txt da pasta
- *  indice/ e põe o número (abcId + prefixo no título) nas
- *  músicas que já estão na tabela sem número, casando pelo
- *  título (sem acento/caixa, ignorando sufixo de arranjador).
- *  Prioridade: arquivo do próprio livro; fora dele, só casa se
- *  o título apontar para um único número em todos os índices
- *  (título repetido em livros diferentes fica sem casamento,
- *  para não pôr número errado). Só mexe em abcId e título:
- *  status, rep, hab e observações ficam como estão.
+ *  Botão "Atualizar números pelo índice": a pessoa escolhe um
+ *  livro do aluno atual e o arquivo txt do índice desse livro.
+ *  Só as músicas desse livro são atualizadas, usando somente
+ *  esse txt — sem casamento global, porque a mesma música pode
+ *  estar em livros diferentes, em formas diferentes. Põe o
+ *  número (abcId + prefixo no título) nas músicas sem número,
+ *  casando pelo título (sem acento/caixa, ignorando sufixo de
+ *  arranjador). Só mexe em abcId e título: status, rep, hab e
+ *  observações ficam como estão.
  * ============================================================ */
 const INDICE_RAW_BASE = 'https://raw.githubusercontent.com/albertinosesc/nbmaplicativos.github.oi/main/aplicativos/controle-repertorio/indice/';
 // Chaves de casamento de um título: sem acento/caixa/pontuação,
@@ -4503,40 +4536,26 @@ async function loadIndiceFilesFresh() {
     return loadIndiceFiles();
   }
 }
-// Lê todos os txt e monta: mapa global título -> números e
-// mapa por arquivo (para priorizar o índice do próprio livro).
-async function fetchIndiceEntries(files) {
-  const globalMap = new Map();
-  const byFile = new Map();
-  let filesRead = 0, filesFailed = 0, next = 0;
-  async function worker() {
-    while (next < files.length) {
-      const file = files[next++];
-      try {
-        const r = await fetch(INDICE_RAW_BASE + encodeURIComponent(file.name) + '?v=' + Date.now());
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        const text = await r.text();
-        const fileMap = new Map();
-        String(text || '').split(/\r?\n/).forEach(line => {
-          const m = line.match(/^\s*(\d+)\s*[-–—]\s+(.+?)\s*$/);
-          if (!m) return; // linha sem número não dá número para ninguém
-          const number = parseInt(m[1], 10);
-          if (!number || /^\(sem t[ií]tulo/i.test(m[2])) return;
-          const keys = indiceTitleKeys(m[2]);
-          addIndiceEntry(fileMap, keys, number);
-          addIndiceEntry(globalMap, keys, number);
-        });
-        byFile.set(file.name, fileMap);
-        filesRead++;
-      } catch (e) { filesFailed++; }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(10, files.length) }, worker));
-  return { globalMap, byFile, filesRead, filesFailed };
+// Lê somente o txt escolhido e monta o mapa título -> números.
+async function fetchChosenIndiceEntries(file) {
+  const r = await fetch(INDICE_RAW_BASE + encodeURIComponent(file.name) + '?v=' + Date.now());
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const text = await r.text();
+  const map = new Map();
+  let entries = 0;
+  String(text || '').split(/\r?\n/).forEach(line => {
+    const m = line.match(/^\s*(\d+)\s*[-–—]\s+(.+?)\s*$/);
+    if (!m) return; // linha sem número não dá número para ninguém
+    const number = parseInt(m[1], 10);
+    if (!number || /^\(sem t[ií]tulo/i.test(m[2])) return;
+    addIndiceEntry(map, indiceTitleKeys(m[2]), number);
+    entries++;
+  });
+  return { map, entries };
 }
 // Casa pelas chaves da mais específica para a mais curta; a
 // primeira chave que casa decide (1 número = casamento,
-// vários = ambíguo, nenhum = sem casamento).
+// vários no mesmo índice = ambíguo, nenhum = sem casamento).
 function matchIndiceNumbers(map, songKeys) {
   if (!map) return null;
   for (const key of songKeys) {
@@ -4545,53 +4564,170 @@ function matchIndiceNumbers(map, songKeys) {
   }
   return null;
 }
-async function updateNumbersFromIndice() {
-  if (appState.updatingNumbersFromIndice) return;
-  const targets = [];
-  (appState.subpages || []).forEach(page => {
-    (page.songs || []).forEach(song => {
-      const hasNumber = parseInt(song && song.abcId, 10) > 0;
-      if (!hasNumber && String((song && song.title) || '').trim()) targets.push({ page, song });
-    });
+function getUpdateNumbersBooks(page) {
+  const byBook = new Map();
+  (page.songs || []).forEach(song => {
+    const book = String(song.book || '').trim() || 'Sem livro';
+    if (!byBook.has(book)) byBook.set(book, []);
+    byBook.get(book).push(song);
   });
-  if (!targets.length) {
-    showToast('Nenhuma música sem número na tabela.', '📑');
+  return [...byBook.entries()]
+    .map(([book, songs]) => ({
+      book,
+      songs,
+      missing: songs.filter(song => !(parseInt(song && song.abcId, 10) > 0) && String((song && song.title) || '').trim()).length
+    }))
+    .sort((a, b) => a.book.localeCompare(b.book, 'pt-BR', { numeric: true, sensitivity: 'base' }));
+}
+function selectedUpdateNumbersBook() {
+  const data = appState.updateNumbersIndice;
+  const select = document.getElementById('updateNumbersBookSelect');
+  if (!data || !select) return null;
+  return data.books[Number(select.value)] || null;
+}
+function updateUpdateNumbersIndiceInfo() {
+  const info = document.getElementById('updateNumbersIndiceInfo');
+  const select = document.getElementById('updateNumbersIndiceSelect');
+  if (!info || !select) return;
+  info.textContent = select.value
+    ? 'Índice escolhido: ' + select.value
+    : 'Escolha o arquivo txt do índice deste livro.';
+}
+function populateUpdateNumbersIndiceOptions(preferredFileName) {
+  const data = appState.updateNumbersIndice;
+  const select = document.getElementById('updateNumbersIndiceSelect');
+  const search = document.getElementById('updateNumbersIndiceSearch');
+  if (!data || !select) return;
+  const previous = preferredFileName || select.value;
+  const query = normalizeIndiceKey(search ? search.value : '');
+  const files = data.files.filter(file => !query || normalizeIndiceKey(file.name).includes(query));
+  select.innerHTML = files.length
+    ? files.map(file => `<option value="${escapeHtml(file.name)}">📑 ${escapeHtml(file.name)}</option>`).join('')
+    : '<option value="" disabled>Nenhum índice encontrado nesta busca</option>';
+  if (previous && files.some(file => file.name === previous)) select.value = previous;
+  updateUpdateNumbersIndiceInfo();
+}
+function onUpdateNumbersBookChange() {
+  const chosen = selectedUpdateNumbersBook();
+  const info = document.getElementById('updateNumbersBookInfo');
+  const search = document.getElementById('updateNumbersIndiceSearch');
+  if (!chosen) return;
+  if (info) {
+    info.textContent = chosen.songs.length + ' música(s) neste livro · '
+      + chosen.missing + ' sem número para atualizar.';
+  }
+  if (search) search.value = '';
+  // Sugere o txt correspondente ao livro; a pessoa pode trocar
+  // se o nome do livro na tabela não casar com o arquivo.
+  const matched = findIndiceFile(chosen.book, chosen.songs.map(song => ({ song })));
+  populateUpdateNumbersIndiceOptions(matched ? matched.name : '');
+  const indiceInfo = document.getElementById('updateNumbersIndiceInfo');
+  if (indiceInfo && matched) {
+    indiceInfo.textContent = 'Índice correspondente encontrado: ' + matched.name + ' (pode trocar, se for outro).';
+  } else if (indiceInfo) {
+    indiceInfo.textContent = 'Não achei o índice pelo nome deste livro — escolha o arquivo txt dele na lista.';
+  }
+}
+async function openUpdateNumbersFromIndiceModal() {
+  if (appState.updatingNumbersFromIndice) return;
+  const page = getActiveSubpage();
+  if (!page) return;
+  const books = getUpdateNumbersBooks(page);
+  if (!books.length) {
+    showToast('Este aluno ainda não tem livros na tabela.', '📑');
     return;
   }
   const btn = document.getElementById('updateNumbersFromIndiceBtn');
   const btnHtml = btn ? btn.innerHTML : '';
-  appState.updatingNumbersFromIndice = true;
-  if (btn) { btn.disabled = true; btn.innerHTML = '<span>⏳</span><span>Atualizando números…</span>'; }
-  showToast('Lendo os índices…', '⏳');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span>⏳</span><span>Carregando índices…</span>'; }
   try {
     const files = await loadIndiceFilesFresh();
     if (!files.length) throw new Error('não consegui listar a pasta indice');
-    const { globalMap, byFile, filesRead, filesFailed } = await fetchIndiceEntries(files);
-    if (!filesRead) throw new Error('não consegui ler nenhum arquivo de índice');
-    // Músicas do mesmo livro juntas, para achar o arquivo do livro.
-    const bookItems = new Map();
-    targets.forEach(({ page, song }) => {
-      const key = (page.id || page.studentId || '') + '|' + (song.book || '');
-      if (!bookItems.has(key)) bookItems.set(key, []);
-      bookItems.get(key).push(song);
-    });
+    files.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
+    appState.updateNumbersIndice = { pageId: page.id, books, files };
+    document.getElementById('updateNumbersIndiceStudent').textContent =
+      'Aluno atual: ' + (page.title || 'sem nome');
+    const bookSelect = document.getElementById('updateNumbersBookSelect');
+    bookSelect.innerHTML = books.map((item, index) => {
+      const hasIndice = findIndiceFile(item.book, item.songs.map(song => ({ song }))) ? '📑 ' : '';
+      return `<option value="${index}">${hasIndice}${escapeHtml(item.book)} (${item.songs.length} música(s), ${item.missing} sem número)</option>`;
+    }).join('');
+    // Começa no livro filtrado na tabela; senão, no primeiro livro
+    // com música sem número e índice correspondente.
+    let initial = books.findIndex(item => item.book === appState.bookFilter);
+    if (initial < 0) {
+      initial = books.findIndex(item => item.missing > 0
+        && findIndiceFile(item.book, item.songs.map(song => ({ song }))));
+    }
+    if (initial < 0) initial = Math.max(0, books.findIndex(item => item.missing > 0));
+    bookSelect.value = String(initial);
+    onUpdateNumbersBookChange();
+    const modal = document.getElementById('updateNumbersIndiceModal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+  } catch (err) {
+    console.error('Erro ao carregar índices:', err);
+    alert('Não consegui carregar a lista de índices. Confira a internet e tente de novo.');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = btnHtml; }
+  }
+}
+function closeUpdateNumbersFromIndiceModal() {
+  if (appState.updatingNumbersFromIndice) return;
+  const modal = document.getElementById('updateNumbersIndiceModal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+async function confirmUpdateNumbersFromIndice() {
+  if (appState.updatingNumbersFromIndice) return;
+  const data = appState.updateNumbersIndice;
+  const chosen = selectedUpdateNumbersBook();
+  const indiceSelect = document.getElementById('updateNumbersIndiceSelect');
+  const file = data && indiceSelect
+    ? data.files.find(item => item.name === indiceSelect.value)
+    : null;
+  if (!chosen) {
+    showToast('Escolha o livro.', '⚠️');
+    return;
+  }
+  if (!file) {
+    showToast('Escolha o arquivo txt do índice deste livro.', '⚠️');
+    return;
+  }
+  // A página pode ter mudado com a janela aberta: confere o aluno
+  // e relê as músicas do livro escolhido na hora de atualizar.
+  const page = (appState.subpages || []).find(item => item.id === data.pageId);
+  if (!page) {
+    alert('Não achei mais este aluno na tabela. Feche a janela e tente de novo.');
+    return;
+  }
+  const targets = (page.songs || []).filter(song =>
+    (String(song.book || '').trim() || 'Sem livro') === chosen.book
+    && !(parseInt(song && song.abcId, 10) > 0)
+    && String((song && song.title) || '').trim());
+  if (!targets.length) {
+    showToast('Nenhuma música sem número neste livro.', '📑');
+    return;
+  }
+  const confirmBtn = document.getElementById('confirmUpdateNumbersIndiceBtn');
+  const confirmHtml = confirmBtn ? confirmBtn.innerHTML : '';
+  appState.updatingNumbersFromIndice = true;
+  if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = '⏳ Atualizando…'; }
+  showToast('Lendo o índice escolhido…', '⏳');
+  try {
+    const { map, entries } = await fetchChosenIndiceEntries(file);
+    if (!entries) throw new Error('índice sem linhas numeradas');
     let updated = 0, ambiguous = 0;
     const unmatchedTitles = [];
-    targets.forEach(({ page, song }) => {
-      const songKeys = indiceTitleKeys(song.title);
-      const bookKey = (page.id || page.studentId || '') + '|' + (song.book || '');
-      const bookFile = findIndiceFile(song.book || '', bookItems.get(bookKey) || [song]);
-      let numbers = bookFile ? matchIndiceNumbers(byFile.get(bookFile.name), songKeys) : null;
-      if (!numbers) numbers = matchIndiceNumbers(globalMap, songKeys);
+    targets.forEach(song => {
+      const numbers = matchIndiceNumbers(map, indiceTitleKeys(song.title));
       const titleNumber = String(song.title || '').trim().match(/^(\d+)\s*[-–—]\s+/);
       if (numbers && numbers.length === 1 && (!titleNumber || Number(titleNumber[1]) === numbers[0])) {
         song.abcId = numbers[0];
         if (!titleNumber) song.title = numbers[0] + ' - ' + String(song.title).trim();
         updated++;
-      } else if (numbers && numbers.length > 1) {
-        ambiguous++;
-        unmatchedTitles.push(song.title);
       } else {
+        if (numbers && numbers.length > 1) ambiguous++;
         unmatchedTitles.push(song.title);
       }
     });
@@ -4603,21 +4739,24 @@ async function updateNumbersFromIndice() {
     }
     const semCasamento = targets.length - updated;
     let resumo = '📑 Atualizar números pelo índice\n\n'
+      + 'Livro: ' + chosen.book + '\n'
+      + 'Índice: ' + file.name + '\n\n'
       + '✅ Atualizadas: ' + updated + '\n'
-      + '⚠️ Sem casamento: ' + semCasamento
-      + (ambiguous ? ' (' + ambiguous + ' com título repetido em mais de um livro)' : '') + '\n'
-      + 'Índices lidos: ' + filesRead + (filesFailed ? ' (' + filesFailed + ' falharam)' : '');
+      + '⚠️ Sem casamento neste índice: ' + semCasamento
+      + (ambiguous ? ' (' + ambiguous + ' com título repetido neste mesmo índice)' : '');
     if (unmatchedTitles.length) {
       resumo += '\n\nSem casamento (primeiras):\n' + unmatchedTitles.slice(0, 8).map(t => '• ' + t).join('\n');
       if (unmatchedTitles.length > 8) resumo += '\n• … e mais ' + (unmatchedTitles.length - 8);
     }
+    appState.updatingNumbersFromIndice = false;
+    closeUpdateNumbersFromIndiceModal();
     alert(resumo);
   } catch (err) {
     console.error('Erro ao atualizar números pelo índice:', err);
-    alert('Não consegui atualizar os números pelo índice. Confira a internet e tente de novo.');
+    alert('Não consegui ler o índice escolhido. Confira a internet e tente de novo.');
   } finally {
     appState.updatingNumbersFromIndice = false;
-    if (btn) { btn.disabled = false; btn.innerHTML = btnHtml; }
+    if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.innerHTML = confirmHtml; }
   }
 }
 
