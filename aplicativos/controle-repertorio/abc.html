@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Partitura ABC</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: Arial, Helvetica, sans-serif; background: #3f4448; color: #fff; }
+  header {
+    position: fixed; inset: 0 0 auto 0; z-index: 10; min-height: 52px;
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+    background: #202124; box-shadow: 0 1px 6px rgba(0,0,0,.45);
+  }
+  header .titulo { flex: 1; min-width: 0; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button, a.botao {
+    border: 1px solid #5f6368; background: #303134; color: #fff; border-radius: 8px;
+    padding: 9px 12px; font-size: 15px; line-height: 1; cursor: pointer; text-decoration: none;
+    min-height: 40px; display: inline-flex; align-items: center; justify-content: center;
+  }
+  button.ativo { background: #1a73e8; border-color: #8ab4f8; }
+  main { height: 100%; overflow: auto; padding: 64px 8px 18px; -webkit-overflow-scrolling: touch; }
+  #folha { background: #fff; color: #202124; max-width: 980px; margin: 0 auto; padding: 18px 14px; border-radius: 6px; box-shadow: 0 2px 12px rgba(0,0,0,.5); }
+  #partitura svg { max-width: 100%; height: auto; }
+  #textoAbc {
+    display: none; max-width: 980px; margin: 14px auto 0; padding: 16px;
+    background: #202124; border-radius: 6px; overflow: auto;
+    font-family: Consolas, Menlo, monospace; font-size: 14px; line-height: 1.45; white-space: pre;
+  }
+  #mensagem { max-width: 620px; margin: 12vh auto; padding: 22px; background: #202124; border-radius: 12px; text-align: center; line-height: 1.5; }
+  #mensagem a { color: #8ab4f8; }
+  @media (max-width: 640px) {
+    header { gap: 5px; padding: 7px 6px; flex-wrap: wrap; }
+    header .titulo { display: none; }
+    button, a.botao { padding: 9px 7px; font-size: 13px; }
+    main { padding: 108px 2px 18px; }
+    #folha { padding: 10px 4px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <button type="button" id="voltar">← Voltar</button>
+  <div class="titulo" id="titulo">Partitura ABC</div>
+  <button type="button" id="diminuir" title="Diminuir">−</button>
+  <button type="button" id="aumentar" title="Aumentar">+</button>
+  <button type="button" id="verTexto" aria-pressed="false" title="Mostrar o texto ABC">Texto ABC</button>
+  <button type="button" id="baixar" title="Baixar o arquivo ABC">⬇ Baixar</button>
+  <a class="botao" id="biblioteca" target="_blank" rel="noopener" title="Abrir na Biblioteca ABC">Biblioteca</a>
+  <a class="botao" id="original" target="_blank" rel="noopener">Original</a>
+</header>
+<main>
+  <div id="mensagem">Carregando partitura…</div>
+  <div id="folha" style="display:none"><div id="partitura"></div></div>
+  <pre id="textoAbc"></pre>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/abcjs@6.4.4/dist/abcjs-basic-min.js"></script>
+<script>
+(function () {
+  'use strict';
+  var params = new URLSearchParams(location.search);
+  var numero = (params.get('numero') || '').replace(/\D/g, '');
+  var arquivo = params.get('arquivo') || '';
+  var tituloParam = params.get('titulo') || '';
+
+  // ABC da música: repositório albertinosesc/biblioteca-abc, pasta
+  // musicas/, arquivo numerado (ex. 23591.abc). Buscamos o texto e
+  // desenhamos a partitura aqui, então abre na tela em tablet,
+  // celular e PC, sem baixar.
+  var ABC_BASE_URL = 'https://raw.githubusercontent.com/albertinosesc/biblioteca-abc/main/musicas/';
+  var url = '';
+  if (arquivo && /^https:\/\//i.test(arquivo)) url = arquivo;
+  else if (numero) url = ABC_BASE_URL + numero + '.abc';
+
+  var titulo = tituloParam || (numero ? 'Música ' + numero : 'Partitura ABC');
+  document.title = titulo;
+  document.getElementById('titulo').textContent = titulo;
+
+  var original = document.getElementById('original');
+  var biblioteca = document.getElementById('biblioteca');
+  if (url) original.href = url; else original.style.display = 'none';
+  if (numero) biblioteca.href = 'https://albertinosesc.github.io/biblioteca-abc/?musica=' + numero;
+  else biblioteca.style.display = 'none';
+
+  document.getElementById('voltar').addEventListener('click', function () {
+    if (history.length > 1) history.back();
+    else location.href = 'index1.html';
+  });
+
+  var mensagem = document.getElementById('mensagem');
+  var folha = document.getElementById('folha');
+  var textoEl = document.getElementById('textoAbc');
+  var abcTexto = '';
+  var escala = 1;
+
+  function erro(html) {
+    mensagem.style.display = '';
+    mensagem.innerHTML = html;
+  }
+  function linkOriginal() {
+    return url ? ' <a href="' + url.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener">Abrir o arquivo original</a>.' : '';
+  }
+
+  function desenhar() {
+    if (!abcTexto) return;
+    if (!window.ABCJS || !ABCJS.renderAbc) {
+      // Sem o desenhista, mostra pelo menos o texto ABC legível.
+      folha.style.display = 'none';
+      textoEl.style.display = 'block';
+      document.getElementById('verTexto').classList.add('ativo');
+      erro('Não consegui carregar o desenhista da partitura; o texto ABC está abaixo.' + linkOriginal());
+      return;
+    }
+    mensagem.style.display = 'none';
+    folha.style.display = '';
+    try {
+      ABCJS.renderAbc('partitura', abcTexto, {
+        responsive: 'resize',
+        scale: escala,
+        staffwidth: 900,
+        paddingtop: 8, paddingbottom: 8, paddingleft: 8, paddingright: 8
+      });
+    } catch (e) {
+      folha.style.display = 'none';
+      textoEl.style.display = 'block';
+      erro('Não consegui desenhar esta partitura; o texto ABC está abaixo.' + linkOriginal());
+    }
+  }
+
+  document.getElementById('aumentar').addEventListener('click', function () {
+    escala = Math.min(2, escala * 1.2); desenhar();
+  });
+  document.getElementById('diminuir').addEventListener('click', function () {
+    escala = Math.max(0.5, escala / 1.2); desenhar();
+  });
+  var btnTexto = document.getElementById('verTexto');
+  btnTexto.addEventListener('click', function () {
+    var mostrar = textoEl.style.display !== 'block';
+    textoEl.style.display = mostrar ? 'block' : 'none';
+    btnTexto.classList.toggle('ativo', mostrar);
+    btnTexto.setAttribute('aria-pressed', mostrar ? 'true' : 'false');
+  });
+  document.getElementById('baixar').addEventListener('click', function () {
+    if (!abcTexto) return;
+    var blob = new Blob([abcTexto], { type: 'text/plain;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = numero ? numero + '.abc' : 'musica.abc';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
+
+  if (!url) {
+    erro('Nenhuma música indicada. Volte e toque no botão ABC da música.');
+    return;
+  }
+  fetch(url)
+    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+    .then(function (texto) {
+      abcTexto = texto;
+      textoEl.textContent = texto;
+      desenhar();
+    })
+    .catch(function () {
+      erro('Não consegui abrir o ABC desta música aqui.' + linkOriginal());
+    });
+})();
+</script>
+</body>
+</html>

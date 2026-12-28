@@ -4773,13 +4773,20 @@ async function confirmUpdateNumbersFromIndice() {
  *  ativo para música numerada, montando a URL pelo número.
  *  Áudio: ainda sem pasta; preencher AUDIO_BASE_URL quando existir
  *  (URL pública terminando em '/', ex. 'https://.../audio/').
- *  Link próprio nos dados da música (pdf/audio) tem prioridade.
+ *  ABC: repositório albertinosesc/biblioteca-abc, pasta musicas/,
+ *  arquivo numerado pelo número da música (23591.abc). O botão ABC
+ *  abre a página abc.html (visualizador), que busca o arquivo nessa
+ *  pasta e desenha a partitura na tela, sem baixar. Botão ativo só
+ *  onde há número com arquivo no catálogo da Biblioteca ABC; se o
+ *  catálogo não carregar, fica ativo para música numerada, como o PDF.
+ *  Link próprio nos dados da música (pdf/audio/abcUrl) tem prioridade.
  * ============================================================ */
 const PDF_BASE_URL = 'https://raw.githubusercontent.com/musicanplay3-sudo/m-pav/main/partituras/';
 const PDF_API_URL = 'https://api.github.com/repos/musicanplay3-sudo/m-pav/contents/partituras?ref=main';
 const PDF_CACHE_KEY = 'controleRepertorioPdfIndexV2'; // V2: reler a pasta (111.pdf do teste)
 const PDF_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 1 dia
 const AUDIO_BASE_URL = '';
+const ABC_BASE_URL = 'https://raw.githubusercontent.com/albertinosesc/biblioteca-abc/main/musicas/';
 function readPdfCache() {
   try {
     const parsed = JSON.parse(localStorage.getItem(PDF_CACHE_KEY) || 'null');
@@ -4825,11 +4832,11 @@ function buildFileUrl(base, number, ext) {
 function songFileLinks(song) {
   const n = songFileNumber(song);
   const hasPdf = n && (!appState.pdfIndexSet || appState.pdfIndexSet.has(n));
+  const hasAbc = n && (!appState.abcIndexSet || appState.abcIndexSet.has(n));
   return {
     pdf: (song && (song.pdf || song.pdfUrl)) || (hasPdf ? buildFileUrl(PDF_BASE_URL, n, '.pdf') : ''),
     audio: (song && (song.audio || song.audioUrl || song.mp3)) || buildFileUrl(AUDIO_BASE_URL, n, '.mp3'),
-    abc: (song && song.abcUrl) || (n && appState.abcIndexSet && appState.abcIndexSet.has(n)
-      ? BIBLIOTECA_ABC_BASE + '?musica=' + n : '')
+    abc: (song && song.abcUrl) || (hasAbc ? buildFileUrl(ABC_BASE_URL, n, '.abc') : '')
   };
 }
 function extractBookNumber(bookName, items) {
@@ -4875,6 +4882,20 @@ function pdfViewerUrl(url, song) {
   if (n && raw.indexOf(PDF_BASE_URL) === 0) return 'pdf.html?numero=' + n + titulo;
   return 'pdf.html?arquivo=' + encodeURIComponent(raw) + (n ? '&numero=' + n : '') + titulo;
 }
+function abcViewerUrl(url, song) {
+  // ABC de arquivo .abc abre no visualizador abc.html (mesma pasta),
+  // que busca o arquivo em biblioteca-abc/musicas e desenha a
+  // partitura no navegador em vez de baixar. Link que não é arquivo
+  // .abc abre direto, como antes.
+  const raw = String(url || '');
+  if (!/\.abc(\?|#|$)/i.test(raw)) return raw;
+  const numero = song ? songFileNumber(song) : null;
+  const m = raw.match(/\/(\d+)\.abc(\?|#|$)/i);
+  const n = numero || (m ? Number(m[1]) : null);
+  const titulo = song && song.title ? '&titulo=' + encodeURIComponent(song.title) : '';
+  if (n && raw.indexOf(ABC_BASE_URL) === 0) return 'abc.html?numero=' + n + titulo;
+  return 'abc.html?arquivo=' + encodeURIComponent(raw) + (n ? '&numero=' + n : '') + titulo;
+}
 function createFileButtons(links, context, song, page, items) {
   const box = document.createElement('span');
   box.className = 'file-buttons';
@@ -4890,7 +4911,8 @@ function createFileButtons(links, context, song, page, items) {
         : `Abrir ${label} ${context === 'livro' ? 'do livro' : 'da música'}`;
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation(); ev.preventDefault();
-        window.open(key === 'pdf' ? pdfViewerUrl(url, song) : url, '_blank', 'noopener');
+        window.open(key === 'pdf' ? pdfViewerUrl(url, song)
+          : key === 'abc' ? abcViewerUrl(url, song) : url, '_blank', 'noopener');
       });
     } else {
       btn.disabled = true;
@@ -5466,8 +5488,10 @@ function ensureFileAvailabilityLoaded() {
     fetch(BIBLIOTECA_ABC_BASE + 'dados/livros.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
     loadPdfIndex()
   ]).then(([abcRes, booksRes, pdfRes]) => {
-    appState.abcIndexSet = new Set(
-      abcRes.status === 'fulfilled' ? (abcRes.value || []).map(m => Number(m.linha)).filter(Boolean) : []);
+    // Catálogo não carregou: abcIndexSet fica null (não sabe), e o
+    // botão ABC fica ativo para música numerada, como o PDF.
+    appState.abcIndexSet = abcRes.status === 'fulfilled'
+      ? new Set((abcRes.value || []).map(m => Number(m.linha)).filter(Boolean)) : null;
     appState.pdfIndexSet = pdfRes.status === 'fulfilled' ? pdfRes.value : null;
     appState.booksCatalogMap = new Map();
     if (booksRes.status === 'fulfilled') {
