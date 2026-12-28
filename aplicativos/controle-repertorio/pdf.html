@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Partitura em PDF</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: Arial, Helvetica, sans-serif; background: #3f4448; color: #fff; }
+  header {
+    position: fixed; inset: 0 0 auto 0; z-index: 10; min-height: 52px;
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+    background: #202124; box-shadow: 0 1px 6px rgba(0,0,0,.45);
+  }
+  header .titulo { flex: 1; min-width: 0; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button, a.botao {
+    border: 1px solid #5f6368; background: #303134; color: #fff; border-radius: 8px;
+    padding: 9px 12px; font-size: 15px; line-height: 1; cursor: pointer; text-decoration: none;
+    min-height: 40px; display: inline-flex; align-items: center; justify-content: center;
+  }
+  button:disabled { opacity: .45; cursor: default; }
+  #paginaInfo { min-width: 74px; text-align: center; font-size: 14px; }
+  main { height: 100%; overflow: auto; padding: 64px 8px 18px; -webkit-overflow-scrolling: touch; }
+  #paginas { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  canvas { background: #fff; max-width: 100%; height: auto; box-shadow: 0 2px 12px rgba(0,0,0,.5); }
+  #mensagem { max-width: 620px; margin: 12vh auto; padding: 22px; background: #202124; border-radius: 12px; text-align: center; line-height: 1.5; }
+  #mensagem a { color: #8ab4f8; }
+  @media (max-width: 640px) {
+    header { gap: 5px; padding: 7px 6px; }
+    header .titulo { display: none; }
+    button, a.botao { padding: 9px 9px; font-size: 14px; }
+    #paginaInfo { min-width: 58px; }
+    main { padding-left: 2px; padding-right: 2px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <button type="button" id="voltar">← Voltar</button>
+  <div class="titulo" id="titulo">Partitura em PDF</div>
+  <button type="button" id="anterior" disabled>◀</button>
+  <span id="paginaInfo">—</span>
+  <button type="button" id="proxima" disabled>▶</button>
+  <button type="button" id="diminuir" title="Diminuir">−</button>
+  <button type="button" id="aumentar" title="Aumentar">+</button>
+  <a class="botao" id="original" target="_blank" rel="noopener">Original</a>
+</header>
+<main id="rolagem">
+  <div id="mensagem">Carregando partitura…</div>
+  <div id="paginas"></div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  var params = new URLSearchParams(location.search);
+  var numero = (params.get('numero') || '').replace(/\D/g, '');
+  var arquivo = params.get('arquivo') || '';
+  var tituloParam = params.get('titulo') || '';
+
+  // PDF da música: repositório musicanplay3-sudo/m-pav, pasta partituras/,
+  // arquivo numerado (ex. 23591.pdf). O endereço raw faz o navegador
+  // baixar o arquivo; aqui buscamos os bytes e desenhamos as páginas,
+  // então abre na tela em tablet, celular e PC, sem baixar.
+  var url = '';
+  if (arquivo && /^https:\/\//i.test(arquivo)) url = arquivo;
+  else if (numero) url = 'https://raw.githubusercontent.com/musicanplay3-sudo/m-pav/main/partituras/' + numero + '.pdf';
+
+  var titulo = tituloParam || (numero ? 'Música ' + numero : 'Partitura em PDF');
+  document.title = titulo;
+  document.getElementById('titulo').textContent = titulo;
+
+  var original = document.getElementById('original');
+  if (url) original.href = url; else original.style.display = 'none';
+
+  document.getElementById('voltar').addEventListener('click', function () {
+    if (history.length > 1) history.back();
+    else location.href = 'index1.html';
+  });
+
+  var mensagem = document.getElementById('mensagem');
+  var paginasEl = document.getElementById('paginas');
+  var rolagem = document.getElementById('rolagem');
+  var paginaInfo = document.getElementById('paginaInfo');
+  var btnAnterior = document.getElementById('anterior');
+  var btnProxima = document.getElementById('proxima');
+
+  if (!url) {
+    mensagem.innerHTML = 'Nenhum PDF indicado. Volte e toque no botão PDF da música.';
+    return;
+  }
+  if (!window.pdfjsLib) {
+    mensagem.innerHTML = 'Não consegui carregar o visualizador. ' +
+      '<a href="' + url.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener">Abrir o arquivo original</a>.';
+    return;
+  }
+
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  var pdf = null;
+  var escala = 1;          // multiplicador sobre a largura da tela
+  var canvases = [];
+  var renderizando = false;
+  var renderPendente = false;
+
+  function larguraDisponivel() {
+    return Math.max(280, rolagem.clientWidth - 16);
+  }
+
+  function atualizarPaginaInfo() {
+    if (!pdf) { paginaInfo.textContent = '—'; return; }
+    var meio = rolagem.scrollTop + rolagem.clientHeight / 3;
+    var atual = 1;
+    canvases.forEach(function (c, i) { if (c.offsetTop <= meio) atual = i + 1; });
+    paginaInfo.textContent = atual + ' / ' + pdf.numPages;
+    btnAnterior.disabled = atual <= 1;
+    btnProxima.disabled = atual >= pdf.numPages;
+    return atual;
+  }
+
+  function irParaPagina(n) {
+    if (!pdf) return;
+    n = Math.max(1, Math.min(pdf.numPages, n));
+    var c = canvases[n - 1];
+    if (c) rolagem.scrollTo({ top: Math.max(0, c.offsetTop - 60), behavior: 'smooth' });
+  }
+
+  btnAnterior.addEventListener('click', function () { irParaPagina((atualizarPaginaInfo() || 1) - 1); });
+  btnProxima.addEventListener('click', function () { irParaPagina((atualizarPaginaInfo() || 1) + 1); });
+  rolagem.addEventListener('scroll', function () { atualizarPaginaInfo(); }, { passive: true });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'ArrowRight' || ev.key === 'PageDown') irParaPagina((atualizarPaginaInfo() || 1) + 1);
+    if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') irParaPagina((atualizarPaginaInfo() || 1) - 1);
+  });
+
+  function renderizar() {
+    if (!pdf) return;
+    if (renderizando) { renderPendente = true; return; }
+    renderizando = true;
+    var larguraAlvo = larguraDisponivel() * escala;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    paginasEl.innerHTML = '';
+    canvases = [];
+
+    var cadeia = Promise.resolve();
+    for (var i = 1; i <= pdf.numPages; i++) {
+      (function (num) {
+        cadeia = cadeia.then(function () {
+          return pdf.getPage(num).then(function (page) {
+            var base = page.getViewport({ scale: 1 });
+            var viewport = page.getViewport({ scale: (larguraAlvo / base.width) * dpr });
+            var canvas = document.createElement('canvas');
+            canvas.width = Math.floor(viewport.width);
+            canvas.height = Math.floor(viewport.height);
+            canvas.style.width = Math.floor(viewport.width / dpr) + 'px';
+            paginasEl.appendChild(canvas);
+            canvases[num - 1] = canvas;
+            return page.render({ canvasContext: canvas.getContext('2d'), viewport: viewport }).promise;
+          });
+        });
+      })(i);
+    }
+    cadeia.then(function () {
+      renderizando = false;
+      atualizarPaginaInfo();
+      if (renderPendente) { renderPendente = false; renderizar(); }
+    }).catch(function () {
+      renderizando = false;
+      mensagem.style.display = '';
+      mensagem.innerHTML = 'Erro ao desenhar a partitura. ' +
+        '<a href="' + url.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener">Abrir o arquivo original</a>.';
+    });
+  }
+
+  document.getElementById('aumentar').addEventListener('click', function () {
+    escala = Math.min(3, escala * 1.25); renderizar();
+  });
+  document.getElementById('diminuir').addEventListener('click', function () {
+    escala = Math.max(0.4, escala / 1.25); renderizar();
+  });
+  var larguraAnterior = window.innerWidth;
+  window.addEventListener('resize', function () {
+    if (Math.abs(window.innerWidth - larguraAnterior) > 40) {
+      larguraAnterior = window.innerWidth;
+      renderizar();
+    }
+  });
+
+  pdfjsLib.getDocument({ url: url }).promise.then(function (doc) {
+    pdf = doc;
+    mensagem.style.display = 'none';
+    renderizar();
+  }).catch(function () {
+    mensagem.innerHTML = 'Não consegui abrir este PDF aqui. ' +
+      '<a href="' + url.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener">Abrir o arquivo original</a>.';
+  });
+})();
+</script>
+</body>
+</html>

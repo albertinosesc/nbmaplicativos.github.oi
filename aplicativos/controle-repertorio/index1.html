@@ -2505,7 +2505,7 @@ function createSongRowElement(song, displayNumber, page) {
   metaDiv.className = 'flex flex-wrap items-center gap-1.5 px-1.5 pt-0.5 text-[11px] text-notion-muted';
   let metaHtml = '';
   if (isNext) metaHtml += '<span class="px-1.5 py-0.5 rounded bg-notion-blue text-white font-semibold">▶ Próxima</span>';
-  if (song.abcId) metaHtml += `<span class="font-medium">#${song.abcId}</span><a class="text-notion-blue hover:underline font-medium" target="_blank" rel="noopener" href="https://albertinosesc.github.io/biblioteca-abc/?musica=${song.abcId}">🎼 Partitura</a><a class="text-notion-blue hover:underline font-medium" target="_blank" rel="noopener" href="https://albertinosesc.github.io/biblioteca-abc/treino.html?musica=${song.abcId}">▶ Treino</a>`;
+  if (song.abcId) metaHtml += `<span class="font-medium">#${song.abcId}</span>`;
   if (song.difficulty !== null && song.difficulty !== undefined && song.difficulty !== '') metaHtml += `<span class="px-1.5 py-0.5 rounded border border-notion-border bg-notion-sidebar" title="Dificuldade 0-12">🪜 ${song.difficulty}</span>`;
   if (song.mastered && song.masteredDate) metaHtml += `<span>✓ ${escapeHtml(song.masteredDate)}</span>`;
   if (song.notes && song.notes.trim()) metaHtml += `<span class="truncate max-w-[220px]" title="${escapeHtml(song.notes)}">📝 ${escapeHtml(song.notes)}</span>`;
@@ -4626,7 +4626,9 @@ async function updateNumbersFromIndice() {
  *  Cada música tem um número (o da Biblioteca ABC), ex. 23591.
  *  PDF: repositório musicanplay3-sudo/m-pav, pasta partituras/,
  *  arquivo numerado pelo número da música (23591.pdf). A URL raw
- *  abre o PDF direto no navegador do tablet. A lista da pasta é
+ *  faz o navegador baixar o arquivo, então o botão PDF abre a
+ *  página pdf.html (visualizador), que desenha as páginas na tela
+ *  em tablet, celular e PC, sem baixar. A lista da pasta é
  *  buscada na API do GitHub (cache de 1 dia) para o botão ficar
  *  cinza onde não houver arquivo; se a busca falhar, o botão fica
  *  ativo para música numerada, montando a URL pelo número.
@@ -4721,6 +4723,19 @@ function groupFileLinks(bookName, items) {
   // primeira música que tiver (m-pav/partituras), como Áudio/ABC.
   return { pdf: bookPdf || firstWith('pdf'), audio: firstWith('audio'), abc: firstWith('abc') };
 }
+function pdfViewerUrl(url, song) {
+  // PDF de arquivo .pdf abre no visualizador pdf.html (mesma pasta),
+  // que mostra as páginas no navegador em vez de baixar. Link que
+  // não é arquivo .pdf (ex. livro no TeraBox) abre direto, como antes.
+  const raw = String(url || '');
+  if (!/\.pdf(\?|#|$)/i.test(raw)) return raw;
+  const numero = song ? songFileNumber(song) : null;
+  const m = raw.match(/\/(\d+)\.pdf(\?|#|$)/i);
+  const n = numero || (m ? Number(m[1]) : null);
+  const titulo = song && song.title ? '&titulo=' + encodeURIComponent(song.title) : '';
+  if (n && raw.indexOf(PDF_BASE_URL) === 0) return 'pdf.html?numero=' + n + titulo;
+  return 'pdf.html?arquivo=' + encodeURIComponent(raw) + (n ? '&numero=' + n : '') + titulo;
+}
 function createFileButtons(links, context, song, page, items) {
   const box = document.createElement('span');
   box.className = 'file-buttons';
@@ -4736,7 +4751,7 @@ function createFileButtons(links, context, song, page, items) {
         : `Abrir ${label} ${context === 'livro' ? 'do livro' : 'da música'}`;
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation(); ev.preventDefault();
-        window.open(url, '_blank', 'noopener');
+        window.open(key === 'pdf' ? pdfViewerUrl(url, song) : url, '_blank', 'noopener');
       });
     } else {
       btn.disabled = true;
