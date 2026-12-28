@@ -1667,6 +1667,7 @@ let appState = {
   abcCatalogPromise: null,
   pendingAbc: null,
   abcIndexSet: null,        // números de música que têm ABC na Biblioteca ABC
+  abcCheckedNumbers: new Set(), // números fora do catálogo já conferidos na pasta musicas/ nesta abertura
   pdfIndexSet: null,        // números de música que têm PDF em m-pav/partituras (null = ainda não sabe)
   audioIndex: null,         // audios.json: livro -> faixas MP3 no archive.org
   booksCatalogMap: null,    // número do livro -> link PDF (TeraBox) em dados/livros.json
@@ -2619,6 +2620,7 @@ progLabel.appendChild(progText);
 
 function renderSongsTable() {
   ensureFileAvailabilityLoaded();
+  checkAbcFilesForSongs();
   ensureIndiceFilesLoaded();
   const page = getActiveSubpage();
   const tbody = document.getElementById('songsTableBody');
@@ -4781,9 +4783,14 @@ async function confirmUpdateNumbersFromIndice() {
  *  ABC: repositório albertinosesc/biblioteca-abc, pasta musicas/,
  *  arquivo numerado pelo número da música (23591.abc). O botão ABC
  *  abre a página abc.html (visualizador), que busca o arquivo nessa
- *  pasta e desenha a partitura na tela, sem baixar. Botão ativo só
- *  onde há número com arquivo no catálogo da Biblioteca ABC; se o
- *  catálogo não carregar, fica ativo para música numerada, como o PDF.
+ *  pasta e desenha a partitura na tela, sem baixar. A base é o
+ *  catálogo da Biblioteca ABC, mas arquivo novo na pasta (ex.
+ *  24084.abc, ainda fora do catálogo) também ativa: a cada abertura,
+ *  os números das músicas fora do catálogo são conferidos direto na
+ *  pasta (HEAD no raw), como a lista de PDFs é relida. Listar a
+ *  pasta inteira não dá: são 22 mil arquivos e a API do GitHub
+ *  trunca/limita. Se o catálogo não carregar, fica ativo para
+ *  música numerada, como o PDF.
  *  Link próprio nos dados da música (pdf/audio/abcUrl) tem prioridade.
  * ============================================================ */
 const PDF_BASE_URL = 'https://raw.githubusercontent.com/musicanplay3-sudo/m-pav/main/partituras/';
@@ -4901,6 +4908,34 @@ function toggleAudioPlayback(url, titulo) {
   document.getElementById('audioPlayerTitle').textContent = '🎵 ' + (titulo || 'Áudio');
   audioPlayerEl.src = url;
   audioPlayerEl.play().catch(() => {});
+}
+function checkAbcFilesForSongs() {
+  // Arquivo .abc novo na pasta musicas/ ainda não está no catálogo
+  // (catalogo-ordenado.json): confere direto na pasta, a cada
+  // abertura, só os números das músicas dos alunos que faltam no
+  // catálogo. Achou o arquivo, o botão ABC ativa na hora.
+  if (!appState.abcIndexSet) return; // catálogo não carregou: botão já fica ativo p/ numerada
+  const faltam = new Set();
+  (appState.subpages || []).forEach(page => {
+    (page.songs || []).forEach(song => {
+      const n = songFileNumber(song);
+      if (n && !appState.abcIndexSet.has(n) && !appState.abcCheckedNumbers.has(n)) faltam.add(n);
+    });
+  });
+  if (!faltam.size) return;
+  const numeros = [...faltam];
+  numeros.forEach(n => appState.abcCheckedNumbers.add(n));
+  (async () => {
+    let achou = false;
+    for (let i = 0; i < numeros.length; i += 10) {
+      await Promise.all(numeros.slice(i, i + 10).map(n =>
+        fetch(buildFileUrl(ABC_BASE_URL, n, '.abc'), { method: 'HEAD', cache: 'no-store' })
+          .then(r => { if (r.ok) { appState.abcIndexSet.add(n); achou = true; } })
+          .catch(() => {})
+      ));
+    }
+    if (achou) renderSongsTable();
+  })();
 }
 function songFileLinks(song) {
   const n = songFileNumber(song);
