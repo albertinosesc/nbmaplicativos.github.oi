@@ -22,13 +22,17 @@
   #paginaInfo { min-width: 74px; text-align: center; font-size: 14px; }
   main { height: 100%; overflow: auto; padding: 64px 8px 18px; -webkit-overflow-scrolling: touch; }
   #paginas { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  #paginas.duas { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: flex-start; }
+  button.ativo { background: #1a73e8; border-color: #8ab4f8; }
   canvas { background: #fff; max-width: 100%; height: auto; box-shadow: 0 2px 12px rgba(0,0,0,.5); }
   #mensagem { max-width: 620px; margin: 12vh auto; padding: 22px; background: #202124; border-radius: 12px; text-align: center; line-height: 1.5; }
   #mensagem a { color: #8ab4f8; }
   @media (max-width: 640px) {
     header { gap: 5px; padding: 7px 6px; }
     header .titulo { display: none; }
-    button, a.botao { padding: 9px 9px; font-size: 14px; }
+    button, a.botao { padding: 9px 7px; font-size: 13px; }
+    header { flex-wrap: wrap; }
+    main { padding-top: 108px; }
     #paginaInfo { min-width: 58px; }
     main { padding-left: 2px; padding-right: 2px; }
   }
@@ -43,6 +47,8 @@
   <button type="button" id="proxima" disabled>▶</button>
   <button type="button" id="diminuir" title="Diminuir">−</button>
   <button type="button" id="aumentar" title="Aumentar">+</button>
+  <button type="button" id="duasPaginas" aria-pressed="false" title="Duas páginas lado a lado">📖 2 pág.</button>
+  <a class="botao" id="baixar" title="Baixar o PDF">⬇ Baixar</a>
   <a class="botao" id="original" target="_blank" rel="noopener">Original</a>
 </header>
 <main id="rolagem">
@@ -72,7 +78,12 @@
   document.getElementById('titulo').textContent = titulo;
 
   var original = document.getElementById('original');
-  if (url) original.href = url; else original.style.display = 'none';
+  var baixar = document.getElementById('baixar');
+  if (url) {
+    original.href = url;
+    baixar.href = url;
+    baixar.setAttribute('download', numero ? numero + '.pdf' : 'partitura.pdf');
+  } else { original.style.display = 'none'; baixar.style.display = 'none'; }
 
   document.getElementById('voltar').addEventListener('click', function () {
     if (history.length > 1) history.back();
@@ -102,6 +113,21 @@
   var pdf = null;
   var escala = 1;          // multiplicador sobre a largura da tela
   var canvases = [];
+  var duas = false;
+  try { duas = localStorage.getItem('pdf-duas-paginas') === '1'; } catch (e) {}
+  var btnDuas = document.getElementById('duasPaginas');
+  function duasAtivo() { return duas && window.innerWidth >= 700; }
+  function atualizarBotaoDuas() {
+    btnDuas.classList.toggle('ativo', duas);
+    btnDuas.setAttribute('aria-pressed', duas ? 'true' : 'false');
+  }
+  atualizarBotaoDuas();
+  btnDuas.addEventListener('click', function () {
+    duas = !duas;
+    try { localStorage.setItem('pdf-duas-paginas', duas ? '1' : '0'); } catch (e) {}
+    atualizarBotaoDuas();
+    renderizar();
+  });
   var renderizando = false;
   var renderPendente = false;
 
@@ -127,19 +153,22 @@
     if (c) rolagem.scrollTo({ top: Math.max(0, c.offsetTop - 60), behavior: 'smooth' });
   }
 
-  btnAnterior.addEventListener('click', function () { irParaPagina((atualizarPaginaInfo() || 1) - 1); });
-  btnProxima.addEventListener('click', function () { irParaPagina((atualizarPaginaInfo() || 1) + 1); });
+  function passo() { return duasAtivo() ? 2 : 1; }
+  btnAnterior.addEventListener('click', function () { irParaPagina((atualizarPaginaInfo() || 1) - passo()); });
+  btnProxima.addEventListener('click', function () { irParaPagina((atualizarPaginaInfo() || 1) + passo()); });
   rolagem.addEventListener('scroll', function () { atualizarPaginaInfo(); }, { passive: true });
   document.addEventListener('keydown', function (ev) {
-    if (ev.key === 'ArrowRight' || ev.key === 'PageDown') irParaPagina((atualizarPaginaInfo() || 1) + 1);
-    if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') irParaPagina((atualizarPaginaInfo() || 1) - 1);
+    if (ev.key === 'ArrowRight' || ev.key === 'PageDown') irParaPagina((atualizarPaginaInfo() || 1) + passo());
+    if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') irParaPagina((atualizarPaginaInfo() || 1) - passo());
   });
 
   function renderizar() {
     if (!pdf) return;
     if (renderizando) { renderPendente = true; return; }
     renderizando = true;
-    var larguraAlvo = larguraDisponivel() * escala;
+    var emDuas = duasAtivo();
+    paginasEl.classList.toggle('duas', emDuas);
+    var larguraAlvo = (emDuas ? (larguraDisponivel() - 14) / 2 : larguraDisponivel()) * escala;
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     paginasEl.innerHTML = '';
     canvases = [];
