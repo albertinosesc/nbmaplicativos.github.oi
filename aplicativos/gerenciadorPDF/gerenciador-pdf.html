@@ -20,13 +20,13 @@ header small{display:block;color:var(--muted);font-size:11px}
 .drop{border:1.5px dashed #47617e;border-radius:11px;padding:12px;text-align:center;background:#101a2b;cursor:pointer;flex-shrink:0}
 .drop:hover{border-color:var(--blue)}
 .drop p,.hint{font-size:11px;color:var(--muted);margin:4px 0}
-.btn{border:1px solid var(--line);background:#1b2940;color:var(--text);border-radius:8px;padding:7px 10px;font-weight:600;cursor:pointer;font-size:12px}
+.btn{border:1px solid var(--line);background:#1b2940;color:var(--text);border-radius:8px;padding:7px 10px;font-weight:600;cursor:pointer;font-size:12px;text-decoration:none;display:inline-flex;align-items:center;gap:5px}
 .btn:hover{filter:brightness(1.15);border-color:#58718f}
 .btn:disabled{opacity:.4;cursor:not-allowed}
 .primary{background:var(--blue2);border-color:#1595c5;color:white}
 .danger{background:#3a1d2a;border-color:#713044;color:#fecdd3}
 .good{background:#12372f;border-color:#236c57;color:#a7f3d0}
-.wide{width:100%;margin-top:6px}
+.wide{width:100%;margin-top:6px;justify-content:center}
 .searchbox{width:100%;background:#0c1423;border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--text);font-size:12px;outline:none;font-family:inherit}
 .searchbox:focus{border-color:var(--blue)}
 
@@ -79,7 +79,7 @@ header small{display:block;color:var(--muted);font-size:11px}
 .empty b{display:block;color:var(--text);font-size:15px;margin:8px}
 .modalbg{display:none;position:fixed;inset:0;background:#030712cc;z-index:30;align-items:center;justify-content:center;padding:15px}
 .modalbg.open{display:flex}
-.modal{width:min(620px,100%);max-height:92vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+.modal{width:min(640px,100%);max-height:92vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
 .modal h3{margin:0 0 6px}
 .modal p{font-size:12px;color:var(--muted);margin:0 0 10px}
 .modal input,.modal select,.modal textarea{width:100%;background:#0c1423;border:1px solid var(--line);border-radius:7px;padding:9px;color:var(--text);margin:4px 0 10px;font-family:inherit;font-size:12px}
@@ -102,11 +102,11 @@ footer{text-align:center;color:#71839d;font-size:10px;padding:16px}
   </div>
   <div class="right">
     <span class="muted" id="summary">Nenhum documento aberto</span>
+    <a class="btn" href="tutorial.html" target="_blank" rel="noopener">📖 Tutorial (1–72)</a>
     <button class="btn" id="undo" title="Desfazer (Ctrl+Z)">↶ Desfazer</button>
     <button class="btn" id="redo" title="Refazer (Ctrl+Y)">↷ Refazer</button>
     <button class="btn primary" id="saveRangeHeaderBtn" type="button">＋ Salvar intervalo</button>
     <button class="btn primary" id="add" type="button">＋ Abrir PDF</button>
-    <a class="btn" href="tutorial.html" target="_blank" rel="noopener">📖 Tutorial (1–72)</a>
   </div>
 </header>
 
@@ -160,8 +160,13 @@ footer{text-align:center;color:#71839d;font-size:10px;padding:16px}
         <label class="muted" style="display:flex;align-items:center;gap:4px;cursor:pointer">
           <input type="checkbox" id="outlineNumbering" checked> Nº no Outlines
         </label>
-        <label class="muted" style="display:flex;align-items:center;gap:4px;cursor:pointer">
-          <input type="checkbox" id="zipNumbering" checked> Nº no ZIP
+        <label class="muted" style="display:flex;align-items:center;gap:4px">
+          ZIP:
+          <select id="zipNameMode" class="searchbox" style="width:auto;padding:2px 6px;font-size:11px">
+            <option value="numbered">001 - Título</option>
+            <option value="title">Só título</option>
+            <option value="id">Só ID (ex.: 23583)</option>
+          </select>
         </label>
         <label class="muted" style="display:flex;align-items:center;gap:4px;cursor:pointer">
           <input type="checkbox" id="duplexMode"> Modo frente e verso (branco em ímpar)
@@ -280,7 +285,7 @@ function persistMeta(){
       duplex:$('duplexMode').checked,
       includeTocPdf:$('includeTocPdf').checked,
       outlineNumbering:$('outlineNumbering').checked,
-      zipNumbering:$('zipNumbering').checked,
+      zipNameMode:$('zipNameMode').value,
       batch:songBatch.map(b=>({
         title:b.title,key:b.key||'',inst:b.inst||'',note:b.note||'',
         pageNums:b.pageIds.map(id=>pages.findIndex(p=>p.id===id)+1).filter(n=>n>0)
@@ -298,7 +303,7 @@ function restoreMeta(){
     if(typeof d.duplex==='boolean')$('duplexMode').checked=d.duplex;
     if(typeof d.includeTocPdf==='boolean')$('includeTocPdf').checked=d.includeTocPdf;
     if(typeof d.outlineNumbering==='boolean')$('outlineNumbering').checked=d.outlineNumbering;
-    if(typeof d.zipNumbering==='boolean')$('zipNumbering').checked=d.zipNumbering;
+    if(d.zipNameMode&&['numbered','title','id'].includes(d.zipNameMode))$('zipNameMode').value=d.zipNameMode;
     if(Array.isArray(d.batch)){
       songBatch=d.batch.map(b=>({
         title:b.title||'Música',key:b.key||'',inst:b.inst||'',note:b.note||'',
@@ -320,19 +325,29 @@ function formatRangesFromIndices(indices){
   return parts.join(', ');
 }
 function sanitizeFileName(name){return (name||'musica').replace(/[\\/:*?"<>|]+/g,'').trim()||'musica'}
+function extractLeadingId(item,fallbackIndex){
+  for(const text of [item.title,item.note]){
+    if(!text)continue;
+    const m=String(text).trim().match(/^(\d{3,})\b/);
+    if(m)return m[1];
+  }
+  return String(fallbackIndex+1).padStart(3,'0');
+}
 
 function buildTree(filter=''){
   const q=filter.trim().toLowerCase(),tree=$('tree');tree.innerHTML='';
+  let num=1;
   menu.forEach(group=>{
-    const items=group.items.filter(i=>!q||i[1].toLowerCase().includes(q)||group.folder.toLowerCase().includes(q));
+    const itemsWithNum=group.items.map(item=>({item,num:num++}));
+    const items=itemsWithNum.filter(({item})=>!q||item[1].toLowerCase().includes(q)||group.folder.toLowerCase().includes(q));
     if(!items.length)return;
     const d=document.createElement('details');d.className='folder';
     if(group.open||q)d.open=true;
     d.innerHTML=`<summary><span>${group.icon}</span><span>${esc(group.folder)}</span><span class="arrow">▶</span></summary>`;
     const sub=document.createElement('div');sub.className='sublist';
-    items.forEach(([id,label,tag])=>{
+    items.forEach(({item:[id,label,tag],num:n})=>{
       const b=document.createElement('button');b.className='subitem';
-      b.innerHTML=`<span>${esc(label)}</span>${tag?'<span class="tag">aviso</span>':''}`;
+      b.innerHTML=`<span style="color:var(--muted);min-width:22px;display:inline-block">${n}.</span><span>${esc(label)}</span>${tag?'<span class="tag">aviso</span>':''}`;
       b.onclick=()=>tool(id);sub.append(b);
     });
     d.append(sub);tree.append(d);
@@ -525,27 +540,121 @@ function drawPadModal(title,desc,onSave){
   cv.onpointerup=()=>drawing=false;$('pclear').onclick=()=>ctx.clearRect(0,0,cv.width,cv.height);
 }
 
+async function openVisualCropModal(list){
+  const sample=list[0];
+  const pdfPage=await sample.source.pdf.getPage(sample.pageNo);
+  const libSize=sample.source.lib.getPage(sample.pageNo-1).getSize();
+  const baseVp=pdfPage.getViewport({scale:1,rotation:sample.rotation||0});
+  const scale=Math.min(560/baseVp.width,440/baseVp.height);
+  const vp=pdfPage.getViewport({scale,rotation:sample.rotation||0});
+
+  const crop={l:0.05,r:0.05,t:0.05,b:0.05};
+
+  openModal(
+    'Recortar páginas (visual)',
+    `Arraste as bordas ou o centro da caixa azul sobre a prévia (pág. ${pages.indexOf(sample)+1}). O corte será aplicado em ${list.length} página(s).`,
+    `
+    <div id="cropWrap" style="position:relative;width:${Math.round(vp.width)}px;height:${Math.round(vp.height)}px;margin:0 auto 10px;background:#fff;border-radius:6px;overflow:hidden;user-select:none;touch-action:none;box-shadow:0 6px 20px #0006">
+      <canvas id="cropCv" width="${Math.round(vp.width)}" height="${Math.round(vp.height)}" style="display:block"></canvas>
+      <div id="cropBox" style="position:absolute;border:2px solid #38bdf8;box-shadow:0 0 0 9999px rgba(0,0,0,.55);cursor:move">
+        <div data-h="nw" style="position:absolute;left:-6px;top:-6px;width:12px;height:12px;background:#38bdf8;border-radius:50%;cursor:nwse-resize"></div>
+        <div data-h="ne" style="position:absolute;right:-6px;top:-6px;width:12px;height:12px;background:#38bdf8;border-radius:50%;cursor:nesw-resize"></div>
+        <div data-h="sw" style="position:absolute;left:-6px;bottom:-6px;width:12px;height:12px;background:#38bdf8;border-radius:50%;cursor:nesw-resize"></div>
+        <div data-h="se" style="position:absolute;right:-6px;bottom:-6px;width:12px;height:12px;background:#38bdf8;border-radius:50%;cursor:nwse-resize"></div>
+        <div data-h="n"  style="position:absolute;left:50%;top:-5px;transform:translateX(-50%);width:24px;height:8px;background:#38bdf8;border-radius:4px;cursor:ns-resize"></div>
+        <div data-h="s"  style="position:absolute;left:50%;bottom:-5px;transform:translateX(-50%);width:24px;height:8px;background:#38bdf8;border-radius:4px;cursor:ns-resize"></div>
+        <div data-h="w"  style="position:absolute;left:-5px;top:50%;transform:translateY(-50%);width:8px;height:24px;background:#38bdf8;border-radius:4px;cursor:ew-resize"></div>
+        <div data-h="e"  style="position:absolute;right:-5px;top:50%;transform:translateY(-50%);width:8px;height:24px;background:#38bdf8;border-radius:4px;cursor:ew-resize"></div>
+      </div>
+    </div>
+    <div class="row">
+      <label>Esquerda (pts)<input id="cl" type="number" min="0" value="0"></label>
+      <label>Direita (pts)<input id="cr" type="number" min="0" value="0"></label>
+      <label>Superior (pts)<input id="ct" type="number" min="0" value="0"></label>
+      <label>Inferior (pts)<input id="cb" type="number" min="0" value="0"></label>
+    </div>
+    `,
+    async()=>{
+      snap();
+      const fl=crop.l,fr=crop.r,ft=crop.t,fb=crop.b;
+      for(const p of list){
+        const pg=p.source.lib.getPage(p.pageNo-1),s=pg.getSize();
+        const l=Math.round(s.width*fl),r=Math.round(s.width*fr),t=Math.round(s.height*ft),b=Math.round(s.height*fb);
+        pg.setCropBox(l,b,Math.max(20,s.width-l-r),Math.max(20,s.height-t-b));
+      }
+      render();
+      msg(`Recorte aplicado em ${list.length} página(s).`,'ok');
+    },
+    'Aplicar recorte'
+  );
+
+  const cv=$('cropCv'),box=$('cropBox'),wrap=$('cropWrap');
+  await pdfPage.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise;
+
+  function syncUI(){
+    box.style.left=(crop.l*100)+'%';
+    box.style.right=(crop.r*100)+'%';
+    box.style.top=(crop.t*100)+'%';
+    box.style.bottom=(crop.b*100)+'%';
+    $('cl').value=Math.round(crop.l*libSize.width);
+    $('cr').value=Math.round(crop.r*libSize.width);
+    $('ct').value=Math.round(crop.t*libSize.height);
+    $('cb').value=Math.round(crop.b*libSize.height);
+  }
+  syncUI();
+
+  let drag=null;
+  box.addEventListener('pointerdown',e=>{
+    const rect=wrap.getBoundingClientRect();
+    drag={handle:e.target.dataset.h||'move',sx:e.clientX,sy:e.clientY,w:rect.width,h:rect.height,start:{...crop}};
+    box.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  box.addEventListener('pointermove',e=>{
+    if(!drag)return;
+    const dx=(e.clientX-drag.sx)/drag.w,dy=(e.clientY-drag.sy)/drag.h;
+    const s=drag.start,min=0.08;
+    if(drag.handle==='move'){
+      const boxW=1-s.l-s.r,boxH=1-s.t-s.b;
+      crop.l=Math.max(0,Math.min(1-boxW,s.l+dx));
+      crop.r=1-boxW-crop.l;
+      crop.t=Math.max(0,Math.min(1-boxH,s.t+dy));
+      crop.b=1-boxH-crop.t;
+    }else{
+      if(drag.handle.includes('w'))crop.l=Math.max(0,Math.min(1-s.r-min,s.l+dx));
+      if(drag.handle.includes('e'))crop.r=Math.max(0,Math.min(1-s.l-min,s.r-dx));
+      if(drag.handle.includes('n'))crop.t=Math.max(0,Math.min(1-s.b-min,s.t+dy));
+      if(drag.handle.includes('s'))crop.b=Math.max(0,Math.min(1-s.t-min,s.b-dy));
+    }
+    syncUI();
+  });
+  box.addEventListener('pointerup',()=>drag=null);
+
+  ['cl','cr','ct','cb'].forEach(id=>{
+    $(id).addEventListener('input',()=>{
+      crop.l=Math.max(0,Math.min(0.45,(+$('cl').value||0)/libSize.width));
+      crop.r=Math.max(0,Math.min(0.45,(+$('cr').value||0)/libSize.width));
+      crop.t=Math.max(0,Math.min(0.45,(+$('ct').value||0)/libSize.height));
+      crop.b=Math.max(0,Math.min(0.45,(+$('cb').value||0)/libSize.height));
+      syncUI();
+    });
+  });
+}
+
 function pdfTextString(str){
   const clean=String(str||'').replace(/[\r\n]+/g,' ').trim();
   const hasNonLatin1=/[^\u0020-\u00ff]/.test(clean);
-  if(!hasNonLatin1){
-    return PDFHexString.fromText(clean);
-  }
+  if(!hasNonLatin1)return PDFHexString.fromText(clean);
   const bytes=[0xfe,0xff];
   for(let i=0;i<clean.length;i++){
     const code=clean.charCodeAt(i);
     bytes.push((code>>8)&0xff,code&0xff);
   }
-  const hex=bytes.map(b=>b.toString(16).padStart(2,'0')).join('');
-  return PDFHexString.of(hex);
+  return PDFHexString.of(bytes.map(b=>b.toString(16).padStart(2,'0')).join(''));
 }
 
 function addPdfOutlines(pdfDoc,sections,{includeNumbers=true}={}){
-  const ctx=pdfDoc.context;
-  const catalog=pdfDoc.catalog;
-  const outlinesRef=ctx.nextRef();
-  const entries=[];
-
+  const ctx=pdfDoc.context,catalog=pdfDoc.catalog,outlinesRef=ctx.nextRef(),entries=[];
   for(const s of sections){
     const targetIndex=Math.min(pdfDoc.getPageCount()-1,Math.max(0,s.startPage-1));
     const targetPage=pdfDoc.getPage(targetIndex);
@@ -554,27 +663,15 @@ function addPdfOutlines(pdfDoc,sections,{includeNumbers=true}={}){
     const title=`${prefix}${s.item.title}${meta?' ['+meta+']':''}`;
     entries.push({ref:ctx.nextRef(),title,targetRef:targetPage.ref});
   }
-
   for(let i=0;i<entries.length;i++){
     const cur=entries[i];
-    const destArr=ctx.obj([cur.targetRef,PDFName.of('XYZ'),null,null,null]);
-    const dict=ctx.obj({
-      Title:pdfTextString(cur.title),
-      Parent:outlinesRef,
-      Dest:destArr
-    });
+    const dict=ctx.obj({Title:pdfTextString(cur.title),Parent:outlinesRef,Dest:ctx.obj([cur.targetRef,PDFName.of('XYZ'),null,null,null])});
     if(i>0)dict.set(PDFName.of('Prev'),entries[i-1].ref);
     if(i<entries.length-1)dict.set(PDFName.of('Next'),entries[i+1].ref);
     ctx.assign(cur.ref,dict);
   }
-
   if(entries.length){
-    ctx.assign(outlinesRef,ctx.obj({
-      Type:PDFName.of('Outlines'),
-      First:entries[0].ref,
-      Last:entries[entries.length-1].ref,
-      Count:PDFNumber.of(entries.length)
-    }));
+    ctx.assign(outlinesRef,ctx.obj({Type:PDFName.of('Outlines'),First:entries[0].ref,Last:entries[entries.length-1].ref,Count:PDFNumber.of(entries.length)}));
     catalog.set(PDFName.of('Outlines'),outlinesRef);
     catalog.set(PDFName.of('PageMode'),PDFName.of('UseOutlines'));
   }
@@ -640,7 +737,7 @@ function tool(id){
     case'odd':selected=new Set(pages.filter((p,i)=>((i+1)%2)===1).map(p=>p.id));render();break;
     case'reverse':snap();pages.reverse();render();msg('Ordem invertida.','ok');break;
     case'sortauto':snap();pages.sort((a,b)=>a.source.name.localeCompare(b.source.name,'pt-BR',{numeric:true})||a.pageNo-b.pageNo);render();msg('Páginas ordenadas automaticamente.','ok');break;
-    case'crop':case'margins':openModal('Recortar / margens','Valores em pontos PDF.',`<div class="row"><label>Esquerda<input id="cl" type="number" value="20"></label><label>Direita<input id="cr" type="number" value="20"></label></div><div class="row"><label>Superior<input id="ct" type="number" value="20"></label><label>Inferior<input id="cb" type="number" value="20"></label></div>`,async()=>{snap();for(const p of list){const pg=p.source.lib.getPage(p.pageNo-1),s=pg.getSize(),l=+$('cl').value,r=+$('cr').value,t=+$('ct').value,b=+$('cb').value;pg.setCropBox(l,b,Math.max(20,s.width-l-r),Math.max(20,s.height-t-b))}msg('Corte aplicado.','ok')});break;
+    case'crop':case'margins':openVisualCropModal(list);break;
     case'mirrorcrop':openModal('Corte espelhado (encadernação)','Aplica margem interna maior para lombada/pasta.',`<div class="row"><label>Margem lombada<input id="mb" type="number" value="42"></label><label>Margem externa<input id="mo" type="number" value="18"></label></div><div class="row"><label>Topo<input id="mt" type="number" value="18"></label><label>Base<input id="md" type="number" value="18"></label></div>`,async()=>{snap();const mb=+$('mb').value,mo=+$('mo').value,mt=+$('mt').value,md=+$('md').value;pages.forEach((p,i)=>{const pg=p.source.lib.getPage(p.pageNo-1),s=pg.getSize(),odd=(i+1)%2===1,l=odd?mb:mo,r=odd?mo:mb;pg.setCropBox(l,md,Math.max(50,s.width-l-r),Math.max(50,s.height-mt-md))});msg('Corte espelhado aplicado.','ok')});break;
     case'size':case'fita4':openModal(id==='fita4'?'Ajustar partituras para A4':'Tamanho do papel','Redimensiona e centraliza o conteúdo.',`<label>Tamanho<select id="paper"><option value="595,842">A4</option><option value="842,1191">A3</option><option value="612,792">Carta</option><option value="612,1008">Ofício</option></select></label>`,async()=>{const [w,h]=$('paper').value.split(',').map(Number),out=await PDFDocument.create();for(const p of list){const [emb]=await out.embedPages([p.source.lib.getPage(p.pageNo-1)]);const scale=Math.min((w-24)/emb.width,(h-24)/emb.height),nw=emb.width*scale,nh=emb.height*scale;const pg=out.addPage([w,h]);pg.drawPage(emb,{x:(w-nw)/2,y:(h-nh)/2,width:nw,height:nh});pg.setRotation(degrees(p.rotation||0))}download(new Blob([await out.save()],{type:'application/pdf'}),id==='fita4'?'partituras-a4.pdf':'paginas-redimensionadas.pdf')});break;
     case'orientation':openModal('Orientação','Define retrato ou paisagem.',`<label>Orientação<select id="orient"><option value="portrait">Retrato</option><option value="landscape">Paisagem</option></select></label>`,async()=>{snap();for(const p of list){const pg=p.source.lib.getPage(p.pageNo-1),s=pg.getSize(),land=$('orient').value==='landscape';if((s.width>s.height)!==land)pg.setSize(s.height,s.width)}msg('Orientação alterada.','ok')});break;
@@ -693,7 +790,7 @@ $('batchClear').onclick=()=>{songBatch=[];renderBatch();persistMeta()};
 $('duplexMode').onchange=persistMeta;
 $('includeTocPdf').onchange=()=>{auditBatch();persistMeta()};
 $('outlineNumbering').onchange=()=>{auditBatch();persistMeta()};
-$('zipNumbering').onchange=persistMeta;
+$('zipNameMode').onchange=persistMeta;
 
 $('applyTocBtn').onclick=()=>{
   const lines=$('tocInput').value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
@@ -748,7 +845,7 @@ $('saveBatchJson').onclick=()=>{
     duplex:$('duplexMode').checked,
     includeTocPdf:$('includeTocPdf').checked,
     outlineNumbering:$('outlineNumbering').checked,
-    zipNumbering:$('zipNumbering').checked,
+    zipNameMode:$('zipNameMode').value,
     batch:songBatch.map(b=>({title:b.title,key:b.key,inst:b.inst,note:b.note,pageNums:b.pageIds.map(id=>pages.findIndex(p=>p.id===id)+1).filter(n=>n>0)}))
   };
   download(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'lote-partituras.json');
@@ -762,7 +859,7 @@ $('loadBatchFile').onchange=async e=>{
   if(typeof d.duplex==='boolean')$('duplexMode').checked=d.duplex;
   if(typeof d.includeTocPdf==='boolean')$('includeTocPdf').checked=d.includeTocPdf;
   if(typeof d.outlineNumbering==='boolean')$('outlineNumbering').checked=d.outlineNumbering;
-  if(typeof d.zipNumbering==='boolean')$('zipNumbering').checked=d.zipNumbering;
+  if(d.zipNameMode&&['numbered','title','id'].includes(d.zipNameMode))$('zipNameMode').value=d.zipNameMode;
   if(Array.isArray(d.batch))songBatch=d.batch.map(b=>({title:b.title||'Música',key:b.key||'',inst:b.inst||'',note:b.note||'',pageIds:(b.pageNums||[]).map(n=>pages[n-1]?.id).filter(Boolean)}));
   render();persistMeta();msg('Lote carregado.','ok');
 };
@@ -789,20 +886,23 @@ $('batchTocToGrid').onclick=()=>task('Inserindo índice no grid',async()=>{
 $('batchZip').onclick=()=>task('Gerando ZIP das músicas',async()=>{
   if(!songBatch.length)throw Error('Salve ao menos 1 música no lote.');
   const zip=new JSZip(),indexLines=[];
-  const keepNumbers=$('zipNumbering').checked;
+  const mode=$('zipNameMode').value;
   const usedNames=new Map();
   for(let i=0;i<songBatch.length;i++){
     const item=songBatch[i],list=getSectionPages(item);
     if(!list.length)continue;
     const pdf=await build(list);
     const cleanTitle=sanitizeFileName(item.title);
-    const base=keepNumbers?`${String(i+1).padStart(3,'0')} - ${cleanTitle}`:cleanTitle;
+    let base;
+    if(mode==='id')base=sanitizeFileName(extractLeadingId(item,i));
+    else if(mode==='title')base=cleanTitle;
+    else base=`${String(i+1).padStart(3,'0')} - ${cleanTitle}`;
     const count=(usedNames.get(base)||0)+1;
     usedNames.set(base,count);
     const fname=`${count>1?`${base} (${count})`:base}.pdf`;
     zip.file(fname,await pdf.save());
     const extra=[item.key,item.inst,item.note].filter(Boolean).join(' | ');
-    indexLines.push(`${fname}${extra?' ['+extra+']':''}`);
+    indexLines.push(`${fname} <- ${item.title}${extra?' ['+extra+']':''}`);
   }
   zip.file('indice.txt',indexLines.join('\n'));
   download(await zip.generateAsync({type:'blob'}),'livro-musicas-separadas.zip');
