@@ -201,7 +201,7 @@
           <span aria-hidden="true">🔄</span>
           <span>Atualizar página</span>
         </span>
-        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 26/12</span>
+        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 28/12</span>
       </button>
 
       <div id="sidebarSheetsManualActions" class="hidden grid-cols-2 gap-1.5 pt-0.5">
@@ -3411,26 +3411,32 @@ function exportBatchAsTxt() {
 function parseBatchLine(rawLine, fallbackBook) {
   let line = String(rawLine || '').trim();
   if (!line) return null;
+  // Linha de índice "23591 - Título - Autor": o número é o da música
+  // (Biblioteca ABC / PDF), não enumeração — guardar como abcId e
+  // manter o título como está.
+  const indiceMatch = line.match(/^(\d+)\s*-\s+\S/);
+  const abcId = indiceMatch ? parseInt(indiceMatch[1], 10) : null;
   if (line.includes('|')) {
     const idx = line.indexOf('|');
-    const left = line.slice(0, idx).replace(/^\d+[\).\-\s]+/, '').trim();
+    const rawLeft = line.slice(0, idx).trim();
+    const left = abcId ? rawLeft : rawLeft.replace(/^\d+[\).\-\s]+/, '').trim();
     const right = line.slice(idx + 1).trim();
     if (!left) return null;
-    return { title: left, book: right || fallbackBook };
+    return { title: left, book: right || fallbackBook, abcId };
   }
   if (line.includes('\t')) {
     const parts = line.split('\t').map(p => p.trim()).filter(Boolean);
     if (parts.length >= 2) {
-      const left = parts[0].replace(/^\d+[\).\-\s]+/, '').trim();
+      const left = abcId ? parts[0] : parts[0].replace(/^\d+[\).\-\s]+/, '').trim();
       const right = parts.slice(1).join(' ').trim();
-      if (left) return { title: left, book: right || fallbackBook };
+      if (left) return { title: left, book: right || fallbackBook, abcId };
     }
   }
   const exMatch = line.match(/^(Ex(?:ercicio|ercício)?[:\s-]?\d+)\s{2,}(.+)$/i);
   if (exMatch) return { title: exMatch[1].trim(), book: exMatch[2].trim() || fallbackBook };
-  const cleanTitle = line.replace(/^\d+[\).\-\s]+/, '').trim();
+  const cleanTitle = abcId ? line : line.replace(/^\d+[\).\-\s]+/, '').trim();
   if (!cleanTitle) return null;
-  return { title: cleanTitle, book: fallbackBook };
+  return { title: cleanTitle, book: fallbackBook, abcId };
 }
 
 function parseBatchLines(rawText, fallbackBook) {
@@ -3474,7 +3480,8 @@ function confirmBatchImport() {
     page.songs.push({
       id: 'song_batch_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 5),
       title: item.title, book: item.book || defaultBook,
-      status: 'Leitura', mastered: false, inProgress: false, masteredDate: '', notes: ''
+      status: 'Leitura', mastered: false, inProgress: false, masteredDate: '', notes: '',
+      abcId: item.abcId || null
     });
   });
   saveStateLocally(true);
@@ -4484,7 +4491,11 @@ function loadPdfIndex() {
 }
 function songFileNumber(song) {
   const n = parseInt(song && song.abcId, 10);
-  return Number.isFinite(n) && n > 0 ? n : null;
+  if (Number.isFinite(n) && n > 0) return n;
+  // Música importada do índice sem abcId: número no início do título,
+  // ex. "23591 - Sweetly Sings the Donkey - Arr Gilbert DeBenedetti".
+  const m = String((song && song.title) || '').trim().match(/^(\d+)\s*-\s+\S/);
+  return m ? parseInt(m[1], 10) : null;
 }
 function buildFileUrl(base, number, ext) {
   if (!base || !number) return '';
@@ -4526,7 +4537,9 @@ function groupFileLinks(bookName, items) {
   };
   const bookPdf = songs.map(s => s.bookPdf || s.bookPdfUrl).find(Boolean)
     || (bookNumber && appState.booksCatalogMap ? (appState.booksCatalogMap.get(bookNumber) || '') : '');
-  return { pdf: bookPdf, audio: firstWith('audio'), abc: firstWith('abc') };
+  // Sem PDF do livro no TeraBox, o botão do grupo abre o PDF da
+  // primeira música que tiver (m-pav/partituras), como Áudio/ABC.
+  return { pdf: bookPdf || firstWith('pdf'), audio: firstWith('audio'), abc: firstWith('abc') };
 }
 function createFileButtons(links, context, song, page, items) {
   const box = document.createElement('span');
