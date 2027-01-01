@@ -7417,29 +7417,57 @@ function hmRenderProgs(page) {
         </button>
         <button type="button" data-hm-mark="p:${escapeHtml(x.p)}" class="${lmStatusBtnClass(m.s)}">${lmStatusBtnHtml(m.s, m.d)}</button>
       </div>
-      ${open ? `<div class="mt-2 space-y-1.5" data-hm-songs="${escapeHtml(x.p)}">${x.musicas.slice(0, 30).map((n, i) => hmSongRowHtml(page, n, i)).join('')}${x.musicas.length > 30 ? `<p class="text-[11px] text-notion-muted">Mostrando 30 de ${x.n} músicas (as mais fáceis primeiro).</p>` : ''}</div>` : ''}
+      ${open ? `<div class="mt-2 space-y-1.5" data-hm-songs="${escapeHtml(x.p)}">${x.musicas.slice(0, (hm.progLimit && hm.progLimit[x.p]) || 30).map((n, i) => hmSongRowHtml(page, n, i)).join('')}${x.musicas.length > ((hm.progLimit && hm.progLimit[x.p]) || 30) ? `<button type="button" data-hm-prog-more="${escapeHtml(x.p)}" class="text-[11px] font-bold text-violet-700">Mostrar mais (${(hm.progLimit && hm.progLimit[x.p]) || 30} de ${x.n} músicas, só com esta harmonia)</button>` : ''}</div>` : ''}
     </div>`;
   }).join('');
   list.querySelectorAll('[data-hm-open]').forEach(b => b.addEventListener('click', () => {
     hm.openProg = hm.openProg === b.dataset.hmOpen ? null : b.dataset.hmOpen; renderHarmonia();
   }));
+  list.querySelectorAll('[data-hm-prog-more]').forEach(b => b.addEventListener('click', () => {
+    hm.progLimit = hm.progLimit || {}; hm.progLimit[b.dataset.hmProgMore] = (hm.progLimit[b.dataset.hmProgMore] || 30) + 30; renderHarmonia();
+  }));
   list.querySelectorAll('[data-hm-mark]').forEach(b => b.addEventListener('click', () => hmCycle(page, b.dataset.hmMark)));
   const openBox = list.querySelector('[data-hm-songs]');
   if (openBox) {
     const prog = hm.data.progressoes.find(x => x.p === openBox.dataset.hmSongs);
-    if (prog) hmBindSongRows(openBox, page, prog.musicas.slice(0, 30));
+    if (prog) hmBindSongRows(openBox, page, prog.musicas.slice(0, (hm.progLimit && hm.progLimit[prog.p]) || 30));
   }
 }
 function hmRenderTipos(page) {
+  const hm = hmState();
   const list = document.getElementById('hmTiposList');
-  list.innerHTML = hmState().data.tipos.map(x => {
+  const songsOfType = (t) => Object.entries(hm.data.musicas)
+    .filter(([, s]) => (s.tipos || []).includes(t))
+    .map(([num]) => Number(num))
+    .sort((a, b) => ((hm.data.musicas[String(a)].dif ?? 99) - (hm.data.musicas[String(b)].dif ?? 99)));
+  list.innerHTML = hm.data.tipos.map(x => {
     const m = hmMark(page, 't:' + x.t);
-    return `<div class="flex flex-wrap items-center gap-2 bg-white border border-violet-100 rounded-lg px-3.5 py-2.5">
-      <span class="min-w-0 flex-1 text-sm"><strong>${escapeHtml(x.t)}</strong> <span class="text-[11px] text-notion-muted">${x.n} músicas com esse tipo</span></span>
-      <button type="button" data-hm-mark="t:${escapeHtml(x.t)}" class="${lmStatusBtnClass(m.s)}">${lmStatusBtnHtml(m.s, m.d)}</button>
+    const open = hm.openTipo === x.t;
+    const songs = open ? songsOfType(x.t) : [];
+    const limit = (hm.tipoLimit && hm.tipoLimit[x.t]) || 30;
+    return `<div class="bg-white border border-violet-100 rounded-lg px-3.5 py-2.5">
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" data-hm-open-tipo="${escapeHtml(x.t)}" class="min-w-0 flex-1 text-left text-sm">
+          <strong>${escapeHtml(x.t)}</strong> <span class="text-[11px] text-notion-muted">${x.n} músicas com esse tipo · clique para ver só elas</span>
+        </button>
+        <button type="button" data-hm-mark="t:${escapeHtml(x.t)}" class="${lmStatusBtnClass(m.s)}">${lmStatusBtnHtml(m.s, m.d)}</button>
+      </div>
+      ${open ? `<div class="mt-2 space-y-1.5" data-hm-tipo-songs="${escapeHtml(x.t)}">${songs.slice(0, limit).map((n, i) => hmSongRowHtml(page, n, i)).join('')}${songs.length > limit ? `<button type="button" data-hm-tipo-more="${escapeHtml(x.t)}" class="text-[11px] font-bold text-violet-700">Mostrar mais (${limit} de ${songs.length})</button>` : ''}</div>` : ''}
     </div>`;
   }).join('');
+  list.querySelectorAll('[data-hm-open-tipo]').forEach(b => b.addEventListener('click', () => {
+    hm.openTipo = hm.openTipo === b.dataset.hmOpenTipo ? null : b.dataset.hmOpenTipo; renderHarmonia();
+  }));
+  list.querySelectorAll('[data-hm-tipo-more]').forEach(b => b.addEventListener('click', () => {
+    hm.tipoLimit = hm.tipoLimit || {}; hm.tipoLimit[b.dataset.hmTipoMore] = (hm.tipoLimit[b.dataset.hmTipoMore] || 30) + 30; renderHarmonia();
+  }));
   list.querySelectorAll('[data-hm-mark]').forEach(b => b.addEventListener('click', () => hmCycle(page, b.dataset.hmMark)));
+  const openBox = list.querySelector('[data-hm-tipo-songs]');
+  if (openBox) {
+    const songs = songsOfType(openBox.dataset.hmTipoSongs);
+    const limit = (hm.tipoLimit && hm.tipoLimit[openBox.dataset.hmTipoSongs]) || 30;
+    hmBindSongRows(openBox, page, songs.slice(0, limit));
+  }
 }
 function hmSongSearch(which, v) {
   const hm = hmState(); const box = document.getElementById('hmResults' + which);
