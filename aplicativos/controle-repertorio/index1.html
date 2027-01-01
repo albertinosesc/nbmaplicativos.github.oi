@@ -114,6 +114,7 @@
     .file-btn-pdf:not(:disabled) { background: #FDECEA; color: #B3261E; border-color: #F3C2BE; }
     .file-btn-audio:not(:disabled) { background: #F3E8FD; color: #6D28A8; border-color: #DDC6F5; }
     .file-btn-abc:not(:disabled) { background: #E7F3F8; color: #1A6FA8; border-color: #B9D9EC; }
+    .file-btn-har:not(:disabled) { background: #EDE9FE; color: #6D28D9; border-color: #C4B5FD; }
     .file-btn-rep { background: #F1F1EF; color: #9B9B96; border-color: #E9E9E7; }
     .file-btn-rep.rep-active { background: #E7F6EC; color: #0F7B3E; border-color: #A9DDBB; }
     .file-btn-rep.rep-partial { background: #FFF4D6; color: #8A6100; border-color: #F0D48A; }
@@ -201,7 +202,7 @@
           <span aria-hidden="true">🔄</span>
           <span>Atualizar página</span>
         </span>
-        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · harmonia</span>
+        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · har</span>
       </button>
 
       <div id="sidebarSheetsManualActions" class="hidden grid-cols-2 gap-1.5 pt-0.5">
@@ -1804,6 +1805,7 @@ let appState = {
   abcCheckedNumbers: new Set(), // números fora do catálogo já conferidos na pasta musicas/ nesta abertura
   pdfIndexSet: null,        // números de música que têm PDF em m-pav/partituras (null = ainda não sabe)
   audioIndex: null,         // audios.json: livro -> faixas MP3 no archive.org
+  harmoniaIndexSet: null,   // números com harmonia só-cifra (coluna AA, harmonias.json)
   booksCatalogMap: null,    // número do livro -> link PDF (TeraBox) em dados/livros.json
   fileAvailabilityPromise: null,
   fileAvailabilityLoaded: false,
@@ -4953,7 +4955,8 @@ const PDF_BASE_URL = 'https://raw.githubusercontent.com/musicanplay3-sudo/m-pav/
 const PDF_API_URL = 'https://api.github.com/repos/musicanplay3-sudo/m-pav/contents/partituras?ref=main&per_page=1000';
 const PDF_CACHE_KEY = 'controleRepertorioPdfIndexV3'; // V3: PDFs novos 24053-24107 (28/12/2026)
 const PDF_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hora (só reserva; a pasta é relida a cada abertura)
-const AUDIO_INDEX_URL = 'audios.json'; // índice livro -> faixas do archive.org/@albertino29
+const AUDIO_INDEX_URL = 'audios.json';
+const HARMONIAS_INDEX_URL = 'harmonias.json'; // número -> ABC só-harmonia (coluna AA) // índice livro -> faixas do archive.org/@albertino29
 const ABC_BASE_URL = 'https://raw.githubusercontent.com/albertinosesc/biblioteca-abc/main/musicas/';
 function readPdfCache() {
   try {
@@ -5132,7 +5135,11 @@ function songFileLinks(song) {
   return {
     pdf: (song && (song.pdf || song.pdfUrl)) || (hasPdf ? buildFileUrl(PDF_BASE_URL, n, '.pdf') : ''),
     audio: (song && (song.audio || song.audioUrl || song.mp3)) || ((audioTrackForSong(song) || {}).url || ''),
-    abc: (song && song.abcUrl) || (hasAbc ? buildFileUrl(ABC_BASE_URL, n, '.abc') : '')
+    abc: (song && song.abcUrl) || (hasAbc ? buildFileUrl(ABC_BASE_URL, n, '.abc') : ''),
+    // har: harmonia só-cifra da coluna AA (índice harmonias.json);
+    // abre o mesmo visualizador abc.html em modo harmonia.
+    har: (n && appState.harmoniaIndexSet && appState.harmoniaIndexSet.has(n))
+      ? 'abc.html?numero=' + n + '&harmonia=1' + (song && song.title ? '&titulo=' + encodeURIComponent(song.title) : '') : ''
   };
 }
 function extractBookNumber(bookName, items) {
@@ -5163,7 +5170,7 @@ function groupFileLinks(bookName, items) {
     || (bookNumber && appState.booksCatalogMap ? (appState.booksCatalogMap.get(bookNumber) || '') : '');
   // Sem PDF do livro no TeraBox, o botão do grupo abre o PDF da
   // primeira música que tiver (m-pav/partituras), como Áudio/ABC.
-  return { pdf: bookPdf || firstWith('pdf'), audio: firstWith('audio'), abc: firstWith('abc') };
+  return { pdf: bookPdf || firstWith('pdf'), audio: firstWith('audio'), abc: firstWith('abc'), har: firstWith('har') };
 }
 function pdfViewerUrl(url, song) {
   // PDF de arquivo .pdf abre no visualizador pdf.html (mesma pasta),
@@ -5195,25 +5202,27 @@ function abcViewerUrl(url, song) {
 function createFileButtons(links, context, song, page, items) {
   const box = document.createElement('span');
   box.className = 'file-buttons';
-  [['pdf', 'PDF', 'file-btn-pdf'], ['audio', 'Áudio', 'file-btn-audio'], ['abc', 'ABC', 'file-btn-abc']].forEach(([key, label, cls]) => {
+  [['pdf', 'PDF', 'file-btn-pdf'], ['audio', 'Áudio', 'file-btn-audio'], ['abc', 'ABC', 'file-btn-abc'], ['har', 'har', 'file-btn-har']].forEach(([key, label, cls]) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'file-btn ' + cls;
     btn.textContent = label;
     const url = links && links[key];
     if (url) {
-      btn.title = context === 'livro' && key !== 'pdf'
+      btn.title = key === 'har'
+        ? (context === 'livro' ? 'Abrir a harmonia (só cifras) da primeira música do livro que tiver' : 'Abrir a harmonia desta música (só cifras, coluna AA)')
+        : context === 'livro' && key !== 'pdf'
         ? `Abrir ${label} da primeira música do livro que tiver`
         : `Abrir ${label} ${context === 'livro' ? 'do livro' : 'da música'}`;
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation(); ev.preventDefault();
         if (key === 'audio') { toggleAudioPlayback(url, song && song.title); return; }
         window.open(key === 'pdf' ? pdfViewerUrl(url, song)
-          : key === 'abc' ? abcViewerUrl(url, song) : url, '_blank', 'noopener');
+          : key === 'abc' ? abcViewerUrl(url, song) : url, '_blank', 'noopener'); // har já é abc.html?harmonia=1
       });
     } else {
       btn.disabled = true;
-      btn.title = `Sem arquivo ${label} ${context === 'livro' ? 'para este livro' : 'para esta música'}`;
+      btn.title = key === 'har' ? 'Sem harmonia (coluna AA) para esta música' : `Sem arquivo ${label} ${context === 'livro' ? 'para este livro' : 'para esta música'}`;
     }
     box.appendChild(btn);
   });
@@ -5784,8 +5793,11 @@ function ensureFileAvailabilityLoaded() {
     loadAbcCatalog(),
     fetch(BIBLIOTECA_ABC_BASE + 'dados/livros.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
     loadPdfIndex(),
-    fetch(AUDIO_INDEX_URL, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-  ]).then(([abcRes, booksRes, pdfRes, audioRes]) => {
+    fetch(AUDIO_INDEX_URL, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
+    fetch(HARMONIAS_INDEX_URL, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  ]).then(([abcRes, booksRes, pdfRes, audioRes, harRes]) => {
+    appState.harmoniaIndexSet = harRes.status === 'fulfilled' && harRes.value
+      ? new Set(Object.keys(harRes.value).map(Number).filter(Boolean)) : null;
     appState.audioIndex = audioRes.status === 'fulfilled' ? audioRes.value : null;
     // Catálogo não carregou: abcIndexSet fica null (não sabe), e o
     // botão ABC fica ativo para música numerada, como o PDF.
@@ -5801,6 +5813,8 @@ function ensureFileAvailabilityLoaded() {
     appState.fileAvailabilityLoaded = true;
     appState.fileAvailabilityPromise = null;
     renderSongsTable();
+    if (typeof renderLivrosMusicas === 'function') renderLivrosMusicas();
+    if (typeof renderHarmonia === 'function') renderHarmonia();
   });
 }
 function brDateToIso(br) { const m = String(br||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; }
@@ -6863,9 +6877,9 @@ function lmFileButtonsHtml(entry) {
   const fake = { title: entry.title, abcId: entry.n || null, book: entry.book || '', bookNumber: entry.bn || null };
   const links = songFileLinks(fake);
   const btn = (key, label, cls) => links[key]
-    ? `<button type="button" data-lm-file="${key}" class="file-btn ${cls}" title="Abrir ${label} da música">${label}</button>`
-    : `<button type="button" disabled class="file-btn ${cls}" title="Sem arquivo ${label} para esta música">${label}</button>`;
-  return `<span class="file-buttons">${btn('pdf', 'PDF', 'file-btn-pdf')}${btn('audio', 'Áudio', 'file-btn-audio')}${btn('abc', 'ABC', 'file-btn-abc')}</span>`;
+    ? `<button type="button" data-lm-file="${key}" class="file-btn ${cls}" title="${key === 'har' ? 'Abrir a harmonia desta música (só cifras, coluna AA)' : 'Abrir ' + label + ' da música'}">${label}</button>`
+    : `<button type="button" disabled class="file-btn ${cls}" title="${key === 'har' ? 'Sem harmonia (coluna AA) para esta música' : 'Sem arquivo ' + label + ' para esta música'}">${label}</button>`;
+  return `<span class="file-buttons">${btn('pdf', 'PDF', 'file-btn-pdf')}${btn('audio', 'Áudio', 'file-btn-audio')}${btn('abc', 'ABC', 'file-btn-abc')}${btn('har', 'har', 'file-btn-har')}</span>`;
 }
 function lmBindFileButtons(root, entries) {
   root.querySelectorAll('[data-lm-row]').forEach(row => {
@@ -6879,7 +6893,7 @@ function lmBindFileButtons(root, entries) {
         const key = btn.dataset.lmFile, url = links[key];
         if (!url) return;
         if (key === 'audio') { toggleAudioPlayback(url, entry.title); return; }
-        window.open(key === 'pdf' ? pdfViewerUrl(url, fake) : abcViewerUrl(url, fake), '_blank', 'noopener');
+        window.open(key === 'pdf' ? pdfViewerUrl(url, fake) : key === 'abc' ? abcViewerUrl(url, fake) : url, '_blank', 'noopener');
       });
     });
   });

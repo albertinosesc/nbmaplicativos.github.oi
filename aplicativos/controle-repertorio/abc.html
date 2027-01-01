@@ -63,6 +63,7 @@
   var numero = (params.get('numero') || '').replace(/\D/g, '');
   var arquivo = params.get('arquivo') || '';
   var tituloParam = params.get('titulo') || '';
+  var harmonia = params.get('harmonia') === '1'; // só cifras (coluna AA, harmonias.json)
 
   // ABC da música: repositório albertinosesc/biblioteca-abc, pasta
   // musicas/, arquivo numerado (ex. 23591.abc). Buscamos o texto e
@@ -73,13 +74,13 @@
   if (arquivo && /^https:\/\//i.test(arquivo)) url = arquivo;
   else if (numero) url = ABC_BASE_URL + numero + '.abc';
 
-  var titulo = tituloParam || (numero ? 'Música ' + numero : 'Partitura ABC');
+  var titulo = (harmonia ? '🎼 Harmonia — ' : '') + (tituloParam || (numero ? 'Música ' + numero : 'Partitura ABC'));
   document.title = titulo;
   document.getElementById('titulo').textContent = titulo;
 
   var original = document.getElementById('original');
   var biblioteca = document.getElementById('biblioteca');
-  if (url) original.href = url; else original.style.display = 'none';
+  if (url && !harmonia) original.href = url; else original.style.display = 'none';
   if (numero) biblioteca.href = 'https://albertinosesc.github.io/biblioteca-abc/?musica=' + numero;
   else biblioteca.style.display = 'none';
 
@@ -146,11 +147,25 @@
     var blob = new Blob([abcTexto], { type: 'text/plain;charset=utf-8' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = numero ? numero + '.abc' : 'musica.abc';
+    a.download = numero ? numero + (harmonia ? '-harmonia' : '') + '.abc' : 'musica.abc';
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   });
 
+  if (harmonia) {
+    if (!numero) { erro('Nenhuma música indicada. Volte e toque no botão har da música.'); return; }
+    fetch('harmonias.json', { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (idx) {
+        var texto = idx && idx[numero];
+        if (!texto) { erro('Esta música ainda não tem harmonia na coluna AA.'); return; }
+        abcTexto = texto;
+        textoEl.textContent = texto;
+        desenhar();
+      })
+      .catch(function () { erro('Não consegui abrir a harmonia desta música aqui.'); });
+    return;
+  }
   if (!url) {
     erro('Nenhuma música indicada. Volte e toque no botão ABC da música.');
     return;
