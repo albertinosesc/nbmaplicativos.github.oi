@@ -7398,6 +7398,17 @@ function hmSetTab(t) { hmState().tab = t; renderHarmonia(); }
 function hmSetSearch(v) { const hm = hmState(); hm.search = v || ''; hm.limit = 50; renderHarmonia(); }
 function hmMore() { hmState().limit += 50; renderHarmonia(); }
 function hmSetFilter(f) { hmState().filter = f; renderHarmonia(); }
+function hmExactSongs(hm, prog) {
+  // Só músicas cuja progressão inteira (graus por compasso, sem repetir seguido)
+  // é exatamente esta: I–V não traz I–IV–V nem I–V–I.
+  return prog.musicas.filter(n => {
+    const song = hm.data.musicas[String(n)];
+    if (!song) return false;
+    const graus = String(song.graus || '').trim().split(/\s+/).filter(Boolean);
+    const collapsed = graus.filter((g, i) => i === 0 || g !== graus[i - 1]);
+    return collapsed.join('–') === prog.p;
+  });
+}
 function hmRenderProgs(page) {
   const hm = hmState();
   const q = normalizeText(hm.search).replace(/-/g, '–').trim();
@@ -7417,7 +7428,7 @@ function hmRenderProgs(page) {
         </button>
         <button type="button" data-hm-mark="p:${escapeHtml(x.p)}" class="${lmStatusBtnClass(m.s)}">${lmStatusBtnHtml(m.s, m.d)}</button>
       </div>
-      ${open ? `<div class="mt-2 space-y-1.5" data-hm-songs="${escapeHtml(x.p)}">${x.musicas.slice(0, (hm.progLimit && hm.progLimit[x.p]) || 30).map((n, i) => hmSongRowHtml(page, n, i)).join('')}${x.musicas.length > ((hm.progLimit && hm.progLimit[x.p]) || 30) ? `<button type="button" data-hm-prog-more="${escapeHtml(x.p)}" class="text-[11px] font-bold text-violet-700">Mostrar mais (${(hm.progLimit && hm.progLimit[x.p]) || 30} de ${x.n} músicas, só com esta harmonia)</button>` : ''}</div>` : ''}
+      ${open ? `<div class="mt-2 space-y-1.5" data-hm-songs="${escapeHtml(x.p)}">${hmExactSongs(hm, x).slice(0, (hm.progLimit && hm.progLimit[x.p]) || 30).map((n, i) => hmSongRowHtml(page, n, i)).join('') || '<p class="text-[11px] text-notion-muted">Nenhuma música só com esta progressão.</p>'}${hmExactSongs(hm, x).length > ((hm.progLimit && hm.progLimit[x.p]) || 30) ? `<button type="button" data-hm-prog-more="${escapeHtml(x.p)}" class="text-[11px] font-bold text-violet-700">Mostrar mais (${(hm.progLimit && hm.progLimit[x.p]) || 30} de ${hmExactSongs(hm, x).length} músicas, só com esta harmonia)</button>` : ''}</div>` : ''}
     </div>`;
   }).join('');
   list.querySelectorAll('[data-hm-open]').forEach(b => b.addEventListener('click', () => {
@@ -7430,7 +7441,7 @@ function hmRenderProgs(page) {
   const openBox = list.querySelector('[data-hm-songs]');
   if (openBox) {
     const prog = hm.data.progressoes.find(x => x.p === openBox.dataset.hmSongs);
-    if (prog) hmBindSongRows(openBox, page, prog.musicas.slice(0, (hm.progLimit && hm.progLimit[prog.p]) || 30));
+    if (prog) hmBindSongRows(openBox, page, hmExactSongs(hm, prog).slice(0, (hm.progLimit && hm.progLimit[prog.p]) || 30));
   }
 }
 function hmRenderTipos(page) {
