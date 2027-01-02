@@ -27,6 +27,7 @@ button:active{transform:scale(.98)} .sec{background:#3b2a66} .verde{background:#
 .aviso{background:#3b2a12;border:1px solid #a16207;color:#fde68a;border-radius:12px;padding:12px;font-size:15px;line-height:1.5}
 input[type=range]{width:100%;height:36px;accent-color:#6d28d9}
 .oculto{display:none} .pequeno{font-size:14px;color:#cbbcf5}
+details{margin-top:12px;background:#1b1030;border:1px solid #4a3480;border-radius:12px;padding:12px} summary{font-size:17px;font-weight:700;cursor:pointer} table{width:100%;border-collapse:collapse;margin-top:10px;font-size:15px} th,td{text-align:left;padding:7px 6px;border-bottom:1px solid #4a3480} .reconhecido{font-size:16px;color:#a7f3d0;margin:8px 0 0} .reconhecido.erro{color:#fca5a5}
 </style>
 </head>
 <body>
@@ -54,9 +55,25 @@ input[type=range]{width:100%;height:36px;accent-color:#6d28d9}
     <div class="linha">
       <div><label>Tônica</label><select id="tonica"></select></div>
       <div><label>Tipo</label><select id="tipoEscala">
-        <option value="maior">Maior</option><option value="menor">Menor natural</option>
-        <option value="menorHarm">Menor harmônica</option><option value="pentaMaior">Pentatônica maior</option>
-        <option value="pentaMenor">Pentatônica menor</option><option value="cromatica">Cromática</option>
+        <optgroup label="Modos gregos">
+          <option value="jonio">Jônio (maior)</option>
+          <option value="dorico">Dórico</option>
+          <option value="frigio">Frígio</option>
+          <option value="lidio">Lídio</option>
+          <option value="mixolidio">Mixolídio</option>
+          <option value="eolio">Eólio (menor natural)</option>
+          <option value="locrio">Lócrio</option>
+        </optgroup>
+        <optgroup label="Menores">
+          <option value="menor">Menor natural (= eólio)</option>
+          <option value="menorHarm">Menor harmônica</option>
+          <option value="menorMelodica">Menor melódica (sobe ≠ desce)</option>
+        </optgroup>
+        <optgroup label="Outras">
+          <option value="pentaMaior">Pentatônica maior</option>
+          <option value="pentaMenor">Pentatônica menor</option>
+          <option value="cromatica">Cromática</option>
+        </optgroup>
       </select></div>
     </div>
     <label>Direção da escala</label>
@@ -67,8 +84,19 @@ input[type=range]{width:100%;height:36px;accent-color:#6d28d9}
     </select>
   </div>
   <div id="campo-acorde" class="oculto">
-    <label>Cifra do acorde</label>
-    <input type="text" id="cifra" value="C" placeholder="Ex.: C, Am, G7, Dm7, F#m7b5">
+    <div class="linha">
+      <div><label>Tônica</label><select id="tonicaAcorde"></select></div>
+      <div><label>Tipo de acorde</label><select id="tipoAcorde"></select></div>
+    </div>
+    <label>Cifra do acorde (montada acima, ou digite aqui)</label>
+    <input type="text" id="cifra" value="C" placeholder="Ex.: C, Am, G7, Cdim, Csus4, F#m7b5">
+    <p class="reconhecido" id="acordeReconhecido"></p>
+    <details>
+      <summary>📋 Tabelinha: tipos de acorde que o aplicativo toca</summary>
+      <table><thead><tr><th>Tipo</th><th>Cifra (em Dó)</th><th>Notas</th></tr></thead>
+      <tbody id="tabelaAcordes"></tbody></table>
+      <p class="pequeno">Também aceita: C° (diminuto), C°7 (diminuto 7), Cø / Cm7(b5) (meio-diminuto), C+ (aumentado), Csus (= sus4), C7M (maj7), baixo invertido tipo C/E.</p>
+    </details>
     <label>Como tocar o acorde</label>
     <select id="modoAcorde">
       <option value="junto" selected>🎹 Junto (todas as notas ao mesmo tempo)</option>
@@ -159,27 +187,69 @@ function tocarEventos(eventos, volume) {
 }
 
 /* ---------- montar o som a partir da configuração ---------- */
-const ESCALAS = { maior:[0,2,4,5,7,9,11,12], menor:[0,2,3,5,7,8,10,12], menorHarm:[0,2,3,5,7,8,11,12],
-  pentaMaior:[0,2,4,7,9,12], pentaMenor:[0,3,5,7,10,12], cromatica:[0,1,2,3,4,5,6,7,8,9,10,11,12] };
+const ESCALAS = {
+  jonio:[0,2,4,5,7,9,11,12], maior:[0,2,4,5,7,9,11,12],
+  dorico:[0,2,3,5,7,9,10,12], frigio:[0,1,3,5,7,8,10,12],
+  lidio:[0,2,4,6,7,9,11,12], mixolidio:[0,2,4,5,7,9,10,12],
+  eolio:[0,2,3,5,7,8,10,12], menor:[0,2,3,5,7,8,10,12],
+  locrio:[0,1,3,5,6,8,10,12],
+  menorHarm:[0,2,3,5,7,8,11,12],
+  menorMelodica:[0,2,3,5,7,9,11,12], // subindo: 6º e 7º elevados
+  pentaMaior:[0,2,4,7,9,12], pentaMenor:[0,3,5,7,10,12],
+  cromatica:[0,1,2,3,4,5,6,7,8,9,10,11,12] };
+/* Menor melódica descendo volta ao natural (6º e 7º abaixados) */
+const ESCALA_DESCIDA = { menorMelodica:[12,10,8,7,5,3,2,0] };
+const NOMES_ESCALA = { jonio:'jônio (maior)', maior:'maior (jônio)', dorico:'dórico', frigio:'frígio',
+  lidio:'lídio', mixolidio:'mixolídio', eolio:'eólio (menor natural)', locrio:'lócrio',
+  menor:'menor natural (eólio)', menorHarm:'menor harmônica', menorMelodica:'menor melódica',
+  pentaMaior:'pentatônica maior', pentaMenor:'pentatônica menor', cromatica:'cromática' };
 
-function acordeParaMidis(cifra) {
-  const m = String(cifra).trim().match(/^([A-G])(#|b)?(.*)$/);
+/* Tipos de acorde: id = sufixo da cifra; todos tocam de verdade */
+const TIPOS_ACORDE = [
+  { id:'',       nome:'Maior',              intervalos:[0,4,7],       notas:'1 – 3 – 5' },
+  { id:'m',      nome:'Menor',              intervalos:[0,3,7],       notas:'1 – ♭3 – 5' },
+  { id:'dim',    nome:'Diminuto',           intervalos:[0,3,6],       notas:'1 – ♭3 – ♭5' },
+  { id:'aug',    nome:'Aumentado',          intervalos:[0,4,8],       notas:'1 – 3 – ♯5' },
+  { id:'sus2',   nome:'Suspenso 2 (sus2)',  intervalos:[0,2,7],       notas:'1 – 2 – 5' },
+  { id:'sus4',   nome:'Suspenso 4 (sus4)',  intervalos:[0,5,7],       notas:'1 – 4 – 5' },
+  { id:'5',      nome:'Quinta (power)',     intervalos:[0,7],         notas:'1 – 5' },
+  { id:'6',      nome:'Sexta (6)',          intervalos:[0,4,7,9],     notas:'1 – 3 – 5 – 6' },
+  { id:'m6',     nome:'Menor com sexta',    intervalos:[0,3,7,9],     notas:'1 – ♭3 – 5 – 6' },
+  { id:'7',      nome:'Dominante (7)',      intervalos:[0,4,7,10],    notas:'1 – 3 – 5 – ♭7' },
+  { id:'maj7',   nome:'Maior com sétima (maj7)', intervalos:[0,4,7,11], notas:'1 – 3 – 5 – 7' },
+  { id:'m7',     nome:'Menor com sétima',   intervalos:[0,3,7,10],    notas:'1 – ♭3 – 5 – ♭7' },
+  { id:'mMaj7',  nome:'Menor com sétima maior', intervalos:[0,3,7,11], notas:'1 – ♭3 – 5 – 7' },
+  { id:'m7b5',   nome:'Meio-diminuto (m7♭5)', intervalos:[0,3,6,10],  notas:'1 – ♭3 – ♭5 – ♭7' },
+  { id:'dim7',   nome:'Diminuto 7',         intervalos:[0,3,6,9],     notas:'1 – ♭3 – ♭5 – 𝄫7' },
+  { id:'7sus4',  nome:'Dominante suspenso (7sus4)', intervalos:[0,5,7,10], notas:'1 – 4 – 5 – ♭7' },
+  { id:'add9',   nome:'Com nona (add9)',    intervalos:[0,4,7,14],    notas:'1 – 3 – 5 – 9' },
+  { id:'madd9',  nome:'Menor com nona (madd9)', intervalos:[0,3,7,14], notas:'1 – ♭3 – 5 – 9' },
+  { id:'9',      nome:'Nona (9)',           intervalos:[0,4,7,10,14], notas:'1 – 3 – 5 – ♭7 – 9' },
+  { id:'maj9',   nome:'Maior com nona (maj9)', intervalos:[0,4,7,11,14], notas:'1 – 3 – 5 – 7 – 9' },
+  { id:'m9',     nome:'Menor com nona (m9)', intervalos:[0,3,7,10,14], notas:'1 – ♭3 – 5 – ♭7 – 9' }
+];
+const ALIAS_ACORDE = { '°':'dim', 'º':'dim', '°7':'dim7', 'º7':'dim7', 'ø':'m7b5', 'ø7':'m7b5',
+  'm7(b5)':'m7b5', 'm7(b5)7':'m7b5', '+':'aug', 'sus':'sus4', '7M':'maj7', 'M7':'maj7',
+  'Δ7':'maj7', '7+':'maj7', 'm7M':'mMaj7', 'mmaj7':'mMaj7', 'min':'m', 'min7':'m7' };
+
+function analisarAcorde(cifra) {
+  const m = String(cifra).trim().match(/^([A-G])(#|b)?([^\/]*)(?:\/([A-G])(#|b)?)?$/);
   if (!m) return null;
-  const base = {C:0,D:2,E:4,F:5,G:7,A:9,B:11}[m[1]] + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0);
-  const suf = m[3] || '';
-  let intervalos;
-  if (/^m7b5|^ø/.test(suf)) intervalos = [0,3,6,10];
-  else if (/^dim|^°/.test(suf)) intervalos = [0,3,6,9];
-  else if (/^aug|^\+/.test(suf)) intervalos = [0,4,8];
-  else if (/^maj7|^M7/.test(suf)) intervalos = [0,4,7,11];
-  else if (/^m7/.test(suf)) intervalos = [0,3,7,10];
-  else if (/^7/.test(suf)) intervalos = [0,4,7,10];
-  else if (/^m/.test(suf)) intervalos = [0,3,7];
-  else if (/^sus4/.test(suf)) intervalos = [0,5,7];
-  else if (/^sus2/.test(suf)) intervalos = [0,2,7];
-  else intervalos = [0,4,7];
+  const pc = (letra, alt) => (({C:0,D:2,E:4,F:5,G:7,A:9,B:11}[letra] + (alt === '#' ? 1 : alt === 'b' ? -1 : 0)) % 12 + 12) % 12;
+  const base = pc(m[1], m[2]);
+  let suf = (m[3] || '').trim();
+  if (ALIAS_ACORDE[suf] !== undefined) suf = ALIAS_ACORDE[suf];
+  const tipo = TIPOS_ACORDE.find(t => t.id === suf);
+  if (!tipo) return null; // tipo não reconhecido: não finge que é maior
   const raiz = 60 + base;
-  return [raiz - 12, ...intervalos.map(i => raiz + i)];
+  let midis = [raiz - 12, ...tipo.intervalos.map(i => raiz + i)];
+  let baixo = null;
+  if (m[4]) { baixo = pc(m[4], m[5]); midis = [48 + baixo, ...tipo.intervalos.map(i => raiz + i)]; }
+  return { midis, base, raizNome: m[1] + (m[2] || ''), tipo, baixo };
+}
+function acordeParaMidis(cifra) {
+  const a = analisarAcorde(cifra);
+  return a ? a.midis : null;
 }
 
 /* ABC simples: vozes viram sequência (acordes [..] juntos), L: e Q: respeitados */
@@ -237,10 +307,13 @@ function abcParaEventos(texto) {
 function eventosDaConfig(cfg) {
   if (cfg.tipo === 'nota') return [{ midis: [cfg.midi], dur: 2.2 }];
   if (cfg.tipo === 'escala') {
-    let graus = (ESCALAS[cfg.escala] || ESCALAS.maior).slice();
+    const sobe = (ESCALAS[cfg.escala] || ESCALAS.jonio).slice();
+    const desce = (ESCALA_DESCIDA[cfg.escala] || sobe.slice().reverse()).slice();
     const direcao = cfg.direcao || (cfg.volta ? 'subirDescer' : 'ascendente'); // lembretes antigos
-    if (direcao === 'descendente') graus = graus.slice().reverse();
-    else if (direcao === 'subirDescer') graus = graus.concat(graus.slice(0, -1).reverse());
+    let graus;
+    if (direcao === 'descendente') graus = desce;
+    else if (direcao === 'subirDescer') graus = sobe.concat(desce.slice(1));
+    else graus = sobe;
     return graus.map(g => ({ midis: [cfg.tonicaMidi + g], dur: 0.55 }));
   }
   if (cfg.tipo === 'acorde') {
@@ -260,10 +333,13 @@ function descricao(cfg) {
   if (cfg.tipo === 'nota') return 'Nota ' + NOMES[cfg.midi % 12] + ' (oitava ' + (Math.floor(cfg.midi / 12) - 1) + ')';
   if (cfg.tipo === 'escala') {
     const direcao = cfg.direcao || (cfg.volta ? 'subirDescer' : 'ascendente');
-    return 'Escala de ' + NOMES[cfg.tonicaMidi % 12] + ' — ' + ({maior:'maior',menor:'menor natural',menorHarm:'menor harmônica',pentaMaior:'pentatônica maior',pentaMenor:'pentatônica menor',cromatica:'cromática'})[cfg.escala]
+    return 'Escala de ' + NOMES[cfg.tonicaMidi % 12] + ' — ' + (NOMES_ESCALA[cfg.escala] || cfg.escala)
       + ' · ' + ({ascendente:'⬆ ascendente',descendente:'⬇ descendente',subirDescer:'⬆⬇ subir e descer'})[direcao];
   }
-  if (cfg.tipo === 'acorde') return 'Acorde ' + cfg.cifra + ' · ' + ({junto:'junto',arpejoAsc:'arpejado ⬆',arpejoDesc:'arpejado ⬇'})[cfg.modo || 'junto'];
+  if (cfg.tipo === 'acorde') {
+    const a = analisarAcorde(cfg.cifra);
+    return 'Acorde ' + cfg.cifra + (a ? ' (' + a.tipo.nome.toLowerCase() + ')' : '') + ' · ' + ({junto:'junto',arpejoAsc:'arpejado ⬆',arpejoDesc:'arpejado ⬇'})[cfg.modo || 'junto'];
+  }
   return 'Trecho em ABC';
 }
 
@@ -360,6 +436,36 @@ NOMES.forEach((n, i) => {
 [2,3,4,5,6].forEach(o => $('oitava').add(new Option(o, o)));
 $('nota').value = 7; $('oitava').value = 4; $('tonica').value = 0; // Sol 4 de exemplo
 
+/* acorde: tônica + tipo montam a cifra; digitar a cifra mostra o tipo reconhecido */
+const CIFRA_RAIZ = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+NOMES.forEach((n, i) => $('tonicaAcorde').add(new Option(n + ' (' + CIFRA_RAIZ[i] + ')', i)));
+TIPOS_ACORDE.forEach(t => $('tipoAcorde').add(new Option(t.nome + (t.id ? ' — ' + t.id : ''), t.id)));
+$('tabelaAcordes').innerHTML = TIPOS_ACORDE.map(t =>
+  '<tr><td>' + t.nome + '</td><td>C' + t.id + '</td><td>' + t.notas + '</td></tr>').join('');
+function mostrarAcordeReconhecido() {
+  const a = analisarAcorde($('cifra').value);
+  const el = $('acordeReconhecido');
+  if (a) {
+    el.className = 'reconhecido';
+    el.textContent = '✅ Tipo reconhecido: ' + NOMES[a.base] + ' ' + a.tipo.nome.toLowerCase() +
+      ' (' + $('cifra').value.trim() + ') — notas ' + a.tipo.notas +
+      (a.baixo !== null && a.baixo !== undefined ? ', baixo em ' + NOMES[a.baixo] : '');
+    $('tonicaAcorde').value = a.base; $('tipoAcorde').value = a.tipo.id;
+  } else {
+    el.className = 'reconhecido erro';
+    el.textContent = '⚠️ Tipo não reconhecido. Veja a tabelinha abaixo ou escolha tônica + tipo.';
+  }
+  return a;
+}
+function montarCifra() {
+  $('cifra').value = CIFRA_RAIZ[+$('tonicaAcorde').value] + $('tipoAcorde').value;
+  mostrarAcordeReconhecido();
+}
+$('tonicaAcorde').onchange = montarCifra;
+$('tipoAcorde').onchange = montarCifra;
+$('cifra').addEventListener('input', mostrarAcordeReconhecido);
+mostrarAcordeReconhecido();
+
 $('tipos').querySelectorAll('button').forEach(b => b.onclick = () => {
   tipoAtual = b.dataset.tipo;
   $('tipos').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
@@ -378,13 +484,13 @@ function configDoFormulario() {
 }
 $('btnTestar').onclick = () => {
   const eventos = eventosDaConfig(configDoFormulario());
-  if (!eventos.length) { alert('Não consegui ler esse som. Confira a cifra ou o ABC.'); return; }
+  if (!eventos.length) { alert(tipoAtual === 'acorde' ? 'Tipo de acorde não reconhecido. Veja a tabelinha de tipos ou escolha tônica + tipo.' : 'Não consegui ler esse som. Confira o ABC.'); return; }
   tocarEventos(eventos, $('volume').value / 100);
   if ($('vibrar').checked && navigator.vibrate) navigator.vibrate(150);
 };
 $('btnSalvar').onclick = () => {
   const cfg = configDoFormulario();
-  if (!eventosDaConfig(cfg).length) { alert('Não consegui ler esse som. Confira a cifra ou o ABC.'); return; }
+  if (!eventosDaConfig(cfg).length) { alert(tipoAtual === 'acorde' ? 'Tipo de acorde não reconhecido. Veja a tabelinha de tipos ou escolha tônica + tipo.' : 'Não consegui ler esse som. Confira o ABC.'); return; }
   const minutos = Math.max(1, +$('intervaloOutro').value || intervaloAtual);
   const l = {
     id: Date.now(), nome: $('nome').value.trim() || descricao(cfg), cfg, minutos,
