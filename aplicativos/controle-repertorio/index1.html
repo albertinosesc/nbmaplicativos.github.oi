@@ -229,7 +229,7 @@
           <span aria-hidden="true">🔄</span>
           <span>Atualizar página</span>
         </span>
-        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · ritmos</span>
+        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · ritmos por instrumento</span>
       </button>
 
       <div id="sidebarSheetsManualActions" class="hidden grid-cols-2 gap-1.5 pt-0.5">
@@ -818,10 +818,12 @@
               <input id="ritBpm" type="number" value="90" min="40" max="200" class="ml-1 w-20 px-2 py-1.5 rounded-lg border border-notion-border bg-white text-sm font-bold" /> bpm
             </label>
           </div>
-          <p class="text-xs text-orange-800/80 mb-2">Padrão de acompanhamento de cada estilo, em ABC (mão direita e mão esquerda). Toque na situação para alternar <strong>⬜ falta → 🎹 estudando → ✅ já sabe</strong>. A tabela fica na aba <strong>Ritmos</strong> da BibliotecaGeralMúsica.</p>
+          <p class="text-xs text-orange-800/80 mb-2">Estilos de acompanhamento em ABC, com versão por instrumento: <strong>Piano</strong> (acompanhamento, mão direita e esquerda) é diferente de <strong>Teclado</strong> (piano bar). Marque os instrumentos, clique num ritmo da lista para abrir só ele e toque na situação para alternar <strong>⬜ falta → 🎹 estudando → ✅ já sabe</strong> em cada instrumento. A tabela fica na aba <strong>Ritmos</strong> da BibliotecaGeralMúsica.</p>
+          <div id="ritInstruments" class="flex flex-wrap items-center gap-1.5 mb-3"></div>
           <div id="ritSummary" class="text-xs text-notion-muted bg-white/70 border border-orange-100 rounded-lg px-3.5 py-2.5 mb-3">Carregando ritmos...</div>
           <input id="ritSearch" type="search" oninput="ritSetSearch(this.value)" placeholder="Buscar ritmo (ex.: fox, valsa, 3/4)..." class="w-full px-3 py-2 rounded-lg border border-notion-border bg-white text-sm mb-3" />
           <div id="ritList" class="space-y-2"></div>
+          <div id="ritDetail"></div>
         </section>
 
         <div id="hmReportOverlay" class="hidden" role="dialog" aria-label="Relatório de harmonia">
@@ -8090,35 +8092,90 @@ async function hmToggleChords(num, title, btn) {
 
 /* ============================================================
  *  🥁 RITMOS — estilos musicais (aba Ritmos da planilha,
- *  ritmos.json). Marcação: page.ritmoMarks {id:{s,d}}.
+ *  ritmos.json). Lista enxuta; clicar abre um ritmo por vez.
+ *  Versões por instrumento: piano (acompanhamento MD/ME),
+ *  teclado (piano bar), violão, baixo e bateria — checkbox
+ *  no topo filtra a lista e as abas do ritmo aberto.
+ *  Marcação: page.ritmoMarks {"id:instrumento":{s,d}}
+ *  (marcações antigas sem instrumento migram para piano).
  *  Persiste em localStorage, backup e planilha (_Meta.ritmoMarks).
  * ============================================================ */
-function ritState(){ if(!appState.rit) appState.rit={search:'',loaded:false,loading:false,data:null,playing:null}; return appState.rit; }
-function ritmoMarksOf(page){ if(!page) return {}; if(!page.ritmoMarks||typeof page.ritmoMarks!=='object'||Array.isArray(page.ritmoMarks)) page.ritmoMarks={}; return page.ritmoMarks; }
+const RIT_INSTRUMENTS=[
+  {key:'piano',label:'Piano',icon:'🎹',coluna:'Mão direita / Mão esquerda (ABC)'},
+  {key:'teclado',label:'Teclado (piano bar)',icon:'🎛️',coluna:'ABC Teclado'},
+  {key:'violao',label:'Violão',icon:'🎸',coluna:'ABC Violão'},
+  {key:'baixo',label:'Baixo',icon:'🎼',coluna:'ABC Baixo'},
+  {key:'bateria',label:'Bateria',icon:'🥁',coluna:'ABC Bateria'}
+];
+function ritState(){
+  if(!appState.rit) appState.rit={search:'',loaded:false,loading:false,data:null,playing:null,
+    instruments:{piano:true,teclado:true,violao:true,baixo:true,bateria:true},openId:null,openInstrument:null};
+  return appState.rit;
+}
+function ritmoMarksOf(page){
+  if(!page) return {};
+  if(!page.ritmoMarks||typeof page.ritmoMarks!=='object'||Array.isArray(page.ritmoMarks)) page.ritmoMarks={};
+  const marks=page.ritmoMarks; let migrated=false;
+  Object.keys(marks).forEach(k=>{
+    if(/^\d+$/.test(k)){ const nk=k+':piano'; if(!marks[nk]) marks[nk]=marks[k]; delete marks[k]; migrated=true; }
+  });
+  if(migrated&&typeof saveStateLocally==='function') saveStateLocally(true);
+  return marks;
+}
 async function ritEnsureLoaded(){
   const rit=ritState(); if(rit.loaded||rit.loading) return; rit.loading=true;
-  try{ const r=await fetch('ritmos.json?v=20270101'); rit.data=await r.json(); rit.loaded=true; }catch(e){}
+  try{ const r=await fetch('ritmos.json?v=20270101b'); rit.data=await r.json(); rit.loaded=true; }catch(e){}
   rit.loading=false; renderRitmos();
 }
-function ritMark(page,id){ return ritmoMarksOf(page)[String(id)]||{s:'falta',d:''}; }
-function ritCycle(page,id){
-  const marks=ritmoMarksOf(page); const cur=(marks[String(id)]&&marks[String(id)].s)||'falta';
+function ritVersion(r,key){
+  const v=(r.instrumentos&&r.instrumentos[key])||{};
+  if(key==='piano'&&!v.md&&!v.me&&(r.md||r.me)) return {md:r.md||'',me:r.me||''};
+  return v;
+}
+function ritHasVersion(r,key){
+  const v=ritVersion(r,key);
+  return !!String(v.md||v.me||v.abc||v.padrao||'').trim();
+}
+function ritCheckedKeys(){ const rit=ritState(); return RIT_INSTRUMENTS.filter(i=>rit.instruments[i.key]).map(i=>i.key); }
+function ritMark(page,id,key){ return ritmoMarksOf(page)[String(id)+':'+key]||{s:'falta',d:''}; }
+function ritCycle(page,id,key){
+  const marks=ritmoMarksOf(page); const k=String(id)+':'+key;
+  const cur=(marks[k]&&marks[k].s)||'falta';
   const next=cur==='falta'?'estudando':(cur==='estudando'?'sabe':'falta');
-  if(next==='falta') delete marks[String(id)];
-  else marks[String(id)]={s:next,d:next==='sabe'?todayBr():((marks[String(id)]&&marks[String(id)].d)||'')};
+  if(next==='falta') delete marks[k];
+  else marks[k]={s:next,d:next==='sabe'?todayBr():((marks[k]&&marks[k].d)||'')};
   saveStateLocally(true); renderRitmos();
 }
 function ritSetSearch(v){ ritState().search=v||''; renderRitmos(); }
-function ritAbc(r){
-  return ['X:'+r.id,'T:'+r.nome,'M:'+r.compasso,'L:'+(r.unidade||'1/4'),'K:C','%%score (1 2)',
-    'V:1 clef=treble','"C"'+r.md+' | "C"'+r.md+' |',
-    'V:2 clef=bass','"C"'+String(r.me).replace(/c/g,'C,')+' | "C"'+String(r.me).replace(/c/g,'C,')+' |'].join('\n');
+function ritToggleInstrument(key,checked){
+  const rit=ritState(); rit.instruments[key]=!!checked;
+  if(rit.openInstrument&&!rit.instruments[rit.openInstrument]) rit.openInstrument=null;
+  renderRitmos();
+}
+function ritOpen(id){
+  const rit=ritState(); rit.openId=id; rit.openInstrument=null; ritStop(); renderRitmos();
+  const d=document.getElementById('ritDetail'); if(d) d.scrollIntoView({behavior:'smooth',block:'start'});
+}
+function ritClose(){ const rit=ritState(); rit.openId=null; rit.openInstrument=null; ritStop(); renderRitmos(); }
+function ritSetInstrument(key){ ritState().openInstrument=key; ritStop(); renderRitmos(); }
+function ritAbc(r,key){
+  const v=ritVersion(r,key);
+  const head=['X:'+r.id,'T:'+r.nome,'M:'+r.compasso,'L:'+(r.unidade||'1/4')];
+  if(v.md||v.me){
+    return head.concat(['K:C','%%score (1 2)',
+      'V:1 clef=treble','"C"'+(v.md||'z')+' | "C"'+(v.md||'z')+' |',
+      'V:2 clef=bass','"C"'+String(v.me||'z').replace(/c/g,'C,')+' | "C"'+String(v.me||'z').replace(/c/g,'C,')+' |']).join('\n');
+  }
+  const pat=String(v.abc||v.padrao||'');
+  const clef=key==='baixo'?'bass':(key==='bateria'?'perc':'treble');
+  const notes=key==='baixo'?pat.replace(/c/g,'C,'):pat;
+  return head.concat(['K:C','V:1 clef='+clef,'"C"'+notes+' | "C"'+notes+' |']).join('\n');
 }
 let ritAudioCtx=null, ritTimers=[];
 function ritStop(){ ritTimers.forEach(t=>clearTimeout(t)); ritTimers=[]; ritState().playing=null; }
-function ritParsePattern(pat,unit){
+function ritParsePattern(pat){
   // devolve [{t:tempos, dur:tempos}] das notas (z=pausa não toca)
-  const out=[]; let t=0; const toks=String(pat).replace(/\s+/g,'').match(/z[0-9/]*|[a-gA-G][,']*[0-9/]*/g)||[];
+  const out=[]; let t=0; const toks=String(pat||'').replace(/\s+/g,'').match(/z[0-9/]*|[a-gA-G][,']*[0-9/]*/g)||[];
   toks.forEach(tok=>{
     const m=tok.match(/^([za-gA-G][,']*)([0-9]*(?:\/[0-9]*)?)$/); if(!m) return;
     let d=m[2]; let f=1;
@@ -8130,27 +8187,45 @@ function ritParsePattern(pat,unit){
   });
   return {notes:out,total:t};
 }
-function ritPlay(r){
-  const rit=ritState();
-  if(rit.playing===r.id){ ritStop(); renderRitmos(); return; }
-  ritStop(); rit.playing=r.id; renderRitmos();
+function ritPlay(r,key){
+  const rit=ritState(); const playKey=r.id+':'+key;
+  if(rit.playing===playKey){ ritStop(); renderRitmos(); return; }
+  ritStop(); rit.playing=playKey; renderRitmos();
   const bpm=Math.min(200,Math.max(40,parseInt((document.getElementById('ritBpm')||{}).value)||90));
   const beat=60/bpm; // unidade 1/4 = 1 tempo
   ritAudioCtx=ritAudioCtx||new (window.AudioContext||window.webkitAudioContext)();
   const ctx=ritAudioCtx; if(ctx.state==='suspended') ctx.resume();
-  const md=ritParsePattern(r.md), me=ritParsePattern(r.me);
-  const total=Math.max(md.total,me.total);
-  const tone=(freq,start,dur,gain)=>{
+  const v=ritVersion(r,key);
+  const md=ritParsePattern(v.md||v.abc||v.padrao||'');
+  const me=ritParsePattern(v.me||'');
+  const total=Math.max(md.total,me.total,1);
+  const tone=(freq,start,dur,gain,type)=>{
     const o=ctx.createOscillator(),g=ctx.createGain();
-    o.type='triangle'; o.frequency.value=freq;
+    o.type=type||'triangle'; o.frequency.value=freq;
     g.gain.setValueAtTime(gain,ctx.currentTime+start);
     g.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+start+Math.max(0.12,dur*0.95));
     o.connect(g).connect(ctx.destination); o.start(ctx.currentTime+start); o.stop(ctx.currentTime+start+dur);
   };
+  const noise=(start,dur,gain)=>{
+    const len=Math.max(1,Math.floor(ctx.sampleRate*Math.min(dur,0.15)));
+    const buf=ctx.createBuffer(1,len,ctx.sampleRate); const ch=buf.getChannelData(0);
+    for(let i=0;i<len;i++) ch[i]=(Math.random()*2-1)*(1-i/len);
+    const src=ctx.createBufferSource(); src.buffer=buf;
+    const g=ctx.createGain(); g.gain.value=gain;
+    src.connect(g).connect(ctx.destination); src.start(ctx.currentTime+start);
+  };
   for(let rep=0;rep<4;rep++){
     const off=rep*total*beat;
-    md.notes.forEach(n=>{ [261.63,329.63,392.0].forEach(f=>tone(f,off+n.t*beat,n.dur*beat,0.12)); });
-    me.notes.forEach(n=>tone(130.81,off+n.t*beat,n.dur*beat,0.22));
+    if(key==='bateria'){
+      md.notes.forEach(n=>noise(off+n.t*beat,0.15,0.35));
+      me.notes.forEach(n=>tone(90,off+n.t*beat,0.18,0.4,'sine'));
+    }else if(key==='baixo'){
+      md.notes.forEach(n=>tone(130.81,off+n.t*beat,n.dur*beat,0.3));
+      me.notes.forEach(n=>tone(98,off+n.t*beat,n.dur*beat,0.25));
+    }else{
+      md.notes.forEach(n=>{ [261.63,329.63,392.0].forEach(f=>tone(f,off+n.t*beat,n.dur*beat,0.12)); });
+      me.notes.forEach(n=>tone(130.81,off+n.t*beat,n.dur*beat,0.22));
+    }
   }
   ritTimers.push(setTimeout(()=>{ rit.playing=null; renderRitmos(); },4*total*beat*1000+200));
 }
@@ -8158,37 +8233,111 @@ function renderRitmos(){
   const sec=document.getElementById('ritmosSection'); if(!sec) return;
   const page=getActiveSubpage(); const rit=ritState();
   ritEnsureLoaded();
-  const sum=document.getElementById('ritSummary'), list=document.getElementById('ritList');
-  if(!rit.data){ sum.textContent=rit.loading?'Carregando ritmos...':'Não consegui carregar ritmos.json (sem internet?).'; return; }
+  const sum=document.getElementById('ritSummary'), list=document.getElementById('ritList'),
+        detail=document.getElementById('ritDetail'), checks=document.getElementById('ritInstruments');
+  // checkbox dos instrumentos
+  if(checks){
+    checks.innerHTML='<span class="text-xs font-bold text-orange-900 mr-1">Instrumentos:</span>'+RIT_INSTRUMENTS.map(i=>
+      `<label class="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-900 bg-white border border-orange-200 rounded-lg px-2.5 py-1.5 cursor-pointer">
+        <input type="checkbox" data-rit-inst="${i.key}" ${rit.instruments[i.key]?'checked':''} class="accent-orange-600" /> ${i.icon} ${i.label}</label>`).join('');
+    checks.querySelectorAll('[data-rit-inst]').forEach(c=>c.addEventListener('change',()=>ritToggleInstrument(c.dataset.ritInst,c.checked)));
+  }
+  if(!rit.data){ sum.textContent=rit.loading?'Carregando ritmos...':'Não consegui carregar ritmos.json (sem internet?).'; if(detail) detail.innerHTML=''; return; }
   const all=rit.data.ritmos||[];
-  let sabe=0,estudando=0;
-  all.forEach(r=>{const s=ritMark(page,r.id).s; if(s==='sabe')sabe++; else if(s==='estudando')estudando++;});
-  const faltam=all.length-sabe-estudando;
-  const pct=all.length?Math.round(sabe/all.length*100):0;
-  sum.innerHTML=`<strong>${escapeHtml(page?page.title||'Aluno':'Aluno')}</strong> · ✅ já sabe <strong>${sabe} de ${all.length}</strong> · 🎹 estudando ${estudando} · ⬜ faltam ${faltam}
-    <span class="block mt-1.5 h-2 rounded-full bg-orange-100 overflow-hidden"><span class="block h-full bg-orange-500" style="width:${pct}%"></span></span>
-    <span class="font-bold text-orange-800">${pct}%</span> dos ritmos`;
+  const checked=ritCheckedKeys();
+  // resumo com % por instrumento marcado
+  if(!checked.length){
+    sum.innerHTML='Marque pelo menos um instrumento acima para ver a lista e o progresso.';
+  }else{
+    sum.innerHTML=`<strong>${escapeHtml(page?page.title||'Aluno':'Aluno')}</strong>`+checked.map(key=>{
+      const inst=RIT_INSTRUMENTS.find(i=>i.key===key);
+      const comVersao=all.filter(r=>ritHasVersion(r,key));
+      let sabe=0,estudando=0;
+      comVersao.forEach(r=>{const s=ritMark(page,r.id,key).s; if(s==='sabe')sabe++; else if(s==='estudando')estudando++;});
+      const faltam=comVersao.length-sabe-estudando;
+      const pct=comVersao.length?Math.round(sabe/comVersao.length*100):0;
+      return `<span class="block mt-1.5">${inst.icon} <strong>${inst.label}</strong>: `+
+        (comVersao.length
+          ? `✅ já sabe <strong>${sabe} de ${comVersao.length}</strong> · 🎹 estudando ${estudando} · ⬜ faltam ${faltam} · <span class="font-bold text-orange-800">${pct}%</span>
+             <span class="block mt-1 h-2 rounded-full bg-orange-100 overflow-hidden"><span class="block h-full bg-orange-500" style="width:${pct}%"></span></span>`
+          : `<span class="text-notion-muted">sem versão cadastrada ainda</span>`) + `</span>`;
+    }).join('');
+  }
+  // lista enxuta (sem partituras), filtrada pelos instrumentos marcados
   const q=normalizeText(rit.search).trim();
-  const shown=all.filter(r=>!q||normalizeText(r.nome).includes(q)||String(r.compasso).includes(q)||String(r.id)===q);
+  const shown=all.filter(r=>
+    (!q||normalizeText(r.nome).includes(q)||String(r.compasso).includes(q)||String(r.id)===q) &&
+    checked.some(key=>ritHasVersion(r,key)));
   list.innerHTML=shown.map(r=>{
-    const m=ritMark(page,r.id);
-    return `<div class="bg-white border border-orange-100 rounded-lg px-3.5 py-2.5">
+    const cadastrados=RIT_INSTRUMENTS.filter(i=>ritHasVersion(r,i.key));
+    const chips=checked.filter(key=>ritHasVersion(r,key)).map(key=>{
+      const inst=RIT_INSTRUMENTS.find(i=>i.key===key); const m=ritMark(page,r.id,key);
+      const sinal=m.s==='sabe'?'✅':(m.s==='estudando'?'🎹':'⬜');
+      return `<button type="button" data-rit-mark="${r.id}:${key}" title="Situação em ${inst.label} — clique para alternar" class="px-2 py-1 rounded-lg border text-[11px] font-bold ${m.s==='sabe'?'bg-emerald-600 border-emerald-600 text-white':(m.s==='estudando'?'bg-amber-100 border-amber-300 text-amber-800':'bg-white border-notion-border text-notion-muted')}">${inst.icon} ${inst.label.split(' ')[0]} ${sinal}</button>`;
+    }).join(' ');
+    return `<div class="bg-white border ${rit.openId===r.id?'border-orange-400':'border-orange-100'} rounded-lg px-3.5 py-2.5">
       <div class="flex flex-wrap items-center gap-2">
-        <span class="min-w-0 flex-1 text-sm"><span class="text-notion-muted">#${r.id}</span> <strong>${escapeHtml(r.nome)}</strong>
-        <span class="block text-[11px] text-notion-muted">Compasso ${escapeHtml(r.compasso)}${r.nivel?` · nível ${escapeHtml(String(r.nivel))}`:''} · MD: ${escapeHtml(r.md)} · ME: ${escapeHtml(r.me)}${r.obs?` · ${escapeHtml(r.obs)}`:''}${(r.musicas&&r.musicas.length)?` · ${r.musicas.length} música(s) ligada(s)`:''}</span></span>
-        <button type="button" data-rit-play="${r.id}" class="px-2.5 py-1.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-800 text-[11px] font-bold hover:bg-orange-100">${rit.playing===r.id?'⏹ parar':'▶ tocar'}</button>
-        <button type="button" data-rit-mark="${r.id}" class="${lmStatusBtnClass(m.s)}">${lmStatusBtnHtml(m.s,m.d)}</button>
+        <button type="button" data-rit-open="${r.id}" class="min-w-0 flex-1 text-left text-sm hover:underline">
+          <span class="text-notion-muted">#${r.id}</span> <strong>${escapeHtml(r.nome)}</strong>
+          <span class="block text-[11px] text-notion-muted">Compasso ${escapeHtml(r.compasso)}${r.nivel?` · nível ${escapeHtml(String(r.nivel))}`:''} · versão: ${cadastrados.map(i=>i.icon+' '+i.label).join(', ')||'nenhuma'}${(r.musicas&&r.musicas.length)?` · ${r.musicas.length} música(s) ligada(s)`:''}</span>
+        </button>
+        ${chips}
+        <button type="button" data-rit-open="${r.id}" class="px-2.5 py-1.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-800 text-[11px] font-bold hover:bg-orange-100">${rit.openId===r.id?'aberto':'abrir'}</button>
       </div>
-      <div id="ritScore${r.id}" class="mt-1 overflow-x-auto"></div>
     </div>`;
-  }).join('')||'<p class="text-xs text-notion-muted">Nenhum ritmo achado.</p>';
-  list.querySelectorAll('[data-rit-mark]').forEach(b=>b.addEventListener('click',()=>ritCycle(page,Number(b.dataset.ritMark))));
-  list.querySelectorAll('[data-rit-play]').forEach(b=>b.addEventListener('click',()=>{
-    const r=all.find(x=>x.id===Number(b.dataset.ritPlay)); if(r) ritPlay(r);
+  }).join('')||'<p class="text-xs text-notion-muted">Nenhum ritmo com versão nos instrumentos marcados. Marque outro instrumento ou cadastre a versão na aba Ritmos da planilha.</p>';
+  list.querySelectorAll('[data-rit-open]').forEach(b=>b.addEventListener('click',()=>ritOpen(Number(b.dataset.ritOpen))));
+  list.querySelectorAll('[data-rit-mark]').forEach(b=>b.addEventListener('click',()=>{
+    const [id,key]=b.dataset.ritMark.split(':'); ritCycle(page,Number(id),key);
   }));
-  if(window.ABCJS){ shown.forEach(r=>{ try{ ABCJS.renderAbc('ritScore'+r.id,ritAbc(r),{responsive:'resize',staffwidth:520,scale:0.85}); }catch(e){} }); }
+  // detalhe: um ritmo por vez, abas dos instrumentos marcados
+  if(!detail) return;
+  const open=all.find(r=>r.id===rit.openId);
+  if(!open){ detail.innerHTML=''; return; }
+  if(!checked.length){
+    detail.innerHTML=`<div class="bg-white border border-orange-200 rounded-lg px-3.5 py-3 mt-2">
+      <button type="button" data-rit-close class="text-xs font-bold text-orange-800 hover:underline">← Voltar à lista</button>
+      <p class="text-sm mt-1"><strong>#${open.id} ${escapeHtml(open.nome)}</strong></p>
+      <p class="text-xs text-notion-muted mt-1">Marque pelo menos um instrumento acima para ver a versão dele.</p></div>`;
+  }else{
+    if(!rit.openInstrument||!checked.includes(rit.openInstrument))
+      rit.openInstrument=checked.find(key=>ritHasVersion(open,key))||checked[0];
+    const key=rit.openInstrument;
+    const inst=RIT_INSTRUMENTS.find(i=>i.key===key);
+    const has=ritHasVersion(open,key);
+    const v=ritVersion(open,key);
+    const m=ritMark(page,open.id,key);
+    const abcTexto=(v.md||v.me)?`MD: ${v.md||'—'} · ME: ${v.me||'—'}`:String(v.abc||v.padrao||'');
+    detail.innerHTML=`<div class="bg-white border border-orange-300 rounded-lg px-3.5 py-3 mt-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" data-rit-close class="text-xs font-bold text-orange-800 hover:underline">← Voltar à lista</button>
+        <span class="flex-1"></span>
+        <button type="button" data-rit-close class="px-2 py-1 rounded-lg border border-notion-border text-[11px] font-bold text-notion-muted hover:bg-notion-hover">✕ fechar</button>
+      </div>
+      <p class="text-base mt-1"><span class="text-notion-muted">#${open.id}</span> <strong>${escapeHtml(open.nome)}</strong>
+        <span class="text-[11px] text-notion-muted">Compasso ${escapeHtml(open.compasso)}${open.nivel?` · nível ${escapeHtml(String(open.nivel))}`:''}${open.obs?` · ${escapeHtml(open.obs)}`:''}</span></p>
+      <div class="flex flex-wrap gap-1.5 mt-2">${checked.map(k=>{
+        const ii=RIT_INSTRUMENTS.find(i=>i.key===k);
+        return `<button type="button" data-rit-tab="${k}" class="px-3 py-1.5 rounded-lg border text-xs font-bold ${k===key?'bg-orange-600 border-orange-600 text-white':'bg-white border-orange-300 text-orange-800 hover:bg-orange-100'}">${ii.icon} ${ii.label}${ritHasVersion(open,k)?'':' · sem versão'}</button>`;
+      }).join('')}</div>
+      ${has?`
+      <div class="flex flex-wrap items-center gap-2 mt-3">
+        <button type="button" data-rit-play class="px-3 py-1.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-800 text-xs font-bold hover:bg-orange-100">${rit.playing===open.id+':'+key?'⏹ parar':'▶ tocar'}</button>
+        <button type="button" data-rit-mark-detail class="${lmStatusBtnClass(m.s)}">${inst.icon} ${lmStatusBtnHtml(m.s,m.d)}</button>
+        <span class="text-[11px] text-notion-muted">${escapeHtml(abcTexto)}</span>
+      </div>
+      <div id="ritScoreDetail" class="mt-1 overflow-x-auto"></div>`
+      :`<p class="text-xs text-notion-muted mt-3">Sem versão cadastrada ainda para <strong>${inst.label}</strong>. Cadastre o padrão em ABC na aba <strong>Ritmos</strong> da BibliotecaGeralMúsica, coluna <strong>${escapeHtml(inst.coluna)}</strong>, na linha do ritmo #${open.id}.</p>`}
+    </div>`;
+    if(has&&window.ABCJS){ try{ ABCJS.renderAbc('ritScoreDetail',ritAbc(open,key),{responsive:'resize',staffwidth:520,scale:0.85}); }catch(e){} }
+    const playBtn=detail.querySelector('[data-rit-play]');
+    if(playBtn) playBtn.addEventListener('click',()=>ritPlay(open,key));
+    const markBtn=detail.querySelector('[data-rit-mark-detail]');
+    if(markBtn) markBtn.addEventListener('click',()=>ritCycle(page,open.id,key));
+  }
+  detail.querySelectorAll('[data-rit-close]').forEach(b=>b.addEventListener('click',ritClose));
+  detail.querySelectorAll('[data-rit-tab]').forEach(b=>b.addEventListener('click',()=>ritSetInstrument(b.dataset.ritTab)));
 }
-
 </script>
 </body>
 </html>
