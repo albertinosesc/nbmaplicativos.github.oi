@@ -202,7 +202,7 @@
           <span aria-hidden="true">🔄</span>
           <span>Atualizar página</span>
         </span>
-        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · har</span>
+        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · harmonia+</span>
       </button>
 
       <div id="sidebarSheetsManualActions" class="hidden grid-cols-2 gap-1.5 pt-0.5">
@@ -712,6 +712,23 @@
           </div>
           <p class="text-xs text-violet-800/80 mb-2">Progressão em graus por compasso (I–V–vi–IV...), lida das cifras da Biblioteca ABC. Toque na situação para alternar <strong>⬜ falta → 🎹 estudando → ✅ já sabe</strong>.</p>
           <p id="hmSummary" class="text-xs text-notion-muted bg-white/70 border border-violet-100 rounded-lg px-3.5 py-2.5 mb-3">Carregando harmonia...</p>
+          <div class="grid md:grid-cols-3 gap-3 mb-3">
+            <label class="text-xs font-medium text-notion-muted bg-white/70 border border-violet-100 rounded-lg px-3.5 py-2.5">Conversor: números → graus
+              <input type="text" id="hmConvProg" oninput="hmConvert()" placeholder="Ex.: 1,3,6m" class="block mt-1 w-full px-3 py-2 rounded-lg border border-notion-border bg-white text-sm" />
+              <span class="flex items-center gap-2 mt-1.5"><button type="button" id="hmConvProgOut" onclick="hmConvSearch()" class="font-bold text-violet-800 text-sm" title="Buscar esta progressão exclusiva">—</button>
+              <button type="button" onclick="hmCopyConv('hmConvProgOut')" class="text-[11px] font-bold text-violet-700">📋 Copiar</button></span>
+            </label>
+            <label class="text-xs font-medium text-notion-muted bg-white/70 border border-violet-100 rounded-lg px-3.5 py-2.5">Conversor: harmonia em números
+              <input type="text" id="hmConvHarm" oninput="hmConvert()" placeholder="Ex.: 1-4,4-5-6m,.,3,5,1" class="block mt-1 w-full px-3 py-2 rounded-lg border border-notion-border bg-white text-sm" />
+              <span class="flex items-center gap-2 mt-1.5"><button type="button" id="hmConvHarmOut" onclick="hmConvHarmSearch()" class="font-bold text-violet-800 text-sm" title="Buscar esta harmonia escrita">|]</button>
+              <button type="button" onclick="hmCopyConv('hmConvHarmOut')" class="text-[11px] font-bold text-violet-700">📋 Copiar</button></span>
+            </label>
+            <label class="text-xs font-medium text-notion-muted bg-white/70 border border-violet-100 rounded-lg px-3.5 py-2.5">Buscar pela harmonia escrita
+              <input type="search" id="hmWritten" oninput="hmSetWritten(this.value)" placeholder="Ex.: |I|V|I| ou I-V-I" class="block mt-1 w-full px-3 py-2 rounded-lg border border-notion-border bg-white text-sm" />
+              <span class="block text-[11px] mt-1.5">Acha músicas com exatamente essa sequência de graus, acorde a acorde.</span>
+            </label>
+          </div>
+          <div id="hmWrittenBox" class="mb-3"></div>
           <div id="hmProgView">
             <label class="text-xs font-medium text-notion-muted block max-w-md">Buscar progressão
               <input type="search" oninput="hmSetSearch(this.value)" placeholder="Ex.: ii–V–I, I–vi, V/V..." class="block mt-1 w-full px-3 py-2 rounded-lg border border-notion-border bg-white text-sm focus:outline-none focus:border-notion-blue" />
@@ -5226,6 +5243,13 @@ function createFileButtons(links, context, song, page, items) {
     }
     box.appendChild(btn);
   });
+  if (song && links && links.har) {
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button'; playBtn.className = 'file-btn file-btn-har'; playBtn.textContent = '▶ acordes';
+    playBtn.title = 'Tocar só os acordes (harmonia da coluna AA)';
+    playBtn.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); hmToggleChords(songFileNumber(song), song.title, playBtn); });
+    box.appendChild(playBtn);
+  }
   // Botão rep (repertório + revisão espaçada), à direita do ABC.
   const repBtn = document.createElement('button');
   repBtn.type = 'button';
@@ -5796,6 +5820,7 @@ function ensureFileAvailabilityLoaded() {
     fetch(AUDIO_INDEX_URL, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
     fetch(HARMONIAS_INDEX_URL, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
   ]).then(([abcRes, booksRes, pdfRes, audioRes, harRes]) => {
+    appState.harmoniasData = harRes.status === 'fulfilled' ? harRes.value : null;
     appState.harmoniaIndexSet = harRes.status === 'fulfilled' && harRes.value
       ? new Set(Object.keys(harRes.value).map(Number).filter(Boolean)) : null;
     appState.audioIndex = audioRes.status === 'fulfilled' ? audioRes.value : null;
@@ -6879,7 +6904,7 @@ function lmFileButtonsHtml(entry) {
   const btn = (key, label, cls) => links[key]
     ? `<button type="button" data-lm-file="${key}" class="file-btn ${cls}" title="${key === 'har' ? 'Abrir a harmonia desta música (só cifras, coluna AA)' : 'Abrir ' + label + ' da música'}">${label}</button>`
     : `<button type="button" disabled class="file-btn ${cls}" title="${key === 'har' ? 'Sem harmonia (coluna AA) para esta música' : 'Sem arquivo ' + label + ' para esta música'}">${label}</button>`;
-  return `<span class="file-buttons">${btn('pdf', 'PDF', 'file-btn-pdf')}${btn('audio', 'Áudio', 'file-btn-audio')}${btn('abc', 'ABC', 'file-btn-abc')}${btn('har', 'har', 'file-btn-har')}</span>`;
+  return `<span class="file-buttons">${btn('pdf', 'PDF', 'file-btn-pdf')}${btn('audio', 'Áudio', 'file-btn-audio')}${btn('abc', 'ABC', 'file-btn-abc')}${btn('har', 'har', 'file-btn-har')}${links.har && entry.n ? `<button type="button" data-lm-play="${entry.n}" class="file-btn file-btn-har" title="Tocar só os acordes (harmonia da coluna AA)">▶ acordes</button>` : ''}</span>`;
 }
 function lmBindFileButtons(root, entries) {
   root.querySelectorAll('[data-lm-row]').forEach(row => {
@@ -6887,6 +6912,7 @@ function lmBindFileButtons(root, entries) {
     if (!entry) return;
     const fake = { title: entry.title, abcId: entry.n || null, book: entry.book || '', bookNumber: entry.bn || null };
     const links = songFileLinks(fake);
+    row.querySelectorAll('[data-lm-play]').forEach(btn => btn.addEventListener('click', (ev) => { ev.stopPropagation(); hmToggleChords(Number(btn.dataset.lmPlay), entry.title, btn); }));
     row.querySelectorAll('[data-lm-file]').forEach(btn => {
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -7403,6 +7429,7 @@ function renderHarmonia() {
   sum.innerHTML = `<span class="font-bold text-notion-text">${escapeHtml(page.title || 'Aluno')}</span> · ✅ <strong>${sabe}</strong> já sabe · 🎹 <strong>${estudando}</strong> estudando · ⬜ <strong>${faltam}</strong> faltam ` +
     `<span class="text-notion-muted">(das ${freq.length} progressões mais usadas; ${hm.data.meta.comCifra.toLocaleString('pt-BR')} músicas com cifra de ${hm.data.meta.total.toLocaleString('pt-BR')})</span>` +
     `<span class="flex items-center gap-2 mt-1.5"><span class="flex-1 h-2 rounded-full bg-notion-border/60 overflow-hidden"><span class="block h-full bg-violet-500" style="width:${pct.toFixed(2)}%"></span></span><strong class="text-violet-700">${pct.toFixed(pct < 10 ? 1 : 0).replace('.', ',')}%</strong></span>`;
+  hmRenderWritten(page);
   if (hm.tab === 'prog') hmRenderProgs(page);
   if (hm.tab === 'tipos') hmRenderTipos(page);
   if (hm.tab === 'musica') hmRenderCompare(page);
@@ -7431,9 +7458,11 @@ function hmExactSongs(hm, prog) {
 }
 function hmRenderProgs(page) {
   const hm = hmState();
-  const q = normalizeText(hm.search).replace(/-/g, '–').trim();
+  // Caixa exata nos graus: I–V não é i–V. Só normaliza hífen/espaço,
+  // nunca baixa a caixa (normalizeText baixava e misturava maior com menor).
+  const q = String(hm.search || '').replace(/[-—]/g, '–').trim();
   const qProg = q.replace(/\s+/g, '');
-  const all = hm.data.progressoes.filter(x => !q || (qProg.includes('–') ? normalizeText(x.p).replace(/\s+/g, '') === qProg : (normalizeText(x.p).includes(q) || normalizeText(x.ex).includes(q))));
+  const all = hm.data.progressoes.filter(x => !q || (qProg.includes('–') ? x.p.replace(/\s+/g, '') === qProg : (x.p.includes(q) || x.ex.includes(q))));
   const shown = all.slice(0, hm.limit);
   document.getElementById('hmProgStatus').textContent = `Mostrando ${shown.length} de ${all.length} progressões (dificuldade sugerida, depois frequência). Clique numa progressão para ver as músicas.`;
   document.getElementById('hmProgMoreBtn').classList.toggle('hidden', shown.length >= all.length);
@@ -7579,6 +7608,193 @@ function hmRenderAluno(page) {
   const list = document.getElementById('hmAlunoList');
   list.innerHTML = nums.map((n, i) => hmSongRowHtml(page, n, i)).join('') || '<p class="text-xs text-notion-muted">Nenhuma música neste filtro — marque progressões como ✅ já sabe primeiro.</p>';
   hmBindSongRows(list, page, nums);
+}
+
+/* ---- Recursos trazidos do app antigo de harmonia (01/01/2027) ---- */
+function hmRomanDegree(token) {
+  let t = String(token || '').trim();
+  if (!t) return '';
+  if (t === '.') return '𝄎';
+  const m = t.match(/^([#b]?)([1-7])(.*)$/);
+  if (!m) return t;
+  const romans = { '1':'I','2':'II','3':'III','4':'IV','5':'V','6':'VI','7':'VII' };
+  let suffix = m[3] || '';
+  // Caixa importa (Albertino, 01/01/2027): número puro = maior (6 -> VI),
+  // com m = menor (6m -> vi). I não é i.
+  const minor = /^(m(?!aj)|min|dim|°)/i.test(suffix);
+  let rom = romans[m[2]];
+  if (minor) rom = rom.toLowerCase();
+  suffix = suffix.replace(/^(m(?!aj)|min)/i, '').replace(/^dim/i, '°');
+  return m[1] + rom + suffix;
+}
+function hmConvert() {
+  const progIn = document.getElementById('hmConvProg');
+  const harmIn = document.getElementById('hmConvHarm');
+  if (!progIn || !harmIn) return;
+  const p = progIn.value.trim();
+  document.getElementById('hmConvProgOut').textContent = p
+    ? p.split(/[,\s]+/).filter(Boolean).map(hmRomanDegree).join('–') : '—';
+  const h = harmIn.value.trim();
+  document.getElementById('hmConvHarmOut').textContent = h
+    ? '| ' + h.split(',').map(c => c.trim() === '.' ? '𝄎'
+        : c.split('-').map(x => hmRomanDegree(x)).join(' ')).join(' | ') + ' |]'
+    : '|]';
+}
+function hmCopyConv(id) {
+  const txt = document.getElementById(id).textContent.trim();
+  if (!txt || txt === '—' || txt === '|]') { showToast('Nada para copiar.'); return; }
+  if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => showToast('📋 Copiado: ' + txt));
+}
+function hmConvSearch() {
+  const txt = document.getElementById('hmConvProgOut').textContent.trim();
+  if (!txt || txt === '—') return;
+  const hm = hmState(); hm.tab = 'prog'; hm.search = txt; hm.limit = 50; hm.openProg = txt;
+  renderHarmonia();
+}
+function hmConvHarmSearch() {
+  const txt = document.getElementById('hmConvHarmOut').textContent.trim();
+  if (!txt || txt === '|]') return;
+  const input = document.getElementById('hmWritten');
+  if (input) input.value = txt;
+  hmSetWritten(txt);
+}
+function hmParseWritten(v) {
+  const clean = String(v || '').replace(/[|[\]]/g, ' ').replace(/[–—-]/g, ' ');
+  return clean.split(/[\s,]+/).filter(Boolean).map(tok => {
+    const m = tok.match(/^([#b]?)(VII|VI|IV|V|III|II|I|vii|vi|iv|v|iii|ii|i)(.*)$/);
+    if (!m) return tok;
+    let suffix = m[3] || '';
+    let rom = m[2];
+    if (/^(m(?!aj)|min)/i.test(suffix)) { rom = rom.toLowerCase(); suffix = suffix.replace(/^(m(?!aj)|min)/i, ''); }
+    return m[1] + rom + suffix.replace(/^dim/i, '°');
+  });
+}
+function hmSetWritten(v) { const hm = hmState(); hm.written = v || ''; hm.writtenLimit = 30; renderHarmonia(); }
+function hmWrittenMore() { const hm = hmState(); hm.writtenLimit = (hm.writtenLimit || 30) + 30; renderHarmonia(); }
+function hmRenderWritten(page) {
+  const box = document.getElementById('hmWrittenBox');
+  if (!box) return;
+  const hm = hmState();
+  const pat = hmParseWritten(hm.written || '');
+  if (!pat.length || !hm.data) { box.innerHTML = ''; return; }
+  const hits = Object.keys(hm.data.musicas).map(Number).filter(n => {
+    const song = hm.data.musicas[String(n)];
+    const graus = String(song.acordeAcorde || '').trim().split(/\s+/).filter(Boolean);
+    const col = graus.filter((g, i) => i === 0 || g !== graus[i - 1]);
+    for (let i = 0; i + pat.length <= col.length; i++)
+      if (pat.every((g, j) => col[i + j] === g)) return true;
+    return false;
+  }).sort((a, b) => ((hm.data.musicas[String(a)].dif ?? 99) - (hm.data.musicas[String(b)].dif ?? 99)));
+  const limit = hm.writtenLimit || 30;
+  const shown = hits.slice(0, limit);
+  box.innerHTML = `<div class="bg-white border border-violet-200 rounded-lg px-3.5 py-2.5">
+    <p class="text-xs font-bold text-violet-900 mb-2">${hits.length} música(s) com a sequência ${escapeHtml(pat.join('–'))} (acorde a acorde, sem acorde estranho no meio)${hits.length > shown.length ? ` — mostrando ${shown.length}, mais fáceis primeiro` : ''}</p>
+    <div class="space-y-1.5" id="hmWrittenList">${shown.map((n, i) => hmSongRowHtml(page, n, i)).join('') || '<p class="text-xs text-notion-muted">Nenhuma música com essa sequência.</p>'}</div>
+    ${hits.length > shown.length ? `<button type="button" onclick="hmWrittenMore()" class="mt-2 text-[11px] font-bold text-violet-700">Mostrar mais (${shown.length} de ${hits.length})</button>` : ''}
+  </div>`;
+  const list = document.getElementById('hmWrittenList');
+  if (list) hmBindSongRows(list, page, shown);
+}
+/* Tocar só os acordes: WebAudio a partir das cifras do ABC só-harmonia (AA). */
+let hmChordCtx = null, hmChordNodes = [], hmChordPlaying = null, hmChordBtn = null, hmChordTimer = null;
+function hmStopChords() {
+  hmChordNodes.forEach(n => { try { n.stop(); } catch (e) {} });
+  hmChordNodes = [];
+  if (hmChordTimer) clearTimeout(hmChordTimer);
+  if (hmChordBtn) hmChordBtn.textContent = '▶ acordes';
+  hmChordPlaying = null; hmChordBtn = null;
+}
+function hmChordNotes(chord) {
+  const m = String(chord).match(/^([A-G])(#|b)?([^/]*)(?:\/([A-G])(#|b)?)?$/);
+  if (!m) return null;
+  const base = { C:0, D:2, E:4, F:5, G:7, A:9, B:11 };
+  const pc = (l, a) => base[l] + (a === '#' ? 1 : a === 'b' ? -1 : 0);
+  const root = pc(m[1], m[2]);
+  const q = m[3] || '';
+  let iv = [0, 4, 7];
+  if (/^m(?!aj)/.test(q) || /^min/.test(q)) iv = [0, 3, 7];
+  if (/dim|°/.test(q)) iv = [0, 3, 6];
+  if (/aug|\+/.test(q)) iv = [0, 4, 8];
+  if (/sus4/.test(q)) iv = [0, 5, 7]; else if (/sus2/.test(q)) iv = [0, 2, 7];
+  if (/m7b5|ø/.test(q)) iv = [0, 3, 6, 10];
+  else if (/maj7|M7/.test(q)) iv.push(11);
+  else if (/7/.test(q)) iv.push(10);
+  if (/(^|[^0-9])6/.test(q)) iv.push(9);
+  if (/9/.test(q)) iv.push(14);
+  const bass = m[4] ? pc(m[4], m[5]) : root;
+  return { bass: 48 + ((bass % 12) + 12) % 12, notes: iv.map(i => 60 + root + i) };
+}
+function hmParseHarmonyAbc(abc) {
+  const head = {};
+  const events = [];
+  let lastChord = null;
+  String(abc).split(/\r?\n/).forEach(line => {
+    const hm2 = line.match(/^([MLQK]):\s*(.+)$/);
+    if (hm2) { head[hm2[1]] = hm2[2].trim(); return; }
+    if (/^[A-Za-z]:/.test(line) || line.startsWith('%%')) return;
+    const tokens = line.match(/"[^"]+"|z[0-9]*(?:\/[0-9]*)?\.?|[A-Ga-g][,']*[0-9]*(?:\/[0-9]*)?\.?/g) || [];
+    let pending = null;
+    tokens.forEach(tok => {
+      if (tok.startsWith('"')) { pending = tok.slice(1, -1); return; }
+      const dm = tok.match(/([0-9]+)?(?:\/([0-9]*))?(\.)?$/);
+      let dur = 1;
+      if (dm && (dm[1] || dm[2] !== undefined)) {
+        if (dm[2] !== undefined) dur = (dm[1] ? Number(dm[1]) : 1) / (dm[2] ? Number(dm[2]) : 2);
+        else dur = Number(dm[1]);
+      }
+      if (dm && dm[3]) dur *= 1.5;
+      let chord = pending; pending = null;
+      if (chord === '𝄎' || chord === '%') chord = lastChord;
+      if (chord) lastChord = chord;
+      events.push({ chord: chord || null, dur });
+    });
+  });
+  const frac = (v, dflt) => { const m = String(v || '').match(/(\d+)\s*\/\s*(\d+)/); return m ? Number(m[1]) / Number(m[2]) : dflt; };
+  const L = frac(head.L, 1/4);
+  let bpm = 90, beat = 1/4;
+  const qm = String(head.Q || '').match(/(\d+)\s*\/\s*(\d+)\s*=\s*(\d+)/);
+  if (qm) { beat = Number(qm[1]) / Number(qm[2]); bpm = Number(qm[3]); }
+  const unitSec = (60 / bpm) * (L / beat);
+  return { events, unitSec };
+}
+async function hmToggleChords(num, title, btn) {
+  if (!num) return;
+  if (hmChordPlaying === num) { hmStopChords(); return; }
+  hmStopChords();
+  let abc = appState.harmoniasData && appState.harmoniasData[String(num)];
+  if (!abc) {
+    try { appState.harmoniasData = await (await fetch(HARMONIAS_INDEX_URL, { cache: 'no-store' })).json(); abc = appState.harmoniasData[String(num)]; } catch (e) {}
+  }
+  if (!abc) { showToast('Sem harmonia (coluna AA) para esta música.'); return; }
+  const { events, unitSec } = hmParseHarmonyAbc(abc);
+  if (!events.some(e => e.chord)) { showToast('Nenhum acorde para tocar nesta harmonia.'); return; }
+  hmChordCtx = hmChordCtx || new (window.AudioContext || window.webkitAudioContext)();
+  if (hmChordCtx.state === 'suspended') await hmChordCtx.resume();
+  const ctx = hmChordCtx;
+  let t = ctx.currentTime + 0.08, total = 0;
+  events.forEach(ev => {
+    const secs = Math.max(ev.dur * unitSec, 0.12);
+    if (ev.chord) {
+      const cn = hmChordNotes(ev.chord);
+      if (cn) [cn.bass].concat(cn.notes).forEach((midi, idx) => {
+        const osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = idx === 0 ? 'sine' : 'triangle';
+        osc.frequency.value = 440 * Math.pow(2, (midi - 69) / 12);
+        const vol = idx === 0 ? 0.20 : 0.10;
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(vol, t + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + secs * 0.95);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t); osc.stop(t + secs);
+        hmChordNodes.push(osc);
+      });
+    }
+    t += secs; total += secs;
+  });
+  hmChordPlaying = num; hmChordBtn = btn || null;
+  if (btn) btn.textContent = '⏹ parar';
+  showToast('▶ Tocando só os acordes' + (title ? ' — ' + title : '') + '. Clique de novo para parar.');
+  hmChordTimer = setTimeout(hmStopChords, total * 1000 + 300);
 }
 
 </script>
