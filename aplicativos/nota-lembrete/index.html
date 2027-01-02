@@ -59,11 +59,22 @@ input[type=range]{width:100%;height:36px;accent-color:#6d28d9}
         <option value="pentaMenor">Pentatônica menor</option><option value="cromatica">Cromática</option>
       </select></div>
     </div>
-    <label class="switch"><input type="checkbox" id="escalaVolta" checked> Subir e descer</label>
+    <label>Direção da escala</label>
+    <select id="direcaoEscala">
+      <option value="ascendente">⬆ Ascendente (só subir)</option>
+      <option value="descendente">⬇ Descendente (só descer)</option>
+      <option value="subirDescer" selected>⬆⬇ Subir e descer</option>
+    </select>
   </div>
   <div id="campo-acorde" class="oculto">
     <label>Cifra do acorde</label>
     <input type="text" id="cifra" value="C" placeholder="Ex.: C, Am, G7, Dm7, F#m7b5">
+    <label>Como tocar o acorde</label>
+    <select id="modoAcorde">
+      <option value="junto" selected>🎹 Junto (todas as notas ao mesmo tempo)</option>
+      <option value="arpejoAsc">⬆ Arpejado ascendente (grave → agudo)</option>
+      <option value="arpejoDesc">⬇ Arpejado descendente (agudo → grave)</option>
+    </select>
   </div>
   <div id="campo-abc" class="oculto">
     <label>Trecho em notação ABC</label>
@@ -226,18 +237,33 @@ function abcParaEventos(texto) {
 function eventosDaConfig(cfg) {
   if (cfg.tipo === 'nota') return [{ midis: [cfg.midi], dur: 2.2 }];
   if (cfg.tipo === 'escala') {
-    let graus = ESCALAS[cfg.escala] || ESCALAS.maior;
-    if (cfg.volta) graus = graus.concat(graus.slice(0, -1).reverse());
+    let graus = (ESCALAS[cfg.escala] || ESCALAS.maior).slice();
+    const direcao = cfg.direcao || (cfg.volta ? 'subirDescer' : 'ascendente'); // lembretes antigos
+    if (direcao === 'descendente') graus = graus.slice().reverse();
+    else if (direcao === 'subirDescer') graus = graus.concat(graus.slice(0, -1).reverse());
     return graus.map(g => ({ midis: [cfg.tonicaMidi + g], dur: 0.55 }));
   }
-  if (cfg.tipo === 'acorde') { const m = acordeParaMidis(cfg.cifra); return m ? [{ midis: m, dur: 2.6 }] : []; }
+  if (cfg.tipo === 'acorde') {
+    const m = acordeParaMidis(cfg.cifra);
+    if (!m) return [];
+    if (cfg.modo === 'arpejoAsc' || cfg.modo === 'arpejoDesc') {
+      const notas = m.slice().sort((a, b) => a - b);
+      if (cfg.modo === 'arpejoDesc') notas.reverse();
+      return notas.map((n, i) => ({ midis: [n], dur: i === notas.length - 1 ? 1.6 : 0.5 }));
+    }
+    return [{ midis: m, dur: 2.6 }]; // junto (simultâneo)
+  }
   if (cfg.tipo === 'abc') return abcParaEventos(cfg.abc);
   return [];
 }
 function descricao(cfg) {
   if (cfg.tipo === 'nota') return 'Nota ' + NOMES[cfg.midi % 12] + ' (oitava ' + (Math.floor(cfg.midi / 12) - 1) + ')';
-  if (cfg.tipo === 'escala') return 'Escala de ' + NOMES[cfg.tonicaMidi % 12] + ' — ' + ({maior:'maior',menor:'menor natural',menorHarm:'menor harmônica',pentaMaior:'pentatônica maior',pentaMenor:'pentatônica menor',cromatica:'cromática'})[cfg.escala];
-  if (cfg.tipo === 'acorde') return 'Acorde ' + cfg.cifra;
+  if (cfg.tipo === 'escala') {
+    const direcao = cfg.direcao || (cfg.volta ? 'subirDescer' : 'ascendente');
+    return 'Escala de ' + NOMES[cfg.tonicaMidi % 12] + ' — ' + ({maior:'maior',menor:'menor natural',menorHarm:'menor harmônica',pentaMaior:'pentatônica maior',pentaMenor:'pentatônica menor',cromatica:'cromática'})[cfg.escala]
+      + ' · ' + ({ascendente:'⬆ ascendente',descendente:'⬇ descendente',subirDescer:'⬆⬇ subir e descer'})[direcao];
+  }
+  if (cfg.tipo === 'acorde') return 'Acorde ' + cfg.cifra + ' · ' + ({junto:'junto',arpejoAsc:'arpejado ⬆',arpejoDesc:'arpejado ⬇'})[cfg.modo || 'junto'];
   return 'Trecho em ABC';
 }
 
@@ -346,8 +372,8 @@ $('intervalos').querySelectorAll('.chip').forEach(b => b.onclick = () => {
 
 function configDoFormulario() {
   if (tipoAtual === 'nota') return { tipo: 'nota', midi: (+$('oitava').value + 1) * 12 + (+$('nota').value) };
-  if (tipoAtual === 'escala') return { tipo: 'escala', tonicaMidi: 60 + (+$('tonica').value), escala: $('tipoEscala').value, volta: $('escalaVolta').checked };
-  if (tipoAtual === 'acorde') return { tipo: 'acorde', cifra: $('cifra').value.trim() || 'C' };
+  if (tipoAtual === 'escala') return { tipo: 'escala', tonicaMidi: 60 + (+$('tonica').value), escala: $('tipoEscala').value, direcao: $('direcaoEscala').value };
+  if (tipoAtual === 'acorde') return { tipo: 'acorde', cifra: $('cifra').value.trim() || 'C', modo: $('modoAcorde').value };
   return { tipo: 'abc', abc: $('abc').value };
 }
 $('btnTestar').onclick = () => {

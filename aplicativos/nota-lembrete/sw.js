@@ -1,5 +1,5 @@
 /* Nota Lembrete — offline */
-const CACHE = 'nota-lembrete-v1';
+const CACHE = 'nota-lembrete-v2';
 const ARQUIVOS = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon.svg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));
