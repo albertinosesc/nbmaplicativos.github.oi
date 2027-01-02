@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MIDI e Karaokê — NBM</title>
+<style>
+:root{--fundo:#101827;--painel:#1a2438;--painel2:#232f4a;--texto:#f2f5fb;--fraco:#a9b6cc;--destaque:#ffb020;--verde:#35c759;--vermelho:#ff5a5a;--linha:#33415f;--raio:16px}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--fundo);color:var(--texto);font-size:17px;line-height:1.45}
+a{color:var(--destaque)}
+.topo{display:flex;align-items:center;gap:14px;padding:14px 18px;background:var(--painel);border-bottom:1px solid var(--linha);flex-wrap:wrap}
+.topo h1{font-size:1.45rem;margin:0}
+.voltar{text-decoration:none;font-weight:700;border:1px solid var(--linha);padding:8px 14px;border-radius:999px;background:var(--painel2);color:var(--texto)}
+main{max-width:980px;margin:0 auto;padding:16px 14px 40px;display:flex;flex-direction:column;gap:16px}
+.cartao{background:var(--painel);border:1px solid var(--linha);border-radius:var(--raio);padding:16px}
+.cartao h2{margin:0 0 10px;font-size:1.1rem}
+#zona{border:2px dashed var(--linha);border-radius:var(--raio);padding:26px 16px;text-align:center;cursor:pointer;background:var(--painel2)}
+#zona.arrastando{border-color:var(--destaque);background:#2c3a5c}
+#zona p{margin:6px 0;color:var(--fraco)}
+button{font:inherit;font-weight:700;border:1px solid var(--linha);background:var(--painel2);color:var(--texto);border-radius:12px;padding:12px 18px;cursor:pointer;min-height:52px}
+button:active{transform:scale(.98)}
+button:disabled{opacity:.45;cursor:default}
+button.principal{background:var(--destaque);color:#1a1200;border-color:var(--destaque);font-size:1.15rem;padding:14px 30px}
+button.ligado{background:var(--verde);color:#04150a;border-color:var(--verde)}
+button.mudo-ligado{background:var(--vermelho);color:#fff;border-color:var(--vermelho)}
+.transporte{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
+#nomeMusica{font-size:1.2rem;font-weight:800;text-align:center;word-break:break-word}
+#infoMusica{text-align:center;color:var(--fraco);margin-top:4px}
+.progresso{display:flex;align-items:center;gap:12px;margin-top:14px}
+.progresso span{font-variant-numeric:tabular-nums;min-width:52px;text-align:center}
+input[type=range]{flex:1;accent-color:var(--destaque);height:36px;min-width:0}
+.grade{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.controle .valor{font-size:1.5rem;font-weight:800;text-align:center}
+.controle .linhaBtns{display:flex;gap:8px;justify-content:center;align-items:center;margin-top:8px;flex-wrap:wrap}
+.controle label{display:block;font-weight:700;margin-bottom:6px;text-align:center}
+#letraCaixa{min-height:150px;display:flex;flex-direction:column;justify-content:center;text-align:center;gap:10px}
+#letraAtual{font-size:clamp(1.5rem,5.5vw,2.4rem);font-weight:800;line-height:1.3;word-break:break-word}
+#letraAtual .cantada{color:var(--destaque)}
+#letraProxima{font-size:clamp(1.05rem,3.5vw,1.4rem);color:var(--fraco);word-break:break-word}
+.aviso{color:var(--fraco);text-align:center}
+#piano{width:100%;height:74px;display:block;background:#0a0f1a;border-radius:10px}
+#listaArquivos{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+#listaArquivos button{width:100%;text-align:left;min-height:46px;padding:9px 14px;font-weight:600;word-break:break-word}
+#listaArquivos button.atual{border-color:var(--destaque);color:var(--destaque)}
+.canal{display:flex;align-items:center;gap:10px;padding:9px 6px;border-bottom:1px solid var(--linha);flex-wrap:wrap}
+.canal:last-child{border-bottom:none}
+.canal .num{font-weight:800;min-width:74px}
+.canal .inst{flex:1;min-width:140px;color:var(--fraco)}
+.canal button{min-height:44px;padding:8px 14px}
+.ponto{width:13px;height:13px;border-radius:50%;background:#3a4763;flex:none}
+.ponto.ativo{background:var(--verde);box-shadow:0 0 9px var(--verde)}
+#mensagem{text-align:center;color:var(--destaque);font-weight:700;min-height:1.4em}
+.rodape{color:var(--fraco);text-align:center;font-size:.92rem}
+@media(max-width:560px){button.principal{width:100%} .transporte button{flex:1}}
+</style>
+</head>
+<body>
+<header class="topo">
+  <a class="voltar" href="https://albertinosesc.github.io/">← Voltar</a>
+  <h1>🎤 MIDI e Karaokê — NBM</h1>
+</header>
+<main>
+  <section class="cartao">
+    <div id="zona" role="button" tabindex="0" aria-label="Abrir arquivo MIDI">
+      <p style="font-size:2rem;margin:0">🎵</p>
+      <p><strong style="color:var(--texto)">Toque aqui para abrir um arquivo MIDI (.mid ou .kar)</strong></p>
+      <p>ou arraste o arquivo para cá. Pode abrir vários de uma vez (viram uma lista).</p>
+      <p>O arquivo fica no seu aparelho — nada é enviado.</p>
+    </div>
+    <input type="file" id="arquivo" accept=".mid,.midi,.kar,audio/midi,audio/x-midi" multiple hidden>
+    <div style="text-align:center;margin-top:12px">
+      <button id="btnExemplo" type="button">▶ Ouvir um exemplo (sem arquivo)</button>
+    </div>
+    <ul id="listaArquivos"></ul>
+  </section>
+
+  <section class="cartao" aria-label="Reprodutor">
+    <div id="nomeMusica">Nenhuma música aberta</div>
+    <div id="infoMusica">Abra um arquivo MIDI para começar.</div>
+    <div class="progresso">
+      <span id="tempoAtual">0:00</span>
+      <input type="range" id="barra" min="0" max="1000" value="0" step="1" aria-label="Posição da música" disabled>
+      <span id="tempoTotal">0:00</span>
+    </div>
+    <div class="transporte" style="margin-top:10px">
+      <button id="btnVoltar10" type="button" disabled>⏪ 10s</button>
+      <button id="btnTocar" class="principal" type="button" disabled>▶ Tocar</button>
+      <button id="btnParar" type="button" disabled>⏹ Parar</button>
+      <button id="btnAvancar10" type="button" disabled>10s ⏩</button>
+      <button id="btnRepetir" type="button" aria-pressed="false">🔁 Repetir</button>
+    </div>
+    <p id="mensagem" role="status"></p>
+    <canvas id="piano" aria-label="Piano mostrando as notas tocando"></canvas>
+  </section>
+
+  <section class="cartao" aria-label="Letra do karaokê">
+    <h2>🎤 Letra (karaokê)</h2>
+    <div id="letraCaixa">
+      <div id="letraAtual" class="aviso">A letra aparece aqui, acompanhando a música.</div>
+      <div id="letraProxima"></div>
+    </div>
+  </section>
+
+  <div class="grade">
+    <section class="cartao controle" aria-label="Andamento">
+      <label for="andamento">Andamento (velocidade)</label>
+      <div class="valor" id="andamentoValor">100%</div>
+      <input type="range" id="andamento" min="40" max="160" step="5" value="100" style="width:100%">
+      <div class="linhaBtns">
+        <button id="andMenos" type="button">− Mais devagar</button>
+        <button id="andNormal" type="button">Normal</button>
+        <button id="andMais" type="button">+ Mais rápido</button>
+      </div>
+    </section>
+    <section class="cartao controle" aria-label="Transpor">
+      <label>Transpor (tom da música)</label>
+      <div class="valor" id="transporValor">0</div>
+      <div class="linhaBtns">
+        <button id="trMenos" type="button">− Meio-tom</button>
+        <button id="trNormal" type="button">Tom original</button>
+        <button id="trMais" type="button">+ Meio-tom</button>
+      </div>
+      <p class="aviso" style="margin:8px 0 0">A bateria não muda de tom.</p>
+    </section>
+    <section class="cartao controle" aria-label="Volume">
+      <label for="volume">Volume</label>
+      <div class="valor" id="volumeValor">80%</div>
+      <input type="range" id="volume" min="0" max="100" step="1" value="80" style="width:100%">
+    </section>
+  </div>
+
+  <section class="cartao" aria-label="Canais">
+    <h2>🎚️ Canais (instrumentos)</h2>
+    <p class="aviso" style="text-align:left;margin-top:0">Use <strong>Mudo</strong> para calar um instrumento (por exemplo, tirar a melodia para o aluno tocar) ou <strong>Solo</strong> para ouvir só ele.</p>
+    <div id="canais"><p class="aviso">Os canais aparecem depois de abrir uma música.</p></div>
+  </section>
+
+  <p class="rodape">Tecla de espaço: tocar/pausar. O som é sintetizado no aparelho (não é gravação) — cada instrumento é uma imitação simples.</p>
+</main>
+<script>
+"use strict";
+/* ================= PARSER MIDI (SMF) — sem biblioteca ================= */
+// PARSER INICIO
+function lerVarLen(dv, pos) {
+  let valor = 0, lidos = 0;
+  while (pos + lidos < dv.byteLength && lidos < 5) {
+    const b = dv.getUint8(pos + lidos); lidos++;
+    valor = (valor << 7) | (b & 0x7f);
+    if (!(b & 0x80)) break;
+  }
+  return { valor: valor, lidos: lidos };
+}
+function decodificarTexto(bytes) {
+  // Karaokê brasileiro antigo costuma vir em Latin-1/Windows-1252; UTF-8 válido tem prioridade.
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch (e) { return new TextDecoder("windows-1252").decode(bytes); }
+}
+function analisarMidi(buffer) {
+  const dv = new DataView(buffer);
+  const u8 = new Uint8Array(buffer);
+  function texto4(p) { return String.fromCharCode(u8[p], u8[p+1], u8[p+2], u8[p+3]); }
+  if (buffer.byteLength < 14 || texto4(0) !== "MThd") throw new Error("Este arquivo não é um MIDI válido (falta o cabeçalho MThd).");
+  const tamCab = dv.getUint32(4);
+  const formato = dv.getUint16(8);
+  const nTrilhas = dv.getUint16(10);
+  const divisao = dv.getUint16(12);
+  let pos = 8 + tamCab;
+  const notasBrutas = [], controles = [], programas = [], andamentos = [], letras = [], nomesTrilha = [];
+  let tickMax = 0;
+  for (let t = 0; t < nTrilhas; t++) {
+    // procura o próximo MTrk (tolera blocos desconhecidos)
+    while (pos + 8 <= buffer.byteLength && texto4(pos) !== "MTrk") {
+      pos += 8 + dv.getUint32(pos + 4);
+    }
+    if (pos + 8 > buffer.byteLength) break;
+    const tamTrilha = dv.getUint32(pos + 4);
+    let p = pos + 8;
+    const fim = Math.min(p + tamTrilha, buffer.byteLength);
+    pos = fim;
+    let tick = 0, statusCorrente = 0;
+    const abertas = new Map(); // canal*128+nota -> fila de inícios
+    while (p < fim) {
+      const d = lerVarLen(dv, p); p += d.lidos; tick += d.valor;
+      if (p >= fim) break;
+      let status = dv.getUint8(p);
+      if (status & 0x80) { p++; if (status < 0xf0) statusCorrente = status; }
+      else status = statusCorrente;
+      if (status === 0xff) { // meta
+        const tipo = dv.getUint8(p); p++;
+        const lm = lerVarLen(dv, p); p += lm.lidos;
+        const dados = u8.subarray(p, Math.min(p + lm.valor, fim));
+        if (tipo === 0x51 && dados.length >= 3) {
+          andamentos.push({ tick: tick, usPorBatida: (dados[0] << 16) | (dados[1] << 8) | dados[2] });
+        } else if (tipo === 0x05 || tipo === 0x01) {
+          const txt = decodificarTexto(dados);
+          if (txt.trim() !== "") letras.push({ tick: tick, texto: txt, tipo: tipo, trilha: t });
+        } else if (tipo === 0x03) {
+          nomesTrilha.push({ trilha: t, nome: decodificarTexto(dados).trim() });
+        }
+        p += lm.valor;
+        if (tipo === 0x2f) break;
+      } else if (status === 0xf0 || status === 0xf7) { // SysEx: pula
+        const ls = lerVarLen(dv, p); p += ls.lidos + ls.valor;
+      } else if (status >= 0x80 && status <= 0xef) {
+        const canal = status & 0x0f, tipoEv = status & 0xf0;
+        const d1 = dv.getUint8(p), d2 = (tipoEv === 0xc0 || tipoEv === 0xd0) ? 0 : dv.getUint8(p + 1);
+        p += (tipoEv === 0xc0 || tipoEv === 0xd0) ? 1 : 2;
+        if (tipoEv === 0x90 && d2 > 0) {
+          const chave = canal * 128 + d1;
+          if (!abertas.has(chave)) abertas.set(chave, []);
+          abertas.get(chave).push({ tick: tick, vel: d2 });
+        } else if (tipoEv === 0x80 || (tipoEv === 0x90 && d2 === 0)) {
+          const chave = canal * 128 + d1;
+          const fila = abertas.get(chave);
+          if (fila && fila.length) {
+            const ini = fila.shift();
+            notasBrutas.push({ canal: canal, nota: d1, vel: ini.vel, tickIni: ini.tick, tickFim: Math.max(tick, ini.tick + 1), trilha: t });
+          }
+        } else if (tipoEv === 0xc0) {
+          programas.push({ tick: tick, canal: canal, programa: d1 });
+        } else if (tipoEv === 0xb0 && (d1 === 7 || d1 === 10 || d1 === 11)) {
+          controles.push({ tick: tick, canal: canal, controle: d1, valor: d2 });
+        }
+      } else break; // status desconhecido: para esta trilha
+      if (tick > tickMax) tickMax = tick;
+    }
+    // notas sem fim: fecham no fim da trilha
+    abertas.forEach(function (fila, chave) {
+      fila.forEach(function (ini) {
+        notasBrutas.push({ canal: Math.floor(chave / 128), nota: chave % 128, vel: ini.vel, tickIni: ini.tick, tickFim: Math.max(tick, ini.tick + 1), trilha: t });
+      });
+    });
+    if (tick > tickMax) tickMax = tick;
+  }
+  // ---- mapa de andamento: tick -> segundos ----
+  const smpte = (divisao & 0x8000) !== 0;
+  let tickParaSeg;
+  if (smpte) {
+    const fps = 256 - (divisao >> 8), porQuadro = divisao & 0xff;
+    const segPorTick = 1 / (fps * porQuadro);
+    tickParaSeg = function (tick) { return tick * segPorTick; };
+    andamentos.length = 0;
+  } else {
+    const ppq = divisao || 480;
+    andamentos.sort(function (a, b) { return a.tick - b.tick; });
+    if (!andamentos.length || andamentos[0].tick > 0) andamentos.unshift({ tick: 0, usPorBatida: 500000 });
+    const trechos = []; let segAcum = 0;
+    for (let i = 0; i < andamentos.length; i++) {
+      const a = andamentos[i];
+      const proxTick = (i + 1 < andamentos.length) ? andamentos[i + 1].tick : Infinity;
+      trechos.push({ tick: a.tick, seg: segAcum, segPorTick: (a.usPorBatida / 1e6) / ppq, bpm: 60e6 / a.usPorBatida });
+      if (proxTick !== Infinity) segAcum += (proxTick - a.tick) * trechos[i].segPorTick;
+    }
+    tickParaSeg = function (tick) {
+      let tr = trechos[0];
+      for (let i = 0; i < trechos.length; i++) { if (trechos[i].tick <= tick) tr = trechos[i]; else break; }
+      return tr.seg + (tick - tr.tick) * tr.segPorTick;
+    };
+    var trechosTempo = trechos;
+  }
+  const notas = notasBrutas.map(function (n) {
+    return { canal: n.canal, nota: n.nota, vel: n.vel, trilha: n.trilha,
+             ini: tickParaSeg(n.tickIni), fim: Math.max(tickParaSeg(n.tickFim), tickParaSeg(n.tickIni) + 0.03) };
+  }).sort(function (a, b) { return a.ini - b.ini; });
+  controles.forEach(function (c) { c.seg = tickParaSeg(c.tick); });
+  programas.forEach(function (c) { c.seg = tickParaSeg(c.tick); });
+  controles.sort(function (a, b) { return a.seg - b.seg; });
+  programas.sort(function (a, b) { return a.seg - b.seg; });
+  const duracao = Math.max(tickParaSeg(tickMax), notas.length ? notas[notas.length - 1].fim : 0);
+  return { formato: formato, nTrilhas: nTrilhas, notas: notas, controles: controles,
+           programas: programas, letrasBrutas: letras, tickParaSeg: tickParaSeg,
+           trechosTempo: (typeof trechosTempo !== "undefined" ? trechosTempo : []),
+           nomesTrilha: nomesTrilha, duracao: duracao };
+}
+// Monta linhas de karaokê a partir dos eventos de letra/texto.
+function montarLinhasLetra(letrasBrutas, tickParaSeg) {
+  // Prefere meta 0x05 (letra); só usa 0x01 (texto) se não houver letra.
+  let evs = letrasBrutas.filter(function (l) { return l.tipo === 0x05; });
+  if (!evs.length) evs = letrasBrutas.filter(function (l) { return l.tipo === 0x01; });
+  evs = evs.slice().sort(function (a, b) { return a.tick - b.tick; });
+  const linhas = []; let atual = null;
+  function fechar() { if (atual && atual.silabas.length) linhas.push(atual); atual = null; }
+  evs.forEach(function (ev) {
+    let txt = ev.texto.replace(/\r/g, "");
+    if (/^@/.test(txt.trim())) return; // @T título, @L língua etc. (.kar)
+    // "/" e "\" no início (ou soltos) marcam troca de linha no padrão .kar
+    txt.split(/([\/\\])/).forEach(function (parte) {
+      if (parte === "/" || parte === "\\") { fechar(); return; }
+      parte.split("\n").forEach(function (pedaco, idx) {
+        if (idx > 0) fechar();
+        if (pedaco === "") return;
+        if (!atual) atual = { seg: tickParaSeg(ev.tick), silabas: [] };
+        atual.silabas.push({ seg: tickParaSeg(ev.tick), texto: pedaco });
+      });
+    });
+  });
+  fechar();
+  // linhas muito longas de texto corrido: mantém como estão (quebram na tela)
+  return linhas.filter(function (l) { return l.silabas.some(function (s) { return s.texto.trim() !== ""; }); });
+}
+// PARSER FIM
+
+/* ================= nomes de instrumentos (General MIDI) ================= */
+const INSTRUMENTOS = ["Piano acústico","Piano brilhante","Piano elétrico","Piano honky-tonk","Piano elétrico 1","Piano elétrico 2","Cravo","Clavinet","Celesta","Glockenspiel","Caixa de música","Vibrafone","Marimba","Xilofone","Sinos tubulares","Dulcimer","Órgão Hammond","Órgão percussivo","Órgão rock","Órgão de igreja","Órgão de foles","Acordeão","Gaita","Bandoneão","Violão nylon","Violão aço","Guitarra jazz","Guitarra limpa","Guitarra abafada","Guitarra distorcida","Guitarra solo","Harmônicos de guitarra","Baixo acústico","Baixo elétrico","Baixo palheta","Baixo sem trastes","Baixo slap 1","Baixo slap 2","Baixo sintetizado 1","Baixo sintetizado 2","Violino","Viola","Violoncelo","Contrabaixo","Cordas tremolo","Cordas pizzicato","Harpa","Tímpano","Conjunto de cordas 1","Conjunto de cordas 2","Cordas sintetizadas 1","Cordas sintetizadas 2","Coro Aah","Coro Ooh","Coro sintetizado","Orquestra hit","Trompete","Trombone","Tuba","Trompete abafado","Trompa","Seção de metais","Metais sintetizados 1","Metais sintetizados 2","Sax soprano","Sax alto","Sax tenor","Sax barítono","Oboé","Corne inglês","Fagote","Clarinete","Flautim","Flauta","Flauta doce","Flauta de pã","Flauta soprada","Shakuhachi","Apito","Ocarina","Sintetizador solo 1","Sintetizador solo 2","Sintetizador solo 3","Sintetizador solo 4","Sintetizador solo 5","Sintetizador solo 6","Sintetizador solo 7","Sintetizador solo 8","Fundo sintetizado 1","Fundo sintetizado 2","Fundo sintetizado 3","Fundo sintetizado 4","Fundo sintetizado 5","Fundo sintetizado 6","Fundo sintetizado 7","Fundo sintetizado 8","Efeito sintetizado 1","Efeito sintetizado 2","Efeito sintetizado 3","Efeito sintetizado 4","Efeito sintetizado 5","Efeito sintetizado 6","Efeito sintetizado 7","Efeito sintetizado 8","Sitar","Banjo","Shamisen","Koto","Kalimba","Gaita de foles","Rabeca","Shanai","Sino","Agogô","Tambor de aço","Bloco de madeira","Taiko","Tambor melódico","Tambor sintetizado","Prato reverso","Traste de guitarra","Respiração","Onda do mar","Pássaro","Telefone","Helicóptero","Aplauso","Tiro"];
+function familiaOnda(programa, canal) {
+  if (canal === 9) return "bateria";
+  if (programa < 8) return "triangle";            // pianos
+  if (programa < 16) return "sine";               // percussão melódica
+  if (programa < 24) return "sawtooth";           // órgãos (com filtro)
+  if (programa < 32) return "triangle";           // violões/guitarras
+  if (programa < 40) return "sine";               // baixos
+  if (programa < 56) return "sawtooth";           // cordas/coro
+  if (programa < 80) return "square";             // metais/madeiras (com filtro)
+  return "sawtooth";
+}
+
+/* ================= estado ================= */
+const $ = function (id) { return document.getElementById(id); };
+let ctx = null, ganhoMestre = null, canaisAudio = [], ruidoBuffer = null;
+let musica = null;          // {nome, notas, controles, programas, linhas, duracao, ...}
+let arquivos = [], indiceArquivo = -1;
+let tocando = false, repetindo = false;
+let posBase = 0;            // posição (s, tempo da música) em ctxBase
+let ctxBase = 0;            // ctx.currentTime correspondente
+let velocidade = 1, transposicao = 0;
+let idxNota = 0, idxControle = 0, idxPrograma = 0;
+let temporizador = null;
+const vozes = new Set();
+const mudos = new Set(), solos = new Set();
+let programaCanal = new Array(16).fill(0);
+
+function garantirAudio() {
+  if (ctx) { if (ctx.state === "suspended") ctx.resume(); return; }
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -18; comp.ratio.value = 6;
+  ganhoMestre = ctx.createGain();
+  ganhoMestre.gain.value = Math.pow($("volume").value / 100, 1.6);
+  ganhoMestre.connect(comp); comp.connect(ctx.destination);
+  canaisAudio = [];
+  for (let c = 0; c < 16; c++) {
+    const g = ctx.createGain(); g.gain.value = 0.9;
+    let saida = g;
+    if (ctx.createStereoPanner) { const pan = ctx.createStereoPanner(); g.connect(pan); pan.connect(ganhoMestre); saida = pan; }
+    else g.connect(ganhoMestre);
+    canaisAudio.push({ ganho: g, pan: (saida !== g ? saida : null), volume: 100, expressao: 127 });
+  }
+  ruidoBuffer = ctx.createBuffer(1, ctx.sampleRate * 0.5, ctx.sampleRate);
+  const dados = ruidoBuffer.getChannelData(0);
+  for (let i = 0; i < dados.length; i++) dados[i] = Math.random() * 2 - 1;
+}
+function posicaoAtual() {
+  if (!musica) return 0;
+  if (!tocando) return Math.min(posBase, musica.duracao);
+  return Math.min(posBase + (ctx.currentTime - ctxBase) * velocidade, musica.duracao);
+}
+function canalAudivel(c) {
+  if (mudos.has(c)) return false;
+  if (solos.size && !solos.has(c)) return false;
+  return true;
+}
+
+/* ================= síntese ================= */
+function tocarNota(nota, quandoCtx, durSeg) {
+  const canal = nota.canal;
+  if (!canalAudivel(canal)) return;
+  const destino = canaisAudio[canal].ganho;
+  const vel = Math.max(0.05, nota.vel / 127);
+  if (canal === 9) { tocarBateria(nota.nota, quandoCtx, vel, destino); return; }
+  const midi = Math.min(127, Math.max(0, nota.nota + transposicao));
+  const freq = 440 * Math.pow(2, (midi - 69) / 12);
+  const programa = programaCanal[canal];
+  const osc = ctx.createOscillator();
+  osc.type = familiaOnda(programa, canal);
+  osc.frequency.value = freq;
+  const filtro = ctx.createBiquadFilter();
+  filtro.type = "lowpass";
+  filtro.frequency.value = Math.min(9000, 700 + freq * 4 + vel * 2500);
+  const g = ctx.createGain();
+  const pico = 0.22 * vel;
+  const ataque = (programa >= 40 && programa < 56) ? 0.06 : 0.008; // cordas/coro entram devagar
+  const fim = quandoCtx + Math.max(durSeg, 0.08);
+  g.gain.setValueAtTime(0, quandoCtx);
+  g.gain.linearRampToValueAtTime(pico, quandoCtx + ataque);
+  if (fim - quandoCtx > 0.4) {
+    g.gain.exponentialRampToValueAtTime(Math.max(pico * 0.55, 0.001), quandoCtx + ataque + 0.25);
+    g.gain.setValueAtTime(Math.max(pico * 0.55, 0.001), fim - 0.06);
+  }
+  g.gain.linearRampToValueAtTime(0, fim + 0.05);
+  osc.connect(filtro); filtro.connect(g); g.connect(destino);
+  osc.start(quandoCtx); osc.stop(fim + 0.1);
+  registrarVoz(osc, g, canal, nota.nota, quandoCtx, fim);
+}
+function tocarBateria(nota, quando, vel, destino) {
+  const g = ctx.createGain(); g.connect(destino);
+  let fonte, dur = 0.15;
+  if (nota === 35 || nota === 36) { // bumbo
+    fonte = ctx.createOscillator(); fonte.type = "sine";
+    fonte.frequency.setValueAtTime(140, quando);
+    fonte.frequency.exponentialRampToValueAtTime(45, quando + 0.12);
+    dur = 0.18;
+  } else {
+    fonte = ctx.createBufferSource(); fonte.buffer = ruidoBuffer;
+    const filtro = ctx.createBiquadFilter();
+    if (nota === 38 || nota === 40) { filtro.type = "bandpass"; filtro.frequency.value = 1800; dur = 0.16; }       // caixa
+    else if (nota === 42 || nota === 44) { filtro.type = "highpass"; filtro.frequency.value = 7000; dur = 0.05; }  // chimbal fechado
+    else if (nota === 46) { filtro.type = "highpass"; filtro.frequency.value = 7000; dur = 0.35; }                 // chimbal aberto
+    else if (nota >= 41 && nota <= 50) { filtro.type = "lowpass"; filtro.frequency.value = 400 + (nota - 41) * 90; dur = 0.22; } // tons
+    else if (nota >= 49 && nota <= 59) { filtro.type = "highpass"; filtro.frequency.value = 5000; dur = 0.5; }     // pratos
+    else { filtro.type = "bandpass"; filtro.frequency.value = 2500; dur = 0.12; }
+    fonte.connect(filtro); filtro.connect(g);
+  }
+  if (fonte.type === "sine") fonte.connect(g);
+  g.gain.setValueAtTime(0.5 * vel, quando);
+  g.gain.exponentialRampToValueAtTime(0.001, quando + dur);
+  fonte.start(quando); fonte.stop(quando + dur + 0.05);
+  registrarVoz(fonte, g, 9, nota, quando, quando + dur);
+}
+function registrarVoz(fonte, ganho, canal, nota, ini, fim) {
+  const voz = { fonte: fonte, ganho: ganho, canal: canal, nota: nota, ini: ini, fim: fim };
+  vozes.add(voz);
+  fonte.onended = function () { vozes.delete(voz); };
+}
+function calarVozes(filtroCanal) {
+  if (!ctx) return;
+  vozes.forEach(function (v) {
+    if (filtroCanal !== undefined && !filtroCanal(v.canal)) return;
+    try {
+      v.ganho.gain.cancelScheduledValues(ctx.currentTime);
+      v.ganho.gain.setTargetAtTime(0, ctx.currentTime, 0.015);
+      v.fonte.stop(ctx.currentTime + 0.08);
+    } catch (e) { /* já parou */ }
+  });
+}
+
+/* ================= agendador ================= */
+function aplicarEstadoAte(pos) {
+  // programa/volume/pan vigentes na posição (para começar do meio certo)
+  programaCanal = new Array(16).fill(0);
+  if (ctx) canaisAudio.forEach(function (c) { c.volume = 100; c.expressao = 127; c.ganho.gain.value = 0.9; if (c.pan) c.pan.pan.value = 0; });
+  idxPrograma = 0; idxControle = 0;
+  while (idxPrograma < musica.programas.length && musica.programas[idxPrograma].seg <= pos) {
+    programaCanal[musica.programas[idxPrograma].canal] = musica.programas[idxPrograma].programa; idxPrograma++;
+  }
+  while (idxControle < musica.controles.length && musica.controles[idxControle].seg <= pos) {
+    aplicarControle(musica.controles[idxControle]); idxControle++;
+  }
+  idxNota = 0;
+  while (idxNota < musica.notas.length && musica.notas[idxNota].ini < pos) idxNota++;
+}
+function aplicarControle(c) {
+  if (!ctx) return;
+  const ca = canaisAudio[c.canal];
+  if (c.controle === 7) ca.volume = c.valor;
+  else if (c.controle === 11) ca.expressao = c.valor;
+  else if (c.controle === 10 && ca.pan) ca.pan.pan.value = (c.valor - 64) / 64;
+  ca.ganho.gain.setTargetAtTime(0.9 * Math.pow((ca.volume / 127) * (ca.expressao / 127), 1.2), ctx.currentTime, 0.03);
+}
+function agendar() {
+  if (!tocando || !musica) return;
+  const horizonte = posicaoAtual() + 0.3 * velocidade;
+  while (idxPrograma < musica.programas.length && musica.programas[idxPrograma].seg <= horizonte) {
+    programaCanal[musica.programas[idxPrograma].canal] = musica.programas[idxPrograma].programa; idxPrograma++;
+  }
+  while (idxControle < musica.controles.length && musica.controles[idxControle].seg <= horizonte) {
+    aplicarControle(musica.controles[idxControle]); idxControle++;
+  }
+  while (idxNota < musica.notas.length && musica.notas[idxNota].ini <= horizonte) {
+    const n = musica.notas[idxNota++];
+    const quando = ctxBase + (n.ini - posBase) / velocidade;
+    if (quando >= ctx.currentTime - 0.05) {
+      tocarNota(n, Math.max(quando, ctx.currentTime), (n.fim - n.ini) / velocidade);
+    }
+  }
+  if (posicaoAtual() >= musica.duracao - 0.02 && idxNota >= musica.notas.length) {
+    if (repetindo) { irPara(0); }
+    else if (indiceArquivo >= 0 && indiceArquivo + 1 < arquivos.length) { carregarArquivo(indiceArquivo + 1, true); }
+    else { pausar(); posBase = 0; atualizarTela(true); mensagem("Fim da música."); }
+  }
+}
+function tocar() {
+  if (!musica) return;
+  garantirAudio();
+  if (posBase >= musica.duracao - 0.05) posBase = 0;
+  aplicarEstadoAte(posBase);
+  ctxBase = ctx.currentTime + 0.06;
+  tocando = true;
+  agendar();
+  clearInterval(temporizador);
+  temporizador = setInterval(agendar, 60);
+  atualizarBotaoTocar();
+}
+function pausar() {
+  if (tocando) posBase = posicaoAtual();
+  tocando = false;
+  clearInterval(temporizador);
+  calarVozes();
+  atualizarBotaoTocar();
+}
+function parar() { pausar(); posBase = 0; atualizarTela(true); }
+function irPara(pos) {
+  const estavaTocando = tocando;
+  calarVozes();
+  posBase = Math.min(Math.max(0, pos), musica ? musica.duracao : 0);
+  if (estavaTocando && musica) {
+    aplicarEstadoAte(posBase);
+    ctxBase = ctx.currentTime + 0.06;
+    agendar();
+  }
+  atualizarTela(true);
+}
+function mudarVelocidade(nova) {
+  velocidade = nova;
+  $("andamentoValor").textContent = Math.round(nova * 100) + "%";
+  $("andamento").value = Math.round(nova * 100);
+  if (tocando) { posBase = posicaoAtual(); calarVozes(); aplicarEstadoAte(posBase); ctxBase = ctx.currentTime + 0.05; agendar(); }
+}
+
+/* ================= tela ================= */
+function formatarTempo(s) {
+  s = Math.max(0, Math.floor(s));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+function mensagem(txt) { $("mensagem").textContent = txt || ""; }
+function atualizarBotaoTocar() {
+  $("btnTocar").textContent = tocando ? "⏸ Pausar" : "▶ Tocar";
+}
+let linhaMostrada = -2;
+function atualizarLetra(pos) {
+  const atual = $("letraAtual"), proxima = $("letraProxima");
+  if (!musica || !musica.linhas.length) {
+    if (linhaMostrada !== -1) {
+      linhaMostrada = -1;
+      atual.className = "aviso";
+      atual.textContent = musica ? "Este arquivo não tem letra de karaokê — só a música." : "A letra aparece aqui, acompanhando a música.";
+      proxima.textContent = "";
+    }
+    return;
+  }
+  let i = -1;
+  for (let k = 0; k < musica.linhas.length; k++) { if (musica.linhas[k].seg <= pos + 0.05) i = k; else break; }
+  if (i !== linhaMostrada) {
+    linhaMostrada = i;
+    atual.className = "";
+    atual.innerHTML = "";
+    if (i < 0) {
+      atual.textContent = "♪ ♪ ♪";
+    } else {
+      musica.linhas[i].silabas.forEach(function (s) {
+        const span = document.createElement("span");
+        span.textContent = s.texto;
+        span.dataset.seg = s.seg;
+        atual.appendChild(span);
+      });
+    }
+    const prox = musica.linhas[i + 1];
+    proxima.textContent = prox ? prox.silabas.map(function (s) { return s.texto; }).join("") : "";
+  }
+  if (i >= 0) {
+    Array.prototype.forEach.call(atual.children, function (span) {
+      span.classList.toggle("cantada", parseFloat(span.dataset.seg) <= pos + 0.05);
+    });
+  }
+}
+function desenharPiano() {
+  const cv = $("piano"), g = cv.getContext("2d");
+  const largura = cv.clientWidth || 600;
+  if (cv.width !== largura * 2) { cv.width = largura * 2; cv.height = 148; }
+  const W = cv.width, H = cv.height;
+  g.fillStyle = "#0a0f1a"; g.fillRect(0, 0, W, H);
+  const ativas = new Set();
+  if (ctx) vozes.forEach(function (v) {
+    if (v.canal !== 9 && v.ini <= ctx.currentTime && ctx.currentTime <= v.fim) {
+      ativas.add(Math.min(127, Math.max(0, v.nota + transposicao)));
+    }
+  });
+  const brancas = [];
+  for (let m = 21; m <= 108; m++) if ([0,2,4,5,7,9,11].indexOf(m % 12) >= 0) brancas.push(m);
+  const lw = W / brancas.length;
+  brancas.forEach(function (m, i) {
+    g.fillStyle = ativas.has(m) ? "#ffb020" : "#eef1f7";
+    g.fillRect(i * lw + 1, 0, lw - 2, H);
+  });
+  let bi = -1;
+  for (let m = 21; m <= 108; m++) {
+    if ([0,2,4,5,7,9,11].indexOf(m % 12) >= 0) { bi++; continue; }
+    g.fillStyle = ativas.has(m) ? "#ff7a1a" : "#141a29";
+    g.fillRect((bi + 1) * lw - lw * 0.32, 0, lw * 0.64, H * 0.62);
+  }
+  // pontos dos canais tocando agora
+  if (ctx && musica) {
+    const tocandoCanal = new Set();
+    vozes.forEach(function (v) { if (v.ini <= ctx.currentTime && ctx.currentTime <= v.fim) tocandoCanal.add(v.canal); });
+    document.querySelectorAll(".canal").forEach(function (el) {
+      const ponto = el.querySelector(".ponto");
+      if (ponto) ponto.classList.toggle("ativo", tocandoCanal.has(parseInt(el.dataset.canal, 10)));
+    });
+  }
+}
+function atualizarTela(forcar) {
+  if (!musica) { desenharPiano(); return; }
+  const pos = posicaoAtual();
+  $("tempoAtual").textContent = formatarTempo(pos);
+  if (document.activeElement !== $("barra") || forcar) {
+    $("barra").value = musica.duracao ? Math.round(pos / musica.duracao * 1000) : 0;
+  }
+  atualizarLetra(pos);
+  desenharPiano();
+}
+function lacoTela() { atualizarTela(false); requestAnimationFrame(lacoTela); }
+
+function montarCanais() {
+  const caixa = $("canais");
+  caixa.innerHTML = "";
+  mudos.clear(); solos.clear();
+  if (!musica) { caixa.innerHTML = '<p class="aviso">Os canais aparecem depois de abrir uma música.</p>'; return; }
+  const porCanal = new Map();
+  musica.notas.forEach(function (n) { porCanal.set(n.canal, (porCanal.get(n.canal) || 0) + 1); });
+  const progInicial = new Array(16).fill(0);
+  musica.programas.forEach(function (p) { if (p.seg < 1) progInicial[p.canal] = p.programa; });
+  Array.from(porCanal.keys()).sort(function (a, b) { return a - b; }).forEach(function (canal) {
+    const linha = document.createElement("div");
+    linha.className = "canal"; linha.dataset.canal = canal;
+    const nome = canal === 9 ? "Bateria" : (INSTRUMENTOS[progInicial[canal]] || "Instrumento " + (progInicial[canal] + 1));
+    linha.innerHTML = '<span class="ponto"></span><span class="num">Canal ' + (canal + 1) + '</span>' +
+      '<span class="inst"></span>';
+    linha.querySelector(".inst").textContent = nome + " · " + porCanal.get(canal) + " notas";
+    const btnMudo = document.createElement("button");
+    btnMudo.type = "button"; btnMudo.textContent = "Mudo";
+    btnMudo.onclick = function () {
+      if (mudos.has(canal)) { mudos.delete(canal); btnMudo.classList.remove("mudo-ligado"); }
+      else { mudos.add(canal); btnMudo.classList.add("mudo-ligado"); calarVozes(function (c) { return c === canal; }); }
+    };
+    const btnSolo = document.createElement("button");
+    btnSolo.type = "button"; btnSolo.textContent = "Solo";
+    btnSolo.onclick = function () {
+      if (solos.has(canal)) { solos.delete(canal); btnSolo.classList.remove("ligado"); }
+      else { solos.add(canal); btnSolo.classList.add("ligado"); calarVozes(function (c) { return !canalAudivel(c); }); }
+    };
+    linha.appendChild(btnMudo); linha.appendChild(btnSolo);
+    caixa.appendChild(linha);
+  });
+  if (!porCanal.size) caixa.innerHTML = '<p class="aviso">Este arquivo não tem notas.</p>';
+}
+
+function definirMusica(nova, nome) {
+  pausar();
+  musica = nova;
+  posBase = 0; linhaMostrada = -2;
+  $("nomeMusica").textContent = nome;
+  const canaisUsados = new Set(musica.notas.map(function (n) { return n.canal; })).size;
+  const bpm = musica.trechosTempo && musica.trechosTempo.length ? Math.round(musica.trechosTempo[0].bpm) : null;
+  $("infoMusica").textContent =
+    formatarTempo(musica.duracao) + " · " + musica.notas.length + " notas · " +
+    canaisUsados + (canaisUsados === 1 ? " canal" : " canais") +
+    (bpm ? " · andamento inicial " + bpm + " bpm" : "") +
+    (musica.linhas.length ? " · com letra de karaokê ✓" : " · sem letra");
+  $("tempoTotal").textContent = formatarTempo(musica.duracao);
+  ["barra","btnTocar","btnParar","btnVoltar10","btnAvancar10"].forEach(function (id) { $(id).disabled = false; });
+  montarCanais();
+  atualizarTela(true);
+}
+async function carregarArquivo(i, tocarDepois) {
+  indiceArquivo = i;
+  document.querySelectorAll("#listaArquivos button").forEach(function (b, k) {
+    b.classList.toggle("atual", k === i);
+  });
+  const arquivo = arquivos[i];
+  try {
+    const buffer = await arquivo.arrayBuffer();
+    const dados = analisarMidi(buffer);
+    dados.linhas = montarLinhasLetra(dados.letrasBrutas, dados.tickParaSeg);
+    definirMusica(dados, arquivo.name.replace(/\.(mid|midi|kar)$/i, ""));
+    mensagem("");
+    if (tocarDepois) tocar();
+  } catch (e) {
+    mensagem("Não consegui abrir “" + arquivo.name + "”: " + e.message);
+  }
+}
+function receberArquivos(lista) {
+  const novos = Array.from(lista).filter(function (f) { return /\.(mid|midi|kar)$/i.test(f.name); });
+  if (!novos.length) { mensagem("Escolha um arquivo .mid ou .kar."); return; }
+  arquivos = novos;
+  const ul = $("listaArquivos"); ul.innerHTML = "";
+  arquivos.forEach(function (f, i) {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = (i + 1) + ". " + f.name;
+    b.onclick = function () { carregarArquivo(i, true); };
+    li.appendChild(b); ul.appendChild(li);
+  });
+  carregarArquivo(0, true);
+}
+
+/* exemplo embutido: melodia conhecida, com letra, para testar sem arquivo */
+function musicaExemplo() {
+  // "Brilha, brilha, estrelinha" — melodia de domínio público
+  const seq = [60,60,67,67,69,69,67,-1, 65,65,64,64,62,62,60,-1, 67,67,65,65,64,64,62,-1, 67,67,65,65,64,64,62,-1, 60,60,67,67,69,69,67,-1, 65,65,64,64,62,62,60,-1];
+  const letra = ["Bri-","lha, ","bri-","lha, ","es-","tre-","li-","nha,","quero ","ver ","vo-","cê ","bri-","lhar ","lá ","no céu.","Bri-","lha, ","bri-","lha, ","es-","tre-","li-","nha,","quero ","ver ","vo-","cê ","bri-","lhar.","Bri-","lha, ","bri-","lha, ","es-","tre-","li-","nha,","quero ","ver ","vo-","cê ","bri-","lhar."];
+  const batida = 0.5, notas = [], linhas = [];
+  let li = 0;
+  for (let frase = 0; frase < 6; frase++) {
+    const silabas = [];
+    for (let i = 0; i < 8; i++) {
+      const idx = frase * 8 + i, nota = seq[idx], ini = idx * batida;
+      if (nota > 0) {
+        notas.push({ canal: 0, nota: nota, vel: 95, ini: ini, fim: ini + batida * 0.92, trilha: 0 });
+        if (li < letra.length) silabas.push({ seg: ini, texto: letra[li++] });
+      }
+      // acompanhamento simples: baixo no início de cada compasso de 4
+      if (i % 4 === 0) notas.push({ canal: 1, nota: [48,53,48,53,48,53][frase], vel: 70, ini: ini, fim: ini + batida * 3.8, trilha: 1 });
+    }
+    if (silabas.length) linhas.push({ seg: silabas[0].seg, silabas: silabas });
+  }
+  notas.sort(function (a, b) { return a.ini - b.ini; });
+  return { notas: notas, controles: [], programas: [{ seg: 0, canal: 0, programa: 0 }, { seg: 0, canal: 1, programa: 32 }],
+           linhas: linhas, duracao: seq.length * batida + 0.4, trechosTempo: [{ bpm: 120 }], letrasBrutas: [] };
+}
+
+/* ================= eventos ================= */
+$("zona").addEventListener("click", function () { $("arquivo").click(); });
+$("zona").addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("arquivo").click(); } });
+$("arquivo").addEventListener("change", function (e) { receberArquivos(e.target.files); e.target.value = ""; });
+["dragenter","dragover"].forEach(function (ev) {
+  document.addEventListener(ev, function (e) { e.preventDefault(); $("zona").classList.add("arrastando"); });
+});
+["dragleave","drop"].forEach(function (ev) {
+  document.addEventListener(ev, function (e) { e.preventDefault(); $("zona").classList.remove("arrastando"); });
+});
+document.addEventListener("drop", function (e) { if (e.dataTransfer.files.length) receberArquivos(e.dataTransfer.files); });
+$("btnExemplo").addEventListener("click", function () {
+  arquivos = []; indiceArquivo = -1; $("listaArquivos").innerHTML = "";
+  definirMusica(musicaExemplo(), "Brilha, brilha, estrelinha (exemplo)");
+  mensagem("");
+  tocar();
+});
+$("btnTocar").addEventListener("click", function () { tocando ? pausar() : tocar(); });
+$("btnParar").addEventListener("click", parar);
+$("btnVoltar10").addEventListener("click", function () { irPara(posicaoAtual() - 10); });
+$("btnAvancar10").addEventListener("click", function () { irPara(posicaoAtual() + 10); });
+$("btnRepetir").addEventListener("click", function () {
+  repetindo = !repetindo;
+  this.classList.toggle("ligado", repetindo);
+  this.setAttribute("aria-pressed", repetindo);
+});
+$("barra").addEventListener("input", function () {
+  if (musica) $("tempoAtual").textContent = formatarTempo(this.value / 1000 * musica.duracao);
+});
+$("barra").addEventListener("change", function () {
+  if (musica) irPara(this.value / 1000 * musica.duracao);
+});
+$("andamento").addEventListener("input", function () { mudarVelocidade(this.value / 100); });
+$("andMenos").addEventListener("click", function () { mudarVelocidade(Math.max(0.4, velocidade - 0.05)); });
+$("andMais").addEventListener("click", function () { mudarVelocidade(Math.min(1.6, velocidade + 0.05)); });
+$("andNormal").addEventListener("click", function () { mudarVelocidade(1); });
+function mostrarTransposicao() {
+  $("transporValor").textContent = (transposicao > 0 ? "+" : "") + transposicao +
+    (transposicao === 0 ? " (tom original)" : Math.abs(transposicao) === 1 ? " meio-tom" : " meios-tons");
+}
+$("trMenos").addEventListener("click", function () { transposicao = Math.max(-12, transposicao - 1); mostrarTransposicao(); });
+$("trMais").addEventListener("click", function () { transposicao = Math.min(12, transposicao + 1); mostrarTransposicao(); });
+$("trNormal").addEventListener("click", function () { transposicao = 0; mostrarTransposicao(); });
+$("volume").addEventListener("input", function () {
+  $("volumeValor").textContent = this.value + "%";
+  if (ganhoMestre) ganhoMestre.gain.setTargetAtTime(Math.pow(this.value / 100, 1.6), ctx.currentTime, 0.03);
+});
+document.addEventListener("keydown", function (e) {
+  if (e.code === "Space" && musica && !/INPUT|BUTTON|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+    e.preventDefault();
+    tocando ? pausar() : tocar();
+  }
+});
+mostrarTransposicao();
+atualizarTela(true);
+requestAnimationFrame(lacoTela);
+</script>
+</body>
+</html>

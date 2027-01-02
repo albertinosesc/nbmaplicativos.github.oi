@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Treino e Percepção — NBM</title>
+<style>
+  :root{
+    --fundo:#f4f1ea; --cartao:#ffffff; --texto:#26221c; --suave:#6f675a;
+    --destaque:#7c4dbd; --destaque2:#f2a007; --borda:#e3dccd;
+    --certo:#1e8e4f; --errado:#c93b3b; --sombra:0 4px 18px rgba(60,45,20,.10);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  body{margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+       background:var(--fundo); color:var(--texto); line-height:1.45}
+  .pagina{max-width:980px; margin:0 auto; padding:14px 14px 40px}
+  a{color:var(--destaque)}
+  .voltar{display:inline-block; text-decoration:none; font-weight:600; padding:6px 2px}
+  header{text-align:center; margin:6px 0 14px}
+  h1{font-size:clamp(1.5rem,4.5vw,2.2rem); margin:2px 0 4px}
+  header p{margin:0; color:var(--suave)}
+  .abas{display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin:16px 0}
+  .aba{flex:1 1 160px; max-width:300px; border:2px solid var(--borda); background:var(--cartao);
+       border-radius:14px; padding:12px 8px; font-size:1.05rem; font-weight:700; cursor:pointer; color:var(--texto)}
+  .aba.ativa{background:var(--destaque); border-color:var(--destaque); color:#fff}
+  .painel{display:none; background:var(--cartao); border:1px solid var(--borda);
+          border-radius:18px; box-shadow:var(--sombra); padding:18px}
+  .painel.ativo{display:block}
+  .painel h2{margin:0 0 4px; font-size:1.3rem}
+  .painel .dica{color:var(--suave); margin:0 0 14px}
+  .controles{display:flex; gap:14px; flex-wrap:wrap; align-items:center; margin-bottom:12px}
+  .controles label{font-weight:600; display:flex; gap:6px; align-items:center; cursor:pointer}
+  .controles input[type=checkbox]{width:20px; height:20px; accent-color:var(--destaque)}
+  .nota-grande{text-align:center; font-size:1.6rem; font-weight:800; min-height:2.2rem; color:var(--destaque)}
+  .nota-grande small{display:block; font-size:.85rem; font-weight:600; color:var(--suave)}
+
+  /* ---------- Piano ---------- */
+  .piano{position:relative; display:flex; height:270px; user-select:none; touch-action:none;
+         background:#2b2620; padding:10px 8px 8px; border-radius:12px}
+  .tecla-branca{flex:1; background:linear-gradient(#fff,#f3efe6); border:1px solid #cfc8b8;
+       border-radius:0 0 6px 6px; position:relative; cursor:pointer; padding:0}
+  .tecla-branca.pressionada{background:linear-gradient(#ffe9b8,#ffd97a)}
+  .tecla-preta{position:absolute; top:10px; width:3.9%; height:58%; z-index:2;
+       background:linear-gradient(#4a443c,#171410); border:1px solid #000; border-radius:0 0 5px 5px;
+       cursor:pointer; padding:0; transform:translateX(-50%)}
+  .tecla-preta.pressionada{background:linear-gradient(#8a6fd6,#5b3ea8)}
+  .rotulo{position:absolute; bottom:6px; left:0; right:0; text-align:center;
+          font-size:.72rem; font-weight:700; color:#7a7263; pointer-events:none; line-height:1.25}
+  .rotulo .pc{display:block; font-weight:600; font-size:.65rem; color:#b0a892}
+  .tecla-preta .rotulo{color:#cfc6ff; bottom:5px; font-size:.6rem}
+  .sem-nomes .rotulo{display:none}
+  @media (max-width:560px){ .piano{height:210px} .rotulo{font-size:.58rem} .rotulo .pc{display:none} }
+
+  /* ---------- Xilofone ---------- */
+  .xilofone{display:flex; gap:8px; align-items:flex-start; user-select:none; touch-action:none;
+            padding:10px 4px 4px}
+  .lamina{flex:1; border:none; border-radius:12px; cursor:pointer; color:#fff; position:relative;
+          font-weight:800; font-size:clamp(.8rem,2.6vw,1.05rem); box-shadow:0 5px 0 rgba(0,0,0,.22);
+          display:flex; flex-direction:column; align-items:center; justify-content:flex-end;
+          padding:10px 2px 14px; transition:transform .06s, filter .06s}
+  .lamina::before,.lamina::after{content:""; position:absolute; left:50%; transform:translateX(-50%);
+          width:12px; height:12px; border-radius:50%; background:rgba(255,255,255,.85);
+          box-shadow:inset 0 0 0 3px rgba(0,0,0,.18)}
+  .lamina::before{top:12px} .lamina::after{bottom:44px}
+  .lamina.pressionada{transform:translateY(4px); filter:brightness(1.25); box-shadow:0 1px 0 rgba(0,0,0,.22)}
+  .lamina small{font-weight:600; font-size:.7em; opacity:.9}
+
+  /* ---------- Percepção ---------- */
+  .modos{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px}
+  .modo{border:2px solid var(--borda); background:#fff; border-radius:999px; padding:9px 14px;
+        font-weight:700; cursor:pointer; font-size:.98rem; color:var(--texto)}
+  .modo.ativo{background:var(--destaque2); border-color:var(--destaque2); color:#3a2a00}
+  .placar{display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:14px}
+  .placar .item{background:#faf7ef; border:1px solid var(--borda); border-radius:12px;
+                padding:8px 14px; font-weight:700}
+  .placar .item span{font-size:1.15rem}
+  .placar .ok span{color:var(--certo)} .placar .erro span{color:var(--errado)}
+  .botao{border:none; border-radius:12px; padding:12px 20px; font-size:1.02rem; font-weight:700;
+         cursor:pointer; background:var(--destaque); color:#fff}
+  .botao.secundario{background:#efe9db; color:var(--texto)}
+  .botao:active{transform:translateY(1px)}
+  .pergunta{text-align:center; font-size:1.25rem; font-weight:700; margin:8px 0 14px; min-height:1.8rem}
+  .palco{text-align:center; margin-bottom:14px}
+  .opcoes{display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; max-width:640px; margin:0 auto}
+  .opcao{border:2px solid var(--borda); background:#fff; border-radius:14px; padding:16px 8px;
+         font-size:1.1rem; font-weight:700; cursor:pointer; color:var(--texto)}
+  .opcao:hover{border-color:var(--destaque)}
+  .opcao.certa{background:#e2f5e9; border-color:var(--certo); color:var(--certo)}
+  .opcao.errada{background:#fbe7e7; border-color:var(--errado); color:var(--errado)}
+  .opcao:disabled{cursor:default; opacity:.92}
+  .retorno{text-align:center; font-size:1.15rem; font-weight:700; min-height:1.9rem; margin-top:14px}
+  .retorno.bom{color:var(--certo)} .retorno.ruim{color:var(--errado)}
+  .mini-piano{display:flex; max-width:560px; margin:0 auto; height:150px; position:relative; user-select:none}
+  .mini-piano .tecla-branca{height:100%}
+  .mini-piano .tecla-preta{top:0; width:7.5%}
+  .mini-piano .tecla-branca.certa{background:#bfe8cd}
+  .mini-piano .tecla-branca.errada{background:#f6c9c9}
+  .mini-piano .tecla-preta.certa{background:#2e9e5b}
+  .mini-piano .tecla-preta.errada{background:#c93b3b}
+  .pentagrama{background:#fffdf6; border:1px solid var(--borda); border-radius:12px; display:inline-block; padding:6px 10px}
+  .cartao-link{display:block; margin-top:18px; background:#f3edff; border:1px solid #d9ccf5;
+       border-radius:14px; padding:14px 16px; text-decoration:none; color:var(--texto); font-weight:600}
+  .cartao-link strong{color:var(--destaque)}
+  footer{text-align:center; color:var(--suave); margin-top:22px; font-size:.92rem}
+</style>
+</head>
+<body>
+<div class="pagina">
+  <a class="voltar" href="https://albertinosesc.github.io/">← Voltar para a página inicial</a>
+  <header>
+    <h1>🎵 Treino e Percepção — NBM</h1>
+    <p>Teclado, xilofone e exercícios de ouvido e leitura — tudo num lugar só.</p>
+  </header>
+
+  <nav class="abas" role="tablist">
+    <button class="aba ativa" data-aba="teclado" role="tab">🎹 Teclado</button>
+    <button class="aba" data-aba="xilofone" role="tab">🎶 Xilofone</button>
+    <button class="aba" data-aba="percepcao" role="tab">🧮 Calculador / Percepção</button>
+  </nav>
+
+  <!-- ================= TECLADO ================= -->
+  <section class="painel ativo" id="painel-teclado">
+    <h2>🎹 Teclado Musical</h2>
+    <p class="dica">Piano de 2 oitavas (Dó a Dó). Toque com o dedo, o mouse ou as teclas do computador:
+       fileira de baixo (Z S X D C…) é a primeira oitava e a de cima (Q 2 W 3 E…) é a segunda.</p>
+    <div class="controles">
+      <label><input type="checkbox" id="mostrar-nomes" checked> Mostrar nome das notas</label>
+      <label>Volume <input type="range" id="volume" min="0" max="100" value="80"></label>
+    </div>
+    <div class="nota-grande" id="nota-teclado">Toque uma tecla<small>a nota aparece aqui</small></div>
+    <div class="piano" id="piano"></div>
+  </section>
+
+  <!-- ================= XILOFONE ================= -->
+  <section class="painel" id="painel-xilofone">
+    <h2>🎶 Xilofone</h2>
+    <p class="dica">Lâminas coloridas de Dó a Dó, para as crianças. Toque numa cor e ouça a nota!</p>
+    <div class="nota-grande" id="nota-xilofone">Toque uma lâmina<small>a nota aparece aqui</small></div>
+    <div class="xilofone" id="xilofone"></div>
+  </section>
+
+  <!-- ================= PERCEPÇÃO ================= -->
+  <section class="painel" id="painel-percepcao">
+    <h2>🧮 Calculador / Percepção</h2>
+    <p class="dica">Exercícios rápidos de ouvido e leitura. Escolha o tipo e responda — o placar conta sozinho.</p>
+
+    <div class="modos" id="modos">
+      <button class="modo ativo" data-modo="ouvir">👂 Ouvir a nota</button>
+      <button class="modo" data-modo="intervalo">↔️ Intervalo</button>
+      <button class="modo" data-modo="leitura">🎼 Ler no pentagrama</button>
+      <button class="modo" data-modo="tecla">🎹 Nome → tecla</button>
+    </div>
+
+    <div class="placar">
+      <div class="item ok">✅ Acertos: <span id="placar-acertos">0</span></div>
+      <div class="item erro">❌ Erros: <span id="placar-erros">0</span></div>
+      <div class="item">🎯 Aproveitamento: <span id="placar-pct">—</span></div>
+      <button class="botao secundario" id="zerar-placar">Zerar placar</button>
+    </div>
+
+    <div class="pergunta" id="pergunta"></div>
+    <div class="palco" id="palco"></div>
+    <div class="opcoes" id="opcoes"></div>
+    <div class="retorno" id="retorno"></div>
+    <div style="text-align:center; margin-top:6px">
+      <button class="botao" id="proxima" style="display:none">Próxima pergunta →</button>
+    </div>
+
+    <a class="cartao-link" href="https://albertinosesc.github.io/biblioteca-abc/treino.html">
+      📚 Quer treinar com as músicas da biblioteca? Abra o <strong>Treino da Biblioteca ABC</strong> →
+    </a>
+  </section>
+
+  <footer>Treino e Percepção — NBM · funciona no celular, tablet e computador, sem instalar nada.</footer>
+</div>
+
+<script>
+"use strict";
+/* ================= Som (WebAudio nativo) ================= */
+var NOMES = ["Dó","Dó#","Ré","Ré#","Mi","Fá","Fá#","Sol","Sol#","Lá","Lá#","Si"];
+var ctxAudio = null, ganhoGeral = null;
+function audio(){
+  if(!ctxAudio){
+    var AC = window.AudioContext || window.webkitAudioContext;
+    ctxAudio = new AC();
+    ganhoGeral = ctxAudio.createGain();
+    ganhoGeral.gain.value = 0.8;
+    ganhoGeral.connect(ctxAudio.destination);
+  }
+  if(ctxAudio.state === "suspended") ctxAudio.resume();
+  return ctxAudio;
+}
+function freq(midi){ return 440 * Math.pow(2, (midi - 69) / 12); }
+function nomeNota(midi){ return NOMES[midi % 12] + (Math.floor(midi / 12) - 1); }
+
+function tocarPiano(midi, quando){
+  var ctx = audio(), t = quando || ctx.currentTime, f = freq(midi);
+  var g = ctx.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(0.55, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
+  g.connect(ganhoGeral);
+  [[1,"triangle",1],[2,"sine",0.45],[3,"sine",0.18],[4,"sine",0.07]].forEach(function(p){
+    var o = ctx.createOscillator(), og = ctx.createGain();
+    o.type = p[1]; o.frequency.value = f * p[0]; og.gain.value = p[2];
+    o.connect(og); og.connect(g); o.start(t); o.stop(t + 2.5);
+  });
+}
+function tocarXilofone(midi, quando){
+  var ctx = audio(), t = quando || ctx.currentTime, f = freq(midi);
+  var g = ctx.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(0.5, t + 0.004);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+  g.connect(ganhoGeral);
+  [[1,1],[4,0.35],[9.8,0.1]].forEach(function(p){
+    var o = ctx.createOscillator(), og = ctx.createGain();
+    o.type = "sine"; o.frequency.value = f * p[0]; og.gain.value = p[1];
+    o.connect(og); og.connect(g); o.start(t); o.stop(t + 1.2);
+  });
+}
+
+/* ================= Abas ================= */
+var abaAtual = "teclado";
+document.querySelectorAll(".aba").forEach(function(botao){
+  botao.addEventListener("click", function(){
+    abaAtual = botao.dataset.aba;
+    document.querySelectorAll(".aba").forEach(function(b){ b.classList.toggle("ativa", b === botao); });
+    document.querySelectorAll(".painel").forEach(function(p){
+      p.classList.toggle("ativo", p.id === "painel-" + abaAtual);
+    });
+    if(abaAtual === "percepcao" && !perguntaAtual) novaPergunta();
+  });
+});
+
+/* ================= Piano (2 oitavas: Dó4 a Dó6) ================= */
+var TECLAS_PC = {60:"z",61:"s",62:"x",63:"d",64:"c",65:"v",66:"g",67:"b",68:"h",69:"n",70:"j",71:"m",
+                 72:"q",73:"2",74:"w",75:"3",76:"e",77:"r",78:"5",79:"t",80:"6",81:"y",82:"7",83:"u",84:"i"};
+var pianoEl = document.getElementById("piano");
+var botoesPiano = {};
+(function montarPiano(){
+  var brancas = [];
+  for(var m = 60; m <= 84; m++) if([0,2,4,5,7,9,11].indexOf(m % 12) >= 0) brancas.push(m);
+  var totalBrancas = brancas.length, indiceBranca = 0;
+  for(var midi = 60; midi <= 84; midi++){
+    (function(midi){
+      var ehBranca = [0,2,4,5,7,9,11].indexOf(midi % 12) >= 0;
+      var b = document.createElement("button");
+      b.className = ehBranca ? "tecla-branca" : "tecla-preta";
+      b.setAttribute("aria-label", nomeNota(midi));
+      b.innerHTML = '<span class="rotulo">' + nomeNota(midi) +
+                    '<span class="pc">' + (TECLAS_PC[midi] || "").toUpperCase() + '</span></span>';
+      if(ehBranca){ indiceBranca++; }
+      else { b.style.left = (indiceBranca * 100 / totalBrancas) + "%"; }
+      ligarToque(b, function(){ tocarPiano(midi); mostrarNota("nota-teclado", midi); });
+      pianoEl.appendChild(b);
+      botoesPiano[midi] = b;
+    })(midi);
+  }
+})();
+function ligarToque(el, acao){
+  el.addEventListener("pointerdown", function(e){ e.preventDefault(); el.classList.add("pressionada"); acao(); });
+  ["pointerup","pointerleave","pointercancel"].forEach(function(ev){
+    el.addEventListener(ev, function(){ el.classList.remove("pressionada"); });
+  });
+  el.addEventListener("pointerenter", function(e){
+    if(e.buttons > 0 && !el.classList.contains("pressionada")){ el.classList.add("pressionada"); acao(); }
+  });
+}
+function mostrarNota(id, midi){
+  document.getElementById(id).innerHTML = nomeNota(midi) +
+    "<small>" + NOMES[midi % 12] + " · " + Math.round(freq(midi)) + " Hz</small>";
+}
+document.getElementById("mostrar-nomes").addEventListener("change", function(e){
+  pianoEl.classList.toggle("sem-nomes", !e.target.checked);
+});
+document.getElementById("volume").addEventListener("input", function(e){
+  audio(); ganhoGeral.gain.value = e.target.value / 100;
+});
+var midiPorTeclaPc = {};
+Object.keys(TECLAS_PC).forEach(function(m){ midiPorTeclaPc[TECLAS_PC[m]] = Number(m); });
+document.addEventListener("keydown", function(e){
+  if(abaAtual !== "teclado" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  var midi = midiPorTeclaPc[e.key.toLowerCase()];
+  if(midi === undefined) return;
+  botoesPiano[midi].classList.add("pressionada");
+  tocarPiano(midi); mostrarNota("nota-teclado", midi);
+});
+document.addEventListener("keyup", function(e){
+  var midi = midiPorTeclaPc[e.key.toLowerCase()];
+  if(midi !== undefined && botoesPiano[midi]) botoesPiano[midi].classList.remove("pressionada");
+});
+
+/* ================= Xilofone (Dó5 a Dó6) ================= */
+var CORES = ["#e23b3b","#f07d18","#f2c007","#37b24d","#1c9bb8","#2f6fd6","#7c4dbd","#e23b8f"];
+(function montarXilofone(){
+  var caixa = document.getElementById("xilofone");
+  for(var i = 0; i < 8; i++){
+    (function(i){
+      var midi = [72,74,76,77,79,81,83,84][i];
+      var b = document.createElement("button");
+      b.className = "lamina";
+      b.style.background = CORES[i];
+      b.style.height = (300 - i * 22) + "px";
+      b.setAttribute("aria-label", nomeNota(midi));
+      b.innerHTML = NOMES[midi % 12] + "<small>" + nomeNota(midi) + "</small>";
+      ligarToque(b, function(){ tocarXilofone(midi); mostrarNota("nota-xilofone", midi); });
+      caixa.appendChild(b);
+    })(i);
+  }
+})();
+
+/* ================= Percepção ================= */
+var acertos = 0, erros = 0, modoAtual = "ouvir", perguntaAtual = null, jaRespondeu = false;
+var NATURAIS = [0,2,4,5,7,9,11]; /* Dó Ré Mi Fá Sol Lá Si */
+function sorteia(lista){ return lista[Math.floor(Math.random() * lista.length)]; }
+function embaralha(lista){
+  var a = lista.slice();
+  for(var i = a.length - 1; i > 0; i--){
+    var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t;
+  }
+  return a;
+}
+function opcoesCom(certa, todas, quantas){
+  var outras = embaralha(todas.filter(function(x){ return x !== certa; })).slice(0, quantas - 1);
+  return embaralha(outras.concat([certa]));
+}
+function atualizarPlacar(){
+  document.getElementById("placar-acertos").textContent = acertos;
+  document.getElementById("placar-erros").textContent = erros;
+  var total = acertos + erros;
+  document.getElementById("placar-pct").textContent =
+    total ? Math.round(acertos * 100 / total) + "%" : "—";
+}
+document.getElementById("zerar-placar").addEventListener("click", function(){
+  acertos = 0; erros = 0; atualizarPlacar();
+});
+document.querySelectorAll(".modo").forEach(function(botao){
+  botao.addEventListener("click", function(){
+    modoAtual = botao.dataset.modo;
+    document.querySelectorAll(".modo").forEach(function(b){ b.classList.toggle("ativo", b === botao); });
+    novaPergunta();
+  });
+});
+document.getElementById("proxima").addEventListener("click", novaPergunta);
+
+function responder(escolhida, botao){
+  if(jaRespondeu) return;
+  jaRespondeu = true;
+  var certa = escolhida === perguntaAtual.resposta;
+  if(certa) acertos++; else erros++;
+  atualizarPlacar();
+  document.querySelectorAll("#opcoes .opcao, #opcoes .tecla-branca, #opcoes .tecla-preta")
+    .forEach(function(b){
+      b.disabled = true;
+      if(b.dataset.valor === String(perguntaAtual.resposta)) b.classList.add("certa");
+    });
+  if(!certa && botao) botao.classList.add("errada");
+  var ret = document.getElementById("retorno");
+  ret.className = "retorno " + (certa ? "bom" : "ruim");
+  ret.textContent = certa ? "✅ Muito bem! Acertou."
+    : "❌ Não foi dessa vez. A resposta certa é: " + perguntaAtual.respostaTexto + ".";
+  if(perguntaAtual.notaFinal !== undefined) tocarPiano(perguntaAtual.notaFinal);
+  document.getElementById("proxima").style.display = "inline-block";
+}
+
+function montarOpcoes(valores, rotulo){
+  var caixa = document.getElementById("opcoes");
+  caixa.innerHTML = ""; caixa.className = "opcoes";
+  valores.forEach(function(v){
+    var b = document.createElement("button");
+    b.className = "opcao"; b.dataset.valor = v; b.textContent = rotulo(v);
+    b.addEventListener("click", function(){ responder(v, b); });
+    caixa.appendChild(b);
+  });
+}
+function botaoOuvir(texto, acao){
+  var palco = document.getElementById("palco");
+  var b = document.createElement("button");
+  b.className = "botao"; b.textContent = texto;
+  b.addEventListener("click", acao);
+  palco.appendChild(b);
+}
+
+function novaPergunta(){
+  jaRespondeu = false;
+  document.getElementById("retorno").textContent = "";
+  document.getElementById("retorno").className = "retorno";
+  document.getElementById("proxima").style.display = "none";
+  document.getElementById("palco").innerHTML = "";
+  document.getElementById("opcoes").innerHTML = "";
+  var pergunta = document.getElementById("pergunta");
+
+  if(modoAtual === "ouvir"){
+    var midi = 60 + sorteia(NATURAIS);
+    perguntaAtual = { resposta: NOMES[midi % 12], respostaTexto: nomeNota(midi), notaFinal: midi };
+    pergunta.textContent = "👂 Ouça a nota. Qual é ela?";
+    botaoOuvir("🔊 Ouvir a nota", function(){ tocarPiano(midi); });
+    montarOpcoes(opcoesCom(NOMES[midi % 12], NATURAIS.map(function(n){ return NOMES[n]; }), 4),
+                 function(v){ return v; });
+    tocarPiano(midi);
+  }
+  else if(modoAtual === "intervalo"){
+    var intervalos = [[2,"Segunda"],[4,"Terça"],[5,"Quarta"],[7,"Quinta"],[9,"Sexta"],[11,"Sétima"],[12,"Oitava"]];
+    var inicio = 60 + sorteia([0,2,4,5,7]);
+    var escolhido = sorteia(intervalos);
+    var tocarDuas = function(){
+      var t = audio().currentTime;
+      tocarPiano(inicio, t); tocarPiano(inicio + escolhido[0], t + 0.85);
+    };
+    perguntaAtual = { resposta: escolhido[1],
+      respostaTexto: escolhido[1] + " (" + nomeNota(inicio) + " → " + nomeNota(inicio + escolhido[0]) + ")",
+      notaFinal: inicio + escolhido[0] };
+    pergunta.textContent = "↔️ Ouça as duas notas. Qual é o intervalo?";
+    botaoOuvir("🔊 Ouvir as duas notas", tocarDuas);
+    montarOpcoes(opcoesCom(escolhido[1], intervalos.map(function(x){ return x[1]; }), 4),
+                 function(v){ return v; });
+    tocarDuas();
+  }
+  else if(modoAtual === "leitura"){
+    var candidatas = [60,62,64,65,67,69,71,72,74,76,77,79]; /* Dó4 a Sol5, só naturais */
+    var nota = sorteia(candidatas);
+    perguntaAtual = { resposta: NOMES[nota % 12], respostaTexto: nomeNota(nota), notaFinal: nota };
+    pergunta.textContent = "🎼 Qual é esta nota no pentagrama?";
+    document.getElementById("palco").innerHTML =
+      '<span class="pentagrama">' + desenharPentagrama(nota) + "</span>";
+    montarOpcoes(opcoesCom(NOMES[nota % 12], NATURAIS.map(function(n){ return NOMES[n]; }), 4),
+                 function(v){ return v; });
+  }
+  else { /* nome -> tecla */
+    var alvo = 60 + sorteia(NATURAIS.concat([1,3,6,8,10]));
+    perguntaAtual = { resposta: alvo, respostaTexto: nomeNota(alvo), notaFinal: alvo };
+    pergunta.textContent = "🎹 Toque a tecla: " + nomeNota(alvo);
+    var caixa = document.getElementById("opcoes");
+    caixa.className = "mini-piano";
+    var indiceBranca = 0;
+    for(var m = 60; m <= 71; m++){
+      (function(m){
+        var ehBranca = NATURAIS.indexOf(m % 12) >= 0;
+        var b = document.createElement("button");
+        b.className = ehBranca ? "tecla-branca" : "tecla-preta";
+        b.dataset.valor = m;
+        b.setAttribute("aria-label", nomeNota(m));
+        if(ehBranca) indiceBranca++;
+        else b.style.left = (indiceBranca * 100 / 7) + "%";
+        b.addEventListener("click", function(){ tocarPiano(m); responder(m, b); });
+        caixa.appendChild(b);
+      })(m);
+    }
+  }
+}
+
+/* Pentagrama simples em SVG (clave de Sol) */
+function desenharPentagrama(midi){
+  var letras = {0:0, 2:1, 4:2, 5:3, 7:4, 9:5, 11:6}; /* Dó=0 ... Si=6 */
+  var passo = (Math.floor(midi / 12) - 1) * 7 + letras[midi % 12]; /* posição diatônica */
+  var passoMi4 = 4 * 7 + 2; /* Mi4 = primeira linha (de baixo) */
+  var espacamento = 18, yBase = 108; /* y da primeira linha */
+  var y = yBase - (passo - passoMi4) * (espacamento / 2);
+  var svg = '<svg width="260" height="150" viewBox="0 0 260 150" role="img" aria-label="nota no pentagrama">';
+  for(var i = 0; i < 5; i++){
+    var yl = yBase - i * espacamento;
+    svg += '<line x1="14" y1="' + yl + '" x2="246" y2="' + yl + '" stroke="#444" stroke-width="1.4"/>';
+  }
+  svg += '<text x="18" y="' + (yBase + 8) + '" font-size="86" fill="#26221c">𝄞</text>';
+  /* linhas suplementares (ex.: Dó4 abaixo do pentagrama) */
+  for(var p = passoMi4 - 2; p >= passo; p -= 2){
+    var ys = yBase - (p - passoMi4) * (espacamento / 2);
+    svg += '<line x1="140" y1="' + ys + '" x2="186" y2="' + ys + '" stroke="#444" stroke-width="1.4"/>';
+  }
+  for(var p2 = passoMi4 + 10; p2 <= passo; p2 += 2){
+    var ys2 = yBase - (p2 - passoMi4) * (espacamento / 2);
+    svg += '<line x1="140" y1="' + ys2 + '" x2="186" y2="' + ys2 + '" stroke="#444" stroke-width="1.4"/>';
+  }
+  var hasteParaCima = passo < passoMi4 + 4;
+  svg += '<ellipse cx="163" cy="' + y + '" rx="11" ry="8" fill="#26221c" transform="rotate(-18 163 ' + y + ')"/>';
+  svg += hasteParaCima
+    ? '<line x1="173" y1="' + y + '" x2="173" y2="' + (y - 52) + '" stroke="#26221c" stroke-width="2.4"/>'
+    : '<line x1="153" y1="' + y + '" x2="153" y2="' + (y + 52) + '" stroke="#26221c" stroke-width="2.4"/>';
+  svg += "</svg>";
+  return svg;
+}
+atualizarPlacar();
+</script>
+</body>
+</html>
