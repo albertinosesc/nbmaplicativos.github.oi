@@ -116,17 +116,26 @@ G4|]</textarea>
     <p class="pequeno">Notas A–G (maiúscula grave, minúscula aguda), ^ sustenido, _ bemol, número depois da nota é a duração, [CEG] acorde, z pausa.</p>
   </div>
 
-  <label>A cada quantos minutos</label>
+  <label>A cada quanto tempo</label>
   <div class="chips" id="intervalos">
-    <button class="chip" data-min="1">1 min</button>
-    <button class="chip" data-min="5">5</button>
-    <button class="chip on" data-min="10">10</button>
-    <button class="chip" data-min="15">15</button>
-    <button class="chip" data-min="30">30</button>
-    <button class="chip" data-min="60">60</button>
+    <button class="chip" data-seg="15">15 seg</button>
+    <button class="chip" data-seg="30">30 seg</button>
+    <button class="chip" data-seg="60">1 min</button>
+    <button class="chip" data-seg="300">5 min</button>
+    <button class="chip on" data-seg="600">10 min</button>
+    <button class="chip" data-seg="900">15 min</button>
+    <button class="chip" data-seg="1800">30 min</button>
+    <button class="chip" data-seg="3600">60 min</button>
   </div>
-  <label>Ou outro intervalo (minutos)</label>
-  <input type="number" id="intervaloOutro" min="1" max="1440" placeholder="Ex.: 20">
+  <label>Ou outro intervalo</label>
+  <div style="display:flex;gap:8px">
+    <input type="number" id="intervaloOutro" min="1" max="86400" placeholder="Ex.: 15" style="flex:1">
+    <select id="intervaloUnidade" style="flex:1">
+      <option value="segundos">segundos</option>
+      <option value="minutos" selected>minutos</option>
+    </select>
+  </div>
+  <p class="pequeno">Para testar rápido, escreva 15 e escolha <b>segundos</b>.</p>
 
   <label>Volume</label>
   <input type="range" id="volume" min="10" max="100" value="80">
@@ -154,7 +163,7 @@ G4|]</textarea>
 'use strict';
 const $ = id => document.getElementById(id);
 const NOMES = ['Dó','Dó#','Ré','Ré#','Mi','Fá','Fá#','Sol','Sol#','Lá','Lá#','Si'];
-let tipoAtual = 'nota', intervaloAtual = 10;
+let tipoAtual = 'nota', intervaloAtualSeg = 600; // 10 minutos, em segundos
 let audioCtx = null, wakeLock = null;
 
 function ctx() {
@@ -349,6 +358,10 @@ let estado = { lembretes: [], manterTela: false };
 try { const salvo = JSON.parse(localStorage.getItem(CHAVE)); if (salvo && salvo.lembretes) estado = salvo; } catch (e) {}
 const guardar = () => { try { localStorage.setItem(CHAVE, JSON.stringify(estado)); } catch (e) {} };
 const hoje = () => new Date().toDateString();
+/* intervalo guardado em segundos (lembretes antigos tinham minutos) */
+const intervaloSeg = l => Math.max(1, Math.round(l.segundos || (l.minutos || 10) * 60));
+const textoIntervalo = seg => seg < 60 ? seg + ' segundo' + (seg === 1 ? '' : 's')
+  : seg % 60 === 0 ? (seg / 60) + ' min' : Math.floor(seg / 60) + 'min ' + (seg % 60) + 's';
 
 function tocarLembrete(l, contar) {
   const eventos = eventosDaConfig(l.cfg);
@@ -360,7 +373,7 @@ function tocarLembrete(l, contar) {
     l.vezesHoje = (l.vezesHoje || 0) + 1; guardar(); desenhar();
   }
   if (window.Notification && Notification.permission === 'granted' && document.hidden) {
-    const corpo = descricao(l.cfg) + ' — a cada ' + l.minutos + ' min';
+    const corpo = descricao(l.cfg) + ' — a cada ' + textoIntervalo(intervaloSeg(l));
     if (navigator.serviceWorker && navigator.serviceWorker.ready)
       navigator.serviceWorker.ready.then(r => r.showNotification('🎵 ' + l.nome, { body: corpo, icon: 'icon.svg', tag: 'nota-' + l.id })).catch(() => {});
     else try { new Notification('🎵 ' + l.nome, { body: corpo }); } catch (e) {}
@@ -384,12 +397,12 @@ function desenhar() {
       '<button class="' + (l.ligado ? 'vermelho' : 'verde') + '" data-acao="alternar">' + (l.ligado ? '⏹ Parar' : '▶ Ligar') + '</button>' +
       '<button class="sec" data-acao="excluir">🗑 Excluir</button></div>';
     div.querySelector('h3').textContent = (l.ligado ? '🔔 ' : '🔕 ') + l.nome;
-    div.querySelector('.info').textContent = descricao(l.cfg) + ' · a cada ' + l.minutos + ' min';
+    div.querySelector('.info').textContent = descricao(l.cfg) + ' · a cada ' + textoIntervalo(intervaloSeg(l));
     div.querySelectorAll('button').forEach(b => b.onclick = () => {
       if (b.dataset.acao === 'testar') tocarLembrete(l, false);
       if (b.dataset.acao === 'alternar') {
         l.ligado = !l.ligado;
-        if (l.ligado) { l.proxima = Date.now() + l.minutos * 60000; tocarLembrete(l, true); }
+        if (l.ligado) { l.proxima = Date.now() + intervaloSeg(l) * 1000; tocarLembrete(l, true); }
         guardar(); desenhar(); atualizarWakeLock();
       }
       if (b.dataset.acao === 'excluir' && confirm('Excluir o lembrete "' + l.nome + '"?')) {
@@ -406,13 +419,15 @@ setInterval(() => {
   const agora = Date.now();
   estado.lembretes.forEach(l => {
     if (!l.ligado) return;
-    if (!l.proxima || l.proxima < agora - l.minutos * 60000) l.proxima = agora + l.minutos * 60000;
-    if (agora >= l.proxima) { l.proxima = agora + l.minutos * 60000; guardar(); tocarLembrete(l, true); }
+    if (!l.proxima || l.proxima < agora - intervaloSeg(l) * 1000) l.proxima = agora + intervaloSeg(l) * 1000;
+    if (agora >= l.proxima) { l.proxima = agora + intervaloSeg(l) * 1000; guardar(); tocarLembrete(l, true); }
     const el = document.querySelector('[data-contagem="' + l.id + '"]');
     if (el) {
       const falta = Math.max(0, l.proxima - agora), seg = Math.ceil(falta / 1000);
-      el.textContent = 'Próxima vez: ' + new Date(l.proxima).toLocaleTimeString('pt-BR', {hour:'2-digit',minute:'2-digit'}) +
-        ' (em ' + Math.floor(seg / 60) + 'min ' + String(seg % 60).padStart(2, '0') + 's)';
+      const hora = new Date(l.proxima).toLocaleTimeString('pt-BR',
+        intervaloSeg(l) < 60 ? {hour:'2-digit',minute:'2-digit',second:'2-digit'} : {hour:'2-digit',minute:'2-digit'});
+      el.textContent = 'Próxima vez: ' + hora +
+        ' (em ' + (seg < 60 ? seg + 's' : Math.floor(seg / 60) + 'min ' + String(seg % 60).padStart(2, '0') + 's') + ')';
     }
   });
 }, 1000);
@@ -472,7 +487,7 @@ $('tipos').querySelectorAll('button').forEach(b => b.onclick = () => {
   ['nota','escala','acorde','abc'].forEach(t => $('campo-' + t).classList.toggle('oculto', t !== tipoAtual));
 });
 $('intervalos').querySelectorAll('.chip').forEach(b => b.onclick = () => {
-  intervaloAtual = +b.dataset.min; $('intervaloOutro').value = '';
+  intervaloAtualSeg = +b.dataset.seg; $('intervaloOutro').value = '';
   $('intervalos').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b));
 });
 
@@ -491,11 +506,14 @@ $('btnTestar').onclick = () => {
 $('btnSalvar').onclick = () => {
   const cfg = configDoFormulario();
   if (!eventosDaConfig(cfg).length) { alert(tipoAtual === 'acorde' ? 'Tipo de acorde não reconhecido. Veja a tabelinha de tipos ou escolha tônica + tipo.' : 'Não consegui ler esse som. Confira o ABC.'); return; }
-  const minutos = Math.max(1, +$('intervaloOutro').value || intervaloAtual);
+  const outro = +$('intervaloOutro').value;
+  const segundos = outro > 0
+    ? Math.max(1, Math.round(outro * ($('intervaloUnidade').value === 'segundos' ? 1 : 60)))
+    : intervaloAtualSeg;
   const l = {
-    id: Date.now(), nome: $('nome').value.trim() || descricao(cfg), cfg, minutos,
+    id: Date.now(), nome: $('nome').value.trim() || descricao(cfg), cfg, segundos,
     volume: $('volume').value / 100, vibrar: $('vibrar').checked,
-    ligado: true, proxima: Date.now() + minutos * 60000, dia: hoje(), vezesHoje: 0
+    ligado: true, proxima: Date.now() + segundos * 1000, dia: hoje(), vezesHoje: 0
   };
   estado.lembretes.push(l); guardar(); desenhar(); atualizarWakeLock();
   tocarLembrete(l, true); // toca já, para ele ouvir o som programado
