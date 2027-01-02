@@ -229,7 +229,7 @@
           <span aria-hidden="true">🔄</span>
           <span>Atualizar página</span>
         </span>
-        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · ritmos desmarcados</span>
+        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · ABC editável</span>
       </button>
 
       <div id="sidebarSheetsManualActions" class="hidden grid-cols-2 gap-1.5 pt-0.5">
@@ -8109,7 +8109,8 @@ const RIT_INSTRUMENTS=[
 ];
 function ritState(){
   if(!appState.rit) appState.rit={search:'',loaded:false,loading:false,data:null,playing:null,
-    instruments:{piano:false,teclado:false,violao:false,baixo:false,bateria:false},openId:null,openInstrument:null};
+    instruments:{piano:false,teclado:false,violao:false,baixo:false,bateria:false},openId:null,openInstrument:null,
+    abcVisible:true,drafts:{}};
   return appState.rit;
 }
 function ritmoMarksOf(page){
@@ -8158,8 +8159,8 @@ function ritOpen(id){
 }
 function ritClose(){ const rit=ritState(); rit.openId=null; rit.openInstrument=null; ritStop(); renderRitmos(); }
 function ritSetInstrument(key){ ritState().openInstrument=key; ritStop(); renderRitmos(); }
-function ritAbc(r,key){
-  const v=ritVersion(r,key);
+function ritAbc(r,key,ver){
+  const v=ver||ritVersion(r,key);
   if(v.abc&&/^X:/m.test(String(v.abc))) return String(v.abc); // ABC completo (ex.: violão, duas vozes)
   const head=['X:'+r.id,'T:'+r.nome,'M:'+r.compasso,'L:'+(r.unidade||'1/4')];
   if(v.md||v.me){
@@ -8215,7 +8216,7 @@ function ritPlay(r,key){
   const beat=60/bpm; // unidade 1/4 = 1 tempo
   ritAudioCtx=ritAudioCtx||new (window.AudioContext||window.webkitAudioContext)();
   const ctx=ritAudioCtx; if(ctx.state==='suspended') ctx.resume();
-  const v=ritVersion(r,key);
+  const v=ritDraftVersion(r,key);
   const md=ritParsePattern(v.md||v.abc||v.padrao||'');
   const me=ritParsePattern(v.me||'');
   const total=Math.max(md.total,me.total,1);
@@ -8253,6 +8254,113 @@ function ritPlay(r,key){
     }
   }
   ritTimers.push(setTimeout(()=>{ rit.playing=null; renderRitmos(); },reps*total*beat*1000+200));
+}
+
+/* ===== ABC editável do ritmo aberto =====
+   O campo mostra a notação da versão do instrumento e pode
+   ser editado: a partitura e o ▶ tocar acompanham na hora
+   (prévia, sem gravar). Só grava no botão Salvar na planilha,
+   pela implantação Google dele (ação salvarRitmo, mesmo
+   endereço/chave guardados no aparelho). */
+function ritAbcTexto(r,key){
+  const v=ritVersion(r,key);
+  if(v.abc) return String(v.abc);
+  if(key==='piano'||v.md||v.me) return 'MD: '+(v.md||'')+'\nME: '+(v.me||'');
+  return String(v.padrao||'');
+}
+function ritDraftText(r,key){
+  const rit=ritState(); const k=r.id+':'+key;
+  return (k in rit.drafts)?rit.drafts[k]:ritAbcTexto(r,key);
+}
+function ritVoicesFromAbc(abc){
+  // extrai V:1 e V:2 de um ABC completo, sem cabeçalho nem cifras "..."
+  const voices={}; let cur=null;
+  String(abc).split(/\r?\n/).forEach(line=>{
+    const m=line.match(/^V:\s*(\S+)/);
+    if(m){ cur=m[1]; voices[cur]=voices[cur]||[]; return; }
+    if(/^[A-Za-z]:/.test(line)||/^%%/.test(line)) return;
+    if(cur) voices[cur].push(line.replace(/"[^"]*"/g,''));
+    else { voices['1']=voices['1']||[]; voices['1'].push(line.replace(/"[^"]*"/g,'')); }
+  });
+  const keys=Object.keys(voices);
+  return {md:(voices[keys[0]]||[]).join(' ').trim(), me:(voices[keys[1]]||[]).join(' ').trim()};
+}
+function ritParseDraft(r,key,text){
+  const t=String(text||'').trim();
+  if(!t) return {};
+  if(/^X:/m.test(t)){ const vo=ritVoicesFromAbc(t); return {abc:t,md:vo.md,me:vo.me}; }
+  const mdLine=t.match(/^MD:\s*(.*)$/mi), meLine=t.match(/^ME:\s*(.*)$/mi);
+  if(mdLine||meLine) return {md:mdLine?mdLine[1].trim():'',me:meLine?meLine[1].trim():''};
+  if(key==='piano') return {md:t,me:''};
+  return {padrao:t,md:t};
+}
+function ritDraftVersion(r,key){
+  const rit=ritState(); const k=r.id+':'+key;
+  if(!(k in rit.drafts)) return ritVersion(r,key);
+  return ritParseDraft(r,key,rit.drafts[k]);
+}
+function ritRenderScore(r,key){
+  const box=document.getElementById('ritScoreDetail'); if(!box) return;
+  const v=ritDraftVersion(r,key);
+  const tem=String(v.md||v.me||v.abc||v.padrao||'').trim();
+  if(!tem){ box.innerHTML='<p class="text-[11px] text-notion-muted mt-2">Escreva o ABC no campo abaixo para ver a partitura.</p>'; return; }
+  if(window.ABCJS){ try{ ABCJS.renderAbc('ritScoreDetail',ritAbc(r,key,v),{responsive:'resize',staffwidth:520,scale:0.85}); }
+    catch(e){ box.innerHTML='<p class="text-[11px] text-red-600 mt-2">Não consegui desenhar esse ABC — confira a escrita.</p>'; } }
+}
+let ritAbcTimer=null;
+function ritAbcInput(r,key,ta){
+  const rit=ritState(); rit.drafts[r.id+':'+key]=ta.value;
+  const aviso=document.getElementById('ritAbcAviso');
+  if(aviso) aviso.textContent='Editado — prévia na partitura e no ▶ tocar. Ainda não gravado.';
+  clearTimeout(ritAbcTimer); ritAbcTimer=setTimeout(()=>ritRenderScore(r,key),250);
+}
+function ritToggleAbc(){ const rit=ritState(); rit.abcVisible=!rit.abcVisible; renderRitmos(); }
+async function ritSaveAbc(r,key,btn){
+  const inst=RIT_INSTRUMENTS.find(i=>i.key===key);
+  const ta=document.getElementById('ritAbcText');
+  const texto=(ta?ta.value:ritDraftText(r,key)).trim();
+  if(!texto){ alert('O campo ABC está vazio — escreva o padrão antes de salvar.'); return; }
+  // colunas da planilha Ritmos (piano grava MD e ME, uma em cada coluna)
+  let envios=[];
+  if(key==='piano'){
+    const v=ritParseDraft(r,key,texto);
+    if(v.md) envios.push({coluna:'pianoMD',abc:v.md,nome:'Piano MD'});
+    if(v.me) envios.push({coluna:'pianoME',abc:v.me,nome:'Piano ME'});
+    if(!envios.length){ alert('Não achei MD:/ME: no campo. Escreva assim:\n\nMD: zczc\nME: czcz'); return; }
+  }else{
+    envios.push({coluna:key,abc:texto,nome:inst.label});
+  }
+  const url=(localStorage.getItem('biblioteca-abc:planilha-url')||appState.sheetsUrl||'').trim();
+  const chave=(localStorage.getItem('biblioteca-abc:planilha-chave')||'').trim();
+  const copiar=async()=>{
+    try{ await navigator.clipboard.writeText(texto); alert('ABC copiado.'); }
+    catch(e){ prompt('Copie o ABC:',texto); }
+  };
+  if(!url||!chave){
+    if(confirm('Salvar na planilha ainda não configurado neste aparelho (endereço/chave da implantação Google, os mesmos da Biblioteca ABC).\n\nO ABC continua no campo, nada se perde. Copiar o ABC para colar na planilha Ritmos, coluna '+envios.map(e=>e.nome).join(' e ')+'?')) await copiar();
+    return;
+  }
+  if(!confirm('Salvar este ABC na planilha Ritmos?\n\nRitmo: #'+r.id+' '+r.nome+'\nColuna: '+envios.map(e=>e.nome).join(' e ')+'\n\n'+texto)) return;
+  if(btn){ btn.disabled=true; btn.textContent='Salvando…'; }
+  try{
+    for(const e of envios){
+      const resp=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
+        body:JSON.stringify({acao:'salvarRitmo',ritmoId:r.id,ritmoNome:r.nome,coluna:e.coluna,abc:e.abc,chave:chave})});
+      const j=await resp.json().catch(()=>null);
+      if(!(j&&(j.ok||j.status==='ok'))) throw new Error((j&&(j.erro||j.mensagem))||('resposta '+resp.status));
+    }
+    // atualiza a versão na tela e limpa o rascunho
+    if(!r.instrumentos) r.instrumentos={};
+    r.instrumentos[key]=ritParseDraft(r,key,texto);
+    if(key==='piano'){ r.md=r.instrumentos[key].md||''; r.me=r.instrumentos[key].me||''; }
+    delete ritState().drafts[r.id+':'+key];
+    renderRitmos();
+    showToast('✅ ABC salvo na planilha Ritmos: '+r.nome+' ('+envios.map(e=>e.nome).join(' e ')+').');
+  }catch(err){
+    if(confirm('A implantação não confirmou: '+(err.message||err)+'\n\nConfira se o código completo foi colado e a implantação atualizada (nova versão). O ABC continua no campo, nada se perde. Copiar o ABC?')) await copiar();
+  }finally{
+    if(btn&&document.body.contains(btn)){ btn.disabled=false; btn.textContent='💾 Salvar na planilha'; }
+  }
 }
 function renderRitmos(){
   const sec=document.getElementById('ritmosSection'); if(!sec) return;
@@ -8330,9 +8438,9 @@ function renderRitmos(){
     const key=rit.openInstrument;
     const inst=RIT_INSTRUMENTS.find(i=>i.key===key);
     const has=ritHasVersion(open,key);
-    const v=ritVersion(open,key);
     const m=ritMark(page,open.id,key);
-    const abcTexto=v.abc?String(v.abc):((v.md||v.me)?`MD: ${v.md||'—'} · ME: ${v.me||'—'}`:String(v.padrao||''));
+    const abcTexto=ritDraftText(open,key);
+    const abcEditado=(open.id+':'+key) in rit.drafts;
     detail.innerHTML=`<div class="bg-white border border-orange-300 rounded-lg px-3.5 py-3 mt-2">
       <div class="flex flex-wrap items-center gap-2">
         <button type="button" data-rit-close class="text-xs font-bold text-orange-800 hover:underline">← Voltar à lista</button>
@@ -8345,20 +8453,34 @@ function renderRitmos(){
         const ii=RIT_INSTRUMENTS.find(i=>i.key===k);
         return `<button type="button" data-rit-tab="${k}" class="px-3 py-1.5 rounded-lg border text-xs font-bold ${k===key?'bg-orange-600 border-orange-600 text-white':'bg-white border-orange-300 text-orange-800 hover:bg-orange-100'}">${ii.icon} ${ii.label}${ritHasVersion(open,k)?'':' · sem versão'}</button>`;
       }).join('')}</div>
-      ${has?`
+      ${has?'':`<p class="text-xs text-notion-muted mt-3">Sem versão cadastrada ainda para <strong>${inst.label}</strong>. Escreva o padrão em ABC no campo abaixo e clique em <strong>💾 Salvar na planilha</strong> (coluna <strong>${escapeHtml(inst.coluna)}</strong> da planilha separada <strong>Ritmos</strong> — <a href="https://docs.google.com/spreadsheets/d/1jQu5Mltln_h0anLCi1H1MAwAFL-8irOoXHlt2WlO3-c/edit" target="_blank" rel="noopener" class="underline font-semibold">abrir planilha de ritmos</a>).</p>`}
       <div class="flex flex-wrap items-center gap-2 mt-3">
         <button type="button" data-rit-play class="px-3 py-1.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-800 text-xs font-bold hover:bg-orange-100">${rit.playing===open.id+':'+key?'⏹ parar':'▶ tocar'}</button>
         <button type="button" data-rit-mark-detail class="${lmStatusBtnClass(m.s)}">${inst.icon} ${lmStatusBtnHtml(m.s,m.d)}</button>
-        ${v.abc?`<pre class="w-full text-[11px] text-notion-muted bg-notion-hover/60 rounded-lg px-3 py-2 overflow-x-auto whitespace-pre">${escapeHtml(abcTexto)}</pre>`:`<span class="text-[11px] text-notion-muted">${escapeHtml(abcTexto)}</span>`}
+        <button type="button" data-rit-toggle-abc class="px-3 py-1.5 rounded-lg border border-notion-border bg-white text-notion-text text-xs font-bold hover:bg-notion-hover">${rit.abcVisible?'🙈 Ocultar ABC':'👁 Mostrar ABC'}</button>
       </div>
-      <div id="ritScoreDetail" class="mt-1 overflow-x-auto"></div>`
-      :`<p class="text-xs text-notion-muted mt-3">Sem versão cadastrada ainda para <strong>${inst.label}</strong>. Cadastre o padrão em ABC na planilha separada <strong>Ritmos</strong> (<a href="https://docs.google.com/spreadsheets/d/1jQu5Mltln_h0anLCi1H1MAwAFL-8irOoXHlt2WlO3-c/edit" target="_blank" rel="noopener" class="underline font-semibold">abrir planilha de ritmos</a>), coluna <strong>${escapeHtml(inst.coluna)}</strong>, na linha do ritmo #${open.id}.</p>`}
+      <div id="ritScoreDetail" class="mt-1 overflow-x-auto"></div>
+      ${rit.abcVisible?`
+      <div class="mt-2">
+        <label for="ritAbcText" class="text-[11px] font-bold text-orange-900">Notação ABC — ${inst.icon} ${inst.label} (editável)</label>
+        <textarea id="ritAbcText" rows="${Math.min(10,Math.max(3,abcTexto.split('\n').length+1))}" spellcheck="false" placeholder="${key==='piano'?'MD: zczc&#10;ME: czcz':'Escreva o padrão em ABC, ex.: z c c c — ou cole o ABC completo com X: e V:1/V:2'}" class="w-full mt-1 px-3 py-2 rounded-lg border border-orange-200 bg-orange-50/40 text-xs font-mono focus:outline-none focus:border-orange-400">${escapeHtml(abcTexto)}</textarea>
+        <div class="flex flex-wrap items-center gap-2 mt-1.5">
+          <button type="button" data-rit-save-abc class="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold">💾 Salvar na planilha</button>
+          <span id="ritAbcAviso" class="text-[11px] text-notion-muted">${abcEditado?'Editado — prévia na partitura e no ▶ tocar. Ainda não gravado.':'Editar atualiza a partitura e o ▶ tocar na hora; só grava no botão Salvar.'}</span>
+        </div>
+      </div>`:''}
     </div>`;
-    if(has&&window.ABCJS){ try{ ABCJS.renderAbc('ritScoreDetail',ritAbc(open,key),{responsive:'resize',staffwidth:520,scale:0.85}); }catch(e){} }
+    ritRenderScore(open,key);
     const playBtn=detail.querySelector('[data-rit-play]');
     if(playBtn) playBtn.addEventListener('click',()=>ritPlay(open,key));
     const markBtn=detail.querySelector('[data-rit-mark-detail]');
     if(markBtn) markBtn.addEventListener('click',()=>ritCycle(page,open.id,key));
+    const toggleAbcBtn=detail.querySelector('[data-rit-toggle-abc]');
+    if(toggleAbcBtn) toggleAbcBtn.addEventListener('click',ritToggleAbc);
+    const abcTa=detail.querySelector('#ritAbcText');
+    if(abcTa) abcTa.addEventListener('input',()=>ritAbcInput(open,key,abcTa));
+    const saveAbcBtn=detail.querySelector('[data-rit-save-abc]');
+    if(saveAbcBtn) saveAbcBtn.addEventListener('click',()=>ritSaveAbc(open,key,saveAbcBtn));
   }
   detail.querySelectorAll('[data-rit-close]').forEach(b=>b.addEventListener('click',ritClose));
   detail.querySelectorAll('[data-rit-tab]').forEach(b=>b.addEventListener('click',()=>ritSetInstrument(b.dataset.ritTab)));
