@@ -7,6 +7,7 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#37352F" />
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/abcjs@6.5.2/dist/abcjs-basic-min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -228,7 +229,7 @@
           <span aria-hidden="true">🔄</span>
           <span>Atualizar página</span>
         </span>
-        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · tutorial</span>
+        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · ritmos</span>
       </button>
 
       <div id="sidebarSheetsManualActions" class="hidden grid-cols-2 gap-1.5 pt-0.5">
@@ -469,6 +470,7 @@
       <button type="button" id="toggleDifficultyBtn" aria-pressed="false" onclick="toggleSection('difficulty')" class="tool-btn" title="Mostrar/esconder busca por dificuldade"><span>🪜</span><span class="hidden sm:inline">Dificuldade</span></button>
       <button type="button" onclick="toggleInstrumentLibrary()" class="tool-btn" title="Biblioteca completa ou personalizada do instrumento deste aluno"><span>📚</span><span class="hidden sm:inline">Biblioteca</span></button>
       <button type="button" id="toggleHarmoniaBtn" aria-pressed="false" onclick="toggleSection('harmonia')" class="tool-btn" title="Harmonia: progressões e tipos de acorde que o aluno já sabe"><span>🎼</span><span class="hidden sm:inline">Harmonia</span></button>
+      <button type="button" id="toggleRitmosBtn" aria-pressed="false" onclick="toggleSection('ritmos')" class="tool-btn" title="Ritmos: estilos musicais que o aluno já sabe"><span>🥁</span><span class="hidden sm:inline">Ritmos</span></button>
       <button type="button" id="toggleLivrosMusicasBtn" aria-pressed="false" onclick="toggleSection('livrosMusicas')" class="tool-btn" title="Livros e todas as músicas, com a situação do aluno (já sabe / estudando / falta)"><span>📚</span><span class="hidden sm:inline">Livros e músicas</span></button>
       <button type="button" id="updateNumbersFromIndiceBtn" onclick="openUpdateNumbersFromIndiceModal()" class="tool-btn" title="Escolha um livro deste aluno e o arquivo txt do índice dele para pôr o número nas músicas desse livro sem número, sem perder status, rep, hab nem observações"><span>📑</span><span>Atualizar números pelo índice</span></button>
       <button type="button" onclick="toggleFocusMode()" id="focusModeBtn" class="px-2.5 py-1.5 rounded-md text-xs font-medium transition text-notion-muted hover:bg-notion-hover flex items-center gap-1" title="Alternar Modo Foco na Aula">
@@ -807,6 +809,19 @@
             <p id="hmAlunoStatus" class="text-xs text-notion-muted mt-2"></p>
             <div id="hmAlunoList" class="mt-3 space-y-2"></div>
           </div>
+        </section>
+
+        <section id="ritmosSection" class="mt-5 rounded-xl border border-orange-200 bg-orange-50/40 p-4 hidden">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+            <h3 class="text-sm font-bold text-orange-900">🥁 Ritmos — estilos musicais</h3>
+            <label class="text-xs font-medium text-notion-muted">Andamento
+              <input id="ritBpm" type="number" value="90" min="40" max="200" class="ml-1 w-20 px-2 py-1.5 rounded-lg border border-notion-border bg-white text-sm font-bold" /> bpm
+            </label>
+          </div>
+          <p class="text-xs text-orange-800/80 mb-2">Padrão de acompanhamento de cada estilo, em ABC (mão direita e mão esquerda). Toque na situação para alternar <strong>⬜ falta → 🎹 estudando → ✅ já sabe</strong>. A tabela fica na aba <strong>Ritmos</strong> da BibliotecaGeralMúsica.</p>
+          <div id="ritSummary" class="text-xs text-notion-muted bg-white/70 border border-orange-100 rounded-lg px-3.5 py-2.5 mb-3">Carregando ritmos...</div>
+          <input id="ritSearch" type="search" oninput="ritSetSearch(this.value)" placeholder="Buscar ritmo (ex.: fox, valsa, 3/4)..." class="w-full px-3 py-2 rounded-lg border border-notion-border bg-white text-sm mb-3" />
+          <div id="ritList" class="space-y-2"></div>
         </section>
 
         <div id="hmReportOverlay" class="hidden" role="dialog" aria-label="Relatório de harmonia">
@@ -1228,7 +1243,7 @@ function doGet(e) {
       lessonNotes: meta.lessonNotes || {},
       instrumentLibrary: meta.instrumentLibrary || {},
       bookPages: meta.bookPages || {},
-      songMarks: meta.songMarks || {}, harmoniaMarks: meta.harmoniaMarks || {},
+      songMarks: meta.songMarks || {}, harmoniaMarks: meta.harmoniaMarks || {}, ritmoMarks: meta.ritmoMarks || {},
       structure: readStructure_(ss),
       icons: readIcons_(ss)
     });
@@ -1261,7 +1276,7 @@ function doPost(e) {
     var lessonNotes = payload.lessonNotes || {};
     var instrumentLibrary = payload.instrumentLibrary || {};
     var bookPages = payload.bookPages || {};
-    var songMarks = payload.songMarks || {}; var harmoniaMarks = payload.harmoniaMarks || {};
+    var songMarks = payload.songMarks || {}; var harmoniaMarks = payload.harmoniaMarks || {}; var ritmoMarks = payload.ritmoMarks || {};
     var pruneTabs = payload.pruneTabs === true;
     var header = [&#x27;Nº&#x27;, &#x27;Título da Música&#x27;, &#x27;Livro&#x27;, &#x27;Domina&#x27;, &#x27;adm&#x27;, &#x27;Atualizado em&#x27;,
       &#x27;ID Biblioteca ABC&#x27;, &#x27;Dificuldade&#x27;, &#x27;Data de conclusão&#x27;, &#x27;Observação&#x27;, &#x27;Data de início&#x27;,
@@ -1326,10 +1341,10 @@ function doPost(e) {
     writeBookMatrix_(ss, bookMatrix, studentNames);
     writeStructure_(ss, structure);
     writeIcons_(ss, icons);
-    writeMeta_(ss, { completedBooks: completedBooks, lessonNotes: lessonNotes, instrumentLibrary: instrumentLibrary, bookPages: bookPages, songMarks: songMarks, harmoniaMarks: harmoniaMarks, studentNames: studentNames });
+    writeMeta_(ss, { completedBooks: completedBooks, lessonNotes: lessonNotes, instrumentLibrary: instrumentLibrary, bookPages: bookPages, songMarks: songMarks, harmoniaMarks: harmoniaMarks, ritmoMarks: ritmoMarks, studentNames: studentNames });
     SpreadsheetApp.flush();
 
-    return jsonResponse_({ status: &#x27;ok&#x27;, tabs: activeTabNames.length, pruned: pruneTabs, bookMatrix: bookMatrix, completedBooks: completedBooks, lessonNotes: lessonNotes, instrumentLibrary: instrumentLibrary, bookPages: bookPages, songMarks: songMarks, harmoniaMarks: harmoniaMarks, structure: structure, icons: icons });
+    return jsonResponse_({ status: &#x27;ok&#x27;, tabs: activeTabNames.length, pruned: pruneTabs, bookMatrix: bookMatrix, completedBooks: completedBooks, lessonNotes: lessonNotes, instrumentLibrary: instrumentLibrary, bookPages: bookPages, songMarks: songMarks, harmoniaMarks: harmoniaMarks, ritmoMarks: ritmoMarks, structure: structure, icons: icons });
   } catch (err) {
     return jsonResponse_({ status: &#x27;error&#x27;, message: (err &amp;&amp; err.toString) ? err.toString() : String(err) });
   } finally {
@@ -1909,8 +1924,8 @@ function toggleBookSuggestions(book) {
 }
 /* Seções mostrar/esconder: concluídos, repertório, observações, dificuldade.
    Todas começam escondidas a cada abertura (estado não persiste). */
-const SECTION_IDS = { completed: 'completedBooksSection', repertoire: 'repertoireSection', notes: 'lessonNotesSection', difficulty: 'difficultySearchSection', livrosMusicas: 'livrosMusicasSection', harmonia: 'harmoniaSection' };
-const SECTION_BTN_IDS = { completed: 'toggleCompletedBtn', repertoire: 'toggleRepertoireBtn', notes: 'toggleNotesBtn', difficulty: 'toggleDifficultyBtn', livrosMusicas: 'toggleLivrosMusicasBtn', harmonia: 'toggleHarmoniaBtn' };
+const SECTION_IDS = { completed: 'completedBooksSection', repertoire: 'repertoireSection', notes: 'lessonNotesSection', difficulty: 'difficultySearchSection', livrosMusicas: 'livrosMusicasSection', harmonia: 'harmoniaSection', ritmos: 'ritmosSection' };
+const SECTION_BTN_IDS = { completed: 'toggleCompletedBtn', repertoire: 'toggleRepertoireBtn', notes: 'toggleNotesBtn', difficulty: 'toggleDifficultyBtn', livrosMusicas: 'toggleLivrosMusicasBtn', harmonia: 'toggleHarmoniaBtn', ritmos: 'toggleRitmosBtn' };
 function applySectionVisibility() {
   Object.keys(SECTION_IDS).forEach(name => {
     const sec = document.getElementById(SECTION_IDS[name]);
@@ -1921,7 +1936,7 @@ function applySectionVisibility() {
   });
 }
 function toggleSection(name) {
-  if (!appState.sectionOpen) appState.sectionOpen = { completed: false, repertoire: false, notes: false, difficulty: false, livrosMusicas: false, harmonia: false };
+  if (!appState.sectionOpen) appState.sectionOpen = { completed: false, repertoire: false, notes: false, difficulty: false, livrosMusicas: false, harmonia: false, ritmos: false };
   appState.sectionOpen[name] = !appState.sectionOpen[name];
   if (name === 'difficulty' && appState.sectionOpen[name]) {
     const min = document.getElementById('diffMinSelect');
@@ -1934,6 +1949,7 @@ function toggleSection(name) {
   if (name === 'notes' && appState.sectionOpen[name]) renderLessonNotes();
   if (name === 'livrosMusicas' && appState.sectionOpen[name]) renderLivrosMusicas();
   if (name === 'harmonia' && appState.sectionOpen[name]) renderHarmonia();
+  if (name === 'ritmos' && appState.sectionOpen[name]) renderRitmos();
   applySectionVisibility();
   if (appState.sectionOpen[name]) {
     const sec = document.getElementById(SECTION_IDS[name]);
@@ -4077,7 +4093,7 @@ function importBackupJSON(event) {
       if (Array.isArray(parsed.libraryBooks) && parsed.libraryBooks.length > 0) { appState.libraryBooks = parsed.libraryBooks; saveLibraryToStorage(); }
       if (parsed.bookMatrix && typeof parsed.bookMatrix === 'object') appState.bookMatrix = parsed.bookMatrix;
       if (parsed.structure && typeof parsed.structure === 'object') appState.structure = parsed.structure;
-      appState.subpages.forEach(pg => { if (!Array.isArray(pg.completedBooks)) pg.completedBooks = []; if (!Array.isArray(pg.lessonNotes)) pg.lessonNotes = []; if (!pg.bookPages || typeof pg.bookPages !== 'object' || Array.isArray(pg.bookPages)) pg.bookPages = {}; pg.library = normalizeInstrumentLibrary(pg.library); if (!pg.songMarks || typeof pg.songMarks !== 'object' || Array.isArray(pg.songMarks)) pg.songMarks = {}; if (!pg.harmoniaMarks || typeof pg.harmoniaMarks !== 'object' || Array.isArray(pg.harmoniaMarks)) pg.harmoniaMarks = {}; migrateSongMarks(pg); checkAllBooksCompletion(pg, true); });
+      appState.subpages.forEach(pg => { if (!Array.isArray(pg.completedBooks)) pg.completedBooks = []; if (!Array.isArray(pg.lessonNotes)) pg.lessonNotes = []; if (!pg.bookPages || typeof pg.bookPages !== 'object' || Array.isArray(pg.bookPages)) pg.bookPages = {}; pg.library = normalizeInstrumentLibrary(pg.library); if (!pg.songMarks || typeof pg.songMarks !== 'object' || Array.isArray(pg.songMarks)) pg.songMarks = {}; if (!pg.harmoniaMarks || typeof pg.harmoniaMarks !== 'object' || Array.isArray(pg.harmoniaMarks)) pg.harmoniaMarks = {}; if (!pg.ritmoMarks || typeof pg.ritmoMarks !== 'object' || Array.isArray(pg.ritmoMarks)) pg.ritmoMarks = {}; migrateSongMarks(pg); checkAllBooksCompletion(pg, true); });
       saveStateLocally(false);
       renderAll();
       updateBookStatusFilterCounts();
@@ -4255,6 +4271,7 @@ function buildSheetsPayload() {
     bookPages: Object.fromEntries(appState.subpages.map(st => [st.studentId, (st.bookPages && typeof st.bookPages === 'object') ? st.bookPages : {}])),
     songMarks: Object.fromEntries(appState.subpages.map(st => [st.studentId, (st.songMarks && typeof st.songMarks === 'object') ? st.songMarks : {}])),
     harmoniaMarks: Object.fromEntries(appState.subpages.map(st => [st.studentId, (st.harmoniaMarks && typeof st.harmoniaMarks === 'object') ? st.harmoniaMarks : {}])),
+    ritmoMarks: Object.fromEntries(appState.subpages.map(st => [st.studentId, (st.ritmoMarks && typeof st.ritmoMarks === 'object') ? st.ritmoMarks : {}])),
     studentNames: studentNames,
     structure: appState.structure || {},
     icons: icons
@@ -4376,6 +4393,7 @@ async function loadFromSheets() {
     const oldBookPagesByTitle = new Map(oldSubpages.map(pg => [pg.title, pg.bookPages || {}]));
     const oldSongMarksByTitle = new Map(oldSubpages.map(pg => [pg.title, pg.songMarks || {}]));
     const oldHarmoniaMarksByTitle = new Map(oldSubpages.map(pg => [pg.title, pg.harmoniaMarks || {}]));
+    const oldRitmoMarksByTitle = new Map(oldSubpages.map(pg => [pg.title, pg.ritmoMarks || {}]));
     const oldRepByKey = new Map();
     const oldHabByKey = new Map();
     oldSubpages.forEach(pg => (pg.songs || []).forEach(sg => {
@@ -4496,6 +4514,8 @@ if (data.icons && Object.keys(data.icons).length > 0) {
       else pg.songMarks = oldSongMarksByTitle.get(pg.title) || {};
       if (data.harmoniaMarks && data.harmoniaMarks[pg.studentId] && typeof data.harmoniaMarks[pg.studentId] === 'object') pg.harmoniaMarks = data.harmoniaMarks[pg.studentId];
       else pg.harmoniaMarks = oldHarmoniaMarksByTitle.get(pg.title) || {};
+      if (data.ritmoMarks && data.ritmoMarks[pg.studentId] && typeof data.ritmoMarks[pg.studentId] === 'object') pg.ritmoMarks = data.ritmoMarks[pg.studentId];
+      else pg.ritmoMarks = oldRitmoMarksByTitle.get(pg.title) || {};
       migrateSongMarks(pg);
     });
     appState.subpages.forEach(pg => { if (!Array.isArray(pg.completedBooks)) pg.completedBooks = []; checkAllBooksCompletion(pg, true); });
@@ -8065,6 +8085,108 @@ async function hmToggleChords(num, title, btn) {
   if (btn) btn.textContent = '⏹ parar';
   showToast('▶ Tocando só os acordes' + (title ? ' — ' + title : '') + '. Clique de novo para parar.');
   hmChordTimer = setTimeout(hmStopChords, total * 1000 + 300);
+}
+
+
+/* ============================================================
+ *  🥁 RITMOS — estilos musicais (aba Ritmos da planilha,
+ *  ritmos.json). Marcação: page.ritmoMarks {id:{s,d}}.
+ *  Persiste em localStorage, backup e planilha (_Meta.ritmoMarks).
+ * ============================================================ */
+function ritState(){ if(!appState.rit) appState.rit={search:'',loaded:false,loading:false,data:null,playing:null}; return appState.rit; }
+function ritmoMarksOf(page){ if(!page) return {}; if(!page.ritmoMarks||typeof page.ritmoMarks!=='object'||Array.isArray(page.ritmoMarks)) page.ritmoMarks={}; return page.ritmoMarks; }
+async function ritEnsureLoaded(){
+  const rit=ritState(); if(rit.loaded||rit.loading) return; rit.loading=true;
+  try{ const r=await fetch('ritmos.json?v=20270101'); rit.data=await r.json(); rit.loaded=true; }catch(e){}
+  rit.loading=false; renderRitmos();
+}
+function ritMark(page,id){ return ritmoMarksOf(page)[String(id)]||{s:'falta',d:''}; }
+function ritCycle(page,id){
+  const marks=ritmoMarksOf(page); const cur=(marks[String(id)]&&marks[String(id)].s)||'falta';
+  const next=cur==='falta'?'estudando':(cur==='estudando'?'sabe':'falta');
+  if(next==='falta') delete marks[String(id)];
+  else marks[String(id)]={s:next,d:next==='sabe'?todayBr():((marks[String(id)]&&marks[String(id)].d)||'')};
+  saveStateLocally(true); renderRitmos();
+}
+function ritSetSearch(v){ ritState().search=v||''; renderRitmos(); }
+function ritAbc(r){
+  return ['X:'+r.id,'T:'+r.nome,'M:'+r.compasso,'L:'+(r.unidade||'1/4'),'K:C','%%score (1 2)',
+    'V:1 clef=treble','"C"'+r.md+' | "C"'+r.md+' |',
+    'V:2 clef=bass','"C"'+String(r.me).replace(/c/g,'C,')+' | "C"'+String(r.me).replace(/c/g,'C,')+' |'].join('\n');
+}
+let ritAudioCtx=null, ritTimers=[];
+function ritStop(){ ritTimers.forEach(t=>clearTimeout(t)); ritTimers=[]; ritState().playing=null; }
+function ritParsePattern(pat,unit){
+  // devolve [{t:tempos, dur:tempos}] das notas (z=pausa não toca)
+  const out=[]; let t=0; const toks=String(pat).replace(/\s+/g,'').match(/z[0-9/]*|[a-gA-G][,']*[0-9/]*/g)||[];
+  toks.forEach(tok=>{
+    const m=tok.match(/^([za-gA-G][,']*)([0-9]*(?:\/[0-9]*)?)$/); if(!m) return;
+    let d=m[2]; let f=1;
+    if(d.startsWith('/')) f=1/(parseInt(d.slice(1))||2);
+    else if(d.includes('/')){const[a,b]=d.split('/');f=(parseInt(a)||1)/(parseInt(b)||2);}
+    else if(d) f=parseInt(d);
+    if(m[1][0]!=='z') out.push({t:t,dur:f});
+    t+=f;
+  });
+  return {notes:out,total:t};
+}
+function ritPlay(r){
+  const rit=ritState();
+  if(rit.playing===r.id){ ritStop(); renderRitmos(); return; }
+  ritStop(); rit.playing=r.id; renderRitmos();
+  const bpm=Math.min(200,Math.max(40,parseInt((document.getElementById('ritBpm')||{}).value)||90));
+  const beat=60/bpm; // unidade 1/4 = 1 tempo
+  ritAudioCtx=ritAudioCtx||new (window.AudioContext||window.webkitAudioContext)();
+  const ctx=ritAudioCtx; if(ctx.state==='suspended') ctx.resume();
+  const md=ritParsePattern(r.md), me=ritParsePattern(r.me);
+  const total=Math.max(md.total,me.total);
+  const tone=(freq,start,dur,gain)=>{
+    const o=ctx.createOscillator(),g=ctx.createGain();
+    o.type='triangle'; o.frequency.value=freq;
+    g.gain.setValueAtTime(gain,ctx.currentTime+start);
+    g.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+start+Math.max(0.12,dur*0.95));
+    o.connect(g).connect(ctx.destination); o.start(ctx.currentTime+start); o.stop(ctx.currentTime+start+dur);
+  };
+  for(let rep=0;rep<4;rep++){
+    const off=rep*total*beat;
+    md.notes.forEach(n=>{ [261.63,329.63,392.0].forEach(f=>tone(f,off+n.t*beat,n.dur*beat,0.12)); });
+    me.notes.forEach(n=>tone(130.81,off+n.t*beat,n.dur*beat,0.22));
+  }
+  ritTimers.push(setTimeout(()=>{ rit.playing=null; renderRitmos(); },4*total*beat*1000+200));
+}
+function renderRitmos(){
+  const sec=document.getElementById('ritmosSection'); if(!sec) return;
+  const page=getActiveSubpage(); const rit=ritState();
+  ritEnsureLoaded();
+  const sum=document.getElementById('ritSummary'), list=document.getElementById('ritList');
+  if(!rit.data){ sum.textContent=rit.loading?'Carregando ritmos...':'Não consegui carregar ritmos.json (sem internet?).'; return; }
+  const all=rit.data.ritmos||[];
+  let sabe=0,estudando=0;
+  all.forEach(r=>{const s=ritMark(page,r.id).s; if(s==='sabe')sabe++; else if(s==='estudando')estudando++;});
+  const faltam=all.length-sabe-estudando;
+  const pct=all.length?Math.round(sabe/all.length*100):0;
+  sum.innerHTML=`<strong>${escapeHtml(page?page.title||'Aluno':'Aluno')}</strong> · ✅ já sabe <strong>${sabe} de ${all.length}</strong> · 🎹 estudando ${estudando} · ⬜ faltam ${faltam}
+    <span class="block mt-1.5 h-2 rounded-full bg-orange-100 overflow-hidden"><span class="block h-full bg-orange-500" style="width:${pct}%"></span></span>
+    <span class="font-bold text-orange-800">${pct}%</span> dos ritmos`;
+  const q=normalizeText(rit.search).trim();
+  const shown=all.filter(r=>!q||normalizeText(r.nome).includes(q)||String(r.compasso).includes(q)||String(r.id)===q);
+  list.innerHTML=shown.map(r=>{
+    const m=ritMark(page,r.id);
+    return `<div class="bg-white border border-orange-100 rounded-lg px-3.5 py-2.5">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="min-w-0 flex-1 text-sm"><span class="text-notion-muted">#${r.id}</span> <strong>${escapeHtml(r.nome)}</strong>
+        <span class="block text-[11px] text-notion-muted">Compasso ${escapeHtml(r.compasso)}${r.nivel?` · nível ${escapeHtml(String(r.nivel))}`:''} · MD: ${escapeHtml(r.md)} · ME: ${escapeHtml(r.me)}${r.obs?` · ${escapeHtml(r.obs)}`:''}${(r.musicas&&r.musicas.length)?` · ${r.musicas.length} música(s) ligada(s)`:''}</span></span>
+        <button type="button" data-rit-play="${r.id}" class="px-2.5 py-1.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-800 text-[11px] font-bold hover:bg-orange-100">${rit.playing===r.id?'⏹ parar':'▶ tocar'}</button>
+        <button type="button" data-rit-mark="${r.id}" class="${lmStatusBtnClass(m.s)}">${lmStatusBtnHtml(m.s,m.d)}</button>
+      </div>
+      <div id="ritScore${r.id}" class="mt-1 overflow-x-auto"></div>
+    </div>`;
+  }).join('')||'<p class="text-xs text-notion-muted">Nenhum ritmo achado.</p>';
+  list.querySelectorAll('[data-rit-mark]').forEach(b=>b.addEventListener('click',()=>ritCycle(page,Number(b.dataset.ritMark))));
+  list.querySelectorAll('[data-rit-play]').forEach(b=>b.addEventListener('click',()=>{
+    const r=all.find(x=>x.id===Number(b.dataset.ritPlay)); if(r) ritPlay(r);
+  }));
+  if(window.ABCJS){ shown.forEach(r=>{ try{ ABCJS.renderAbc('ritScore'+r.id,ritAbc(r),{responsive:'resize',staffwidth:520,scale:0.85}); }catch(e){} }); }
 }
 
 </script>
