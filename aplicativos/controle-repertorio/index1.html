@@ -229,7 +229,7 @@
           <span aria-hidden="true">🔄</span>
           <span>Atualizar página</span>
         </span>
-        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · ABC editável</span>
+        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · piano duas mãos</span>
       </button>
 
       <div id="sidebarSheetsManualActions" class="hidden grid-cols-2 gap-1.5 pt-0.5">
@@ -818,7 +818,7 @@
               <input id="ritBpm" type="number" value="90" min="40" max="200" class="ml-1 w-20 px-2 py-1.5 rounded-lg border border-notion-border bg-white text-sm font-bold" /> bpm
             </label>
           </div>
-          <p class="text-xs text-orange-800/80 mb-2">Estilos de acompanhamento em ABC, com versão por instrumento: <strong>Piano</strong> (acompanhamento, mão direita e esquerda) é diferente de <strong>Teclado</strong> (piano bar). Marque os instrumentos, clique num ritmo da lista para abrir só ele e toque na situação para alternar <strong>⬜ falta → 🎹 estudando → ✅ já sabe</strong> em cada instrumento. A tabela fica na planilha separada <strong>Ritmos</strong>, uma coluna por instrumento — <a href="https://docs.google.com/spreadsheets/d/1jQu5Mltln_h0anLCi1H1MAwAFL-8irOoXHlt2WlO3-c/edit" target="_blank" rel="noopener" class="underline font-semibold">abrir planilha de ritmos</a>.</p>
+          <p class="text-xs text-orange-800/80 mb-2">Estilos de acompanhamento em ABC, com versão por instrumento: <strong>Piano</strong> (acompanhamento — MD/ME separados ou ABC completo das duas mãos juntas) é diferente de <strong>Teclado</strong> (piano bar). Marque os instrumentos, clique num ritmo da lista para abrir só ele e toque na situação para alternar <strong>⬜ falta → 🎹 estudando → ✅ já sabe</strong> em cada instrumento. A tabela fica na planilha separada <strong>Ritmos</strong>, uma coluna por instrumento — <a href="https://docs.google.com/spreadsheets/d/1jQu5Mltln_h0anLCi1H1MAwAFL-8irOoXHlt2WlO3-c/edit" target="_blank" rel="noopener" class="underline font-semibold">abrir planilha de ritmos</a>.</p>
           <div id="ritInstruments" class="flex flex-wrap items-center gap-1.5 mb-3"></div>
           <div id="ritSummary" class="text-xs text-notion-muted bg-white/70 border border-orange-100 rounded-lg px-3.5 py-2.5 mb-3">Carregando ritmos...</div>
           <input id="ritSearch" type="search" oninput="ritSetSearch(this.value)" placeholder="Buscar ritmo (ex.: fox, valsa, 3/4)..." class="w-full px-3 py-2 rounded-lg border border-notion-border bg-white text-sm mb-3" />
@@ -8101,7 +8101,7 @@ async function hmToggleChords(num, title, btn) {
  *  Persiste em localStorage, backup e planilha (_Meta.ritmoMarks).
  * ============================================================ */
 const RIT_INSTRUMENTS=[
-  {key:'piano',label:'Piano',icon:'🎹',coluna:'Mão direita / Mão esquerda (ABC)'},
+  {key:'piano',label:'Piano',icon:'🎹',coluna:'Piano MD / Piano ME ou Piano - duas mãos (ABC completo)'},
   {key:'teclado',label:'Teclado (piano bar)',icon:'🎛️',coluna:'ABC Teclado'},
   {key:'violao',label:'Violão',icon:'🎸',coluna:'ABC Violão'},
   {key:'baixo',label:'Baixo',icon:'🎼',coluna:'ABC Baixo'},
@@ -8125,12 +8125,12 @@ function ritmoMarksOf(page){
 }
 async function ritEnsureLoaded(){
   const rit=ritState(); if(rit.loaded||rit.loading) return; rit.loading=true;
-  try{ const r=await fetch('ritmos.json?v=20270101c'); rit.data=await r.json(); rit.loaded=true; }catch(e){}
+  try{ const r=await fetch('ritmos.json?v=20270101d'); rit.data=await r.json(); rit.loaded=true; }catch(e){}
   rit.loading=false; renderRitmos();
 }
 function ritVersion(r,key){
   const v=(r.instrumentos&&r.instrumentos[key])||{};
-  if(key==='piano'&&!v.md&&!v.me&&(r.md||r.me)) return {md:r.md||'',me:r.me||''};
+  if(key==='piano'&&!v.abc&&!v.md&&!v.me&&(r.md||r.me)) return {md:r.md||'',me:r.me||''};
   return v;
 }
 function ritHasVersion(r,key){
@@ -8320,13 +8320,19 @@ async function ritSaveAbc(r,key,btn){
   const ta=document.getElementById('ritAbcText');
   const texto=(ta?ta.value:ritDraftText(r,key)).trim();
   if(!texto){ alert('O campo ABC está vazio — escreva o padrão antes de salvar.'); return; }
-  // colunas da planilha Ritmos (piano grava MD e ME, uma em cada coluna)
+  // colunas da planilha Ritmos: piano com ABC completo de duas
+  // vozes (X: + V:1/V:2) grava em "Piano - duas mãos"; piano
+  // em MD:/ME: grava nas colunas Piano MD e Piano ME.
   let envios=[];
   if(key==='piano'){
     const v=ritParseDraft(r,key,texto);
-    if(v.md) envios.push({coluna:'pianoMD',abc:v.md,nome:'Piano MD'});
-    if(v.me) envios.push({coluna:'pianoME',abc:v.me,nome:'Piano ME'});
-    if(!envios.length){ alert('Não achei MD:/ME: no campo. Escreva assim:\n\nMD: zczc\nME: czcz'); return; }
+    if(v.abc&&/^V:/m.test(texto)){
+      envios.push({coluna:'pianoDuasMaos',abc:texto,nome:'Piano - duas mãos'});
+    }else{
+      if(v.md) envios.push({coluna:'pianoMD',abc:v.md,nome:'Piano MD'});
+      if(v.me) envios.push({coluna:'pianoME',abc:v.me,nome:'Piano ME'});
+    }
+    if(!envios.length){ alert('Não achei MD:/ME: nem ABC completo no campo. Escreva assim:\n\nMD: zczc\nME: czcz\n\nou cole o ABC completo com X: e V:1/V:2 (salva em Piano - duas mãos).'); return; }
   }else{
     envios.push({coluna:key,abc:texto,nome:inst.label});
   }
@@ -8352,7 +8358,7 @@ async function ritSaveAbc(r,key,btn){
     // atualiza a versão na tela e limpa o rascunho
     if(!r.instrumentos) r.instrumentos={};
     r.instrumentos[key]=ritParseDraft(r,key,texto);
-    if(key==='piano'){ r.md=r.instrumentos[key].md||''; r.me=r.instrumentos[key].me||''; }
+    if(key==='piano'&&!r.instrumentos[key].abc){ r.md=r.instrumentos[key].md||''; r.me=r.instrumentos[key].me||''; }
     delete ritState().drafts[r.id+':'+key];
     renderRitmos();
     showToast('✅ ABC salvo na planilha Ritmos: '+r.nome+' ('+envios.map(e=>e.nome).join(' e ')+').');
@@ -8463,10 +8469,10 @@ function renderRitmos(){
       ${rit.abcVisible?`
       <div class="mt-2">
         <label for="ritAbcText" class="text-[11px] font-bold text-orange-900">Notação ABC — ${inst.icon} ${inst.label} (editável)</label>
-        <textarea id="ritAbcText" rows="${Math.min(10,Math.max(3,abcTexto.split('\n').length+1))}" spellcheck="false" placeholder="${key==='piano'?'MD: zczc&#10;ME: czcz':'Escreva o padrão em ABC, ex.: z c c c — ou cole o ABC completo com X: e V:1/V:2'}" class="w-full mt-1 px-3 py-2 rounded-lg border border-orange-200 bg-orange-50/40 text-xs font-mono focus:outline-none focus:border-orange-400">${escapeHtml(abcTexto)}</textarea>
+        <textarea id="ritAbcText" rows="${Math.min(10,Math.max(3,abcTexto.split('\n').length+1))}" spellcheck="false" placeholder="${key==='piano'?'MD: zczc&#10;ME: czcz&#10;— ou cole o ABC completo com X: e V:1/V:2 (duas mãos juntas)':'Escreva o padrão em ABC, ex.: z c c c — ou cole o ABC completo com X: e V:1/V:2'}" class="w-full mt-1 px-3 py-2 rounded-lg border border-orange-200 bg-orange-50/40 text-xs font-mono focus:outline-none focus:border-orange-400">${escapeHtml(abcTexto)}</textarea>
         <div class="flex flex-wrap items-center gap-2 mt-1.5">
           <button type="button" data-rit-save-abc class="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold">💾 Salvar na planilha</button>
-          <span id="ritAbcAviso" class="text-[11px] text-notion-muted">${abcEditado?'Editado — prévia na partitura e no ▶ tocar. Ainda não gravado.':'Editar atualiza a partitura e o ▶ tocar na hora; só grava no botão Salvar.'}</span>
+          <span id="ritAbcAviso" class="text-[11px] text-notion-muted">${abcEditado?'Editado — prévia na partitura e no ▶ tocar. Ainda não gravado.':'Editar atualiza a partitura e o ▶ tocar na hora; só grava no botão Salvar.'}${key==='piano'?' Piano: ABC completo (X: + V:1/V:2) salva na coluna <strong>Piano - duas mãos</strong>; MD:/ME: salva nas colunas Piano MD e Piano ME.':''}</span>
         </div>
       </div>`:''}
     </div>`;
