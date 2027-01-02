@@ -229,7 +229,7 @@
           <span aria-hidden="true">🔄</span>
           <span>Atualizar página</span>
         </span>
-        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · planilha de ritmos</span>
+        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-notion-border/70 text-notion-muted">versão 01/01/2027 · canção violão</span>
       </button>
 
       <div id="sidebarSheetsManualActions" class="hidden grid-cols-2 gap-1.5 pt-0.5">
@@ -8124,7 +8124,7 @@ function ritmoMarksOf(page){
 }
 async function ritEnsureLoaded(){
   const rit=ritState(); if(rit.loaded||rit.loading) return; rit.loading=true;
-  try{ const r=await fetch('ritmos.json?v=20270101b'); rit.data=await r.json(); rit.loaded=true; }catch(e){}
+  try{ const r=await fetch('ritmos.json?v=20270101c'); rit.data=await r.json(); rit.loaded=true; }catch(e){}
   rit.loading=false; renderRitmos();
 }
 function ritVersion(r,key){
@@ -8160,6 +8160,7 @@ function ritClose(){ const rit=ritState(); rit.openId=null; rit.openInstrument=n
 function ritSetInstrument(key){ ritState().openInstrument=key; ritStop(); renderRitmos(); }
 function ritAbc(r,key){
   const v=ritVersion(r,key);
+  if(v.abc&&/^X:/m.test(String(v.abc))) return String(v.abc); // ABC completo (ex.: violão, duas vozes)
   const head=['X:'+r.id,'T:'+r.nome,'M:'+r.compasso,'L:'+(r.unidade||'1/4')];
   if(v.md||v.me){
     return head.concat(['K:C','%%score (1 2)',
@@ -8173,17 +8174,36 @@ function ritAbc(r,key){
 }
 let ritAudioCtx=null, ritTimers=[];
 function ritStop(){ ritTimers.forEach(t=>clearTimeout(t)); ritTimers=[]; ritState().playing=null; }
+function ritNoteMidi(tok){
+  const m=String(tok).match(/^([\^_=]*)([a-gA-G])([,']*)/); if(!m) return null;
+  const semi={c:0,d:2,e:4,f:5,g:7,a:9,b:11}[m[2].toLowerCase()];
+  let oct=(m[2]===m[2].toUpperCase())?4:5;
+  oct-=((m[3].match(/,/g)||[]).length); oct+=((m[3].match(/'/g)||[]).length);
+  let acc=0; for(const ch of m[1]){ if(ch==='^')acc++; else if(ch==='_')acc--; }
+  return (oct+1)*12+semi+acc;
+}
+function ritDurVal(d){
+  if(!d) return 1;
+  if(d.startsWith('/')) return 1/(parseInt(d.slice(1))||2);
+  if(d.includes('/')){const[a,b]=d.split('/');return (parseInt(a)||1)/(parseInt(b)||2);}
+  return parseInt(d)||1;
+}
 function ritParsePattern(pat){
-  // devolve [{t:tempos, dur:tempos}] das notas (z=pausa não toca)
-  const out=[]; let t=0; const toks=String(pat||'').replace(/\s+/g,'').match(/z[0-9/]*|[a-gA-G][,']*[0-9/]*/g)||[];
+  // devolve [{t,dur,midis}] — acordes [..] contam como um evento; z=pausa
+  const out=[]; let t=0;
+  const toks=String(pat||'').match(/\[[^\]]*\][0-9/]*|z[0-9/]*|[\^_=]*[a-gA-G][,']*[0-9/]*/g)||[];
   toks.forEach(tok=>{
-    const m=tok.match(/^([za-gA-G][,']*)([0-9]*(?:\/[0-9]*)?)$/); if(!m) return;
-    let d=m[2]; let f=1;
-    if(d.startsWith('/')) f=1/(parseInt(d.slice(1))||2);
-    else if(d.includes('/')){const[a,b]=d.split('/');f=(parseInt(a)||1)/(parseInt(b)||2);}
-    else if(d) f=parseInt(d);
-    if(m[1][0]!=='z') out.push({t:t,dur:f});
-    t+=f;
+    if(tok[0]==='['){
+      const close=tok.indexOf(']');
+      const inside=tok.slice(1,close), dur=ritDurVal(tok.slice(close+1));
+      const midis=(inside.match(/[\^_=]*[a-gA-G][,']*/g)||[]).map(ritNoteMidi).filter(x=>x!==null);
+      if(midis.length) out.push({t:t,dur:dur,midis:midis});
+      t+=dur; return;
+    }
+    const m=tok.match(/^(z|[\^_=]*[a-gA-G][,']*)([0-9]*(?:\/[0-9]*)?)$/); if(!m) return;
+    const dur=ritDurVal(m[2]);
+    if(m[1][0]!=='z'){ const midi=ritNoteMidi(m[1]); out.push({t:t,dur:dur,midis:midi===null?[]:[midi]}); }
+    t+=dur;
   });
   return {notes:out,total:t};
 }
@@ -8214,7 +8234,8 @@ function ritPlay(r,key){
     const g=ctx.createGain(); g.gain.value=gain;
     src.connect(g).connect(ctx.destination); src.start(ctx.currentTime+start);
   };
-  for(let rep=0;rep<4;rep++){
+  const reps=v.abc?1:4;
+  for(let rep=0;rep<reps;rep++){
     const off=rep*total*beat;
     if(key==='bateria'){
       md.notes.forEach(n=>noise(off+n.t*beat,0.15,0.35));
@@ -8222,12 +8243,16 @@ function ritPlay(r,key){
     }else if(key==='baixo'){
       md.notes.forEach(n=>tone(130.81,off+n.t*beat,n.dur*beat,0.3));
       me.notes.forEach(n=>tone(98,off+n.t*beat,n.dur*beat,0.25));
+    }else if(v.abc){
+      const freq=m=>440*Math.pow(2,(m-69)/12);
+      md.notes.forEach(n=>n.midis.forEach(m=>tone(freq(m),off+n.t*beat,n.dur*beat,0.10)));
+      me.notes.forEach(n=>n.midis.forEach(m=>tone(freq(m-12),off+n.t*beat,n.dur*beat,0.20)));
     }else{
       md.notes.forEach(n=>{ [261.63,329.63,392.0].forEach(f=>tone(f,off+n.t*beat,n.dur*beat,0.12)); });
       me.notes.forEach(n=>tone(130.81,off+n.t*beat,n.dur*beat,0.22));
     }
   }
-  ritTimers.push(setTimeout(()=>{ rit.playing=null; renderRitmos(); },4*total*beat*1000+200));
+  ritTimers.push(setTimeout(()=>{ rit.playing=null; renderRitmos(); },reps*total*beat*1000+200));
 }
 function renderRitmos(){
   const sec=document.getElementById('ritmosSection'); if(!sec) return;
@@ -8307,7 +8332,7 @@ function renderRitmos(){
     const has=ritHasVersion(open,key);
     const v=ritVersion(open,key);
     const m=ritMark(page,open.id,key);
-    const abcTexto=(v.md||v.me)?`MD: ${v.md||'—'} · ME: ${v.me||'—'}`:String(v.abc||v.padrao||'');
+    const abcTexto=v.abc?String(v.abc):((v.md||v.me)?`MD: ${v.md||'—'} · ME: ${v.me||'—'}`:String(v.padrao||''));
     detail.innerHTML=`<div class="bg-white border border-orange-300 rounded-lg px-3.5 py-3 mt-2">
       <div class="flex flex-wrap items-center gap-2">
         <button type="button" data-rit-close class="text-xs font-bold text-orange-800 hover:underline">← Voltar à lista</button>
@@ -8324,7 +8349,7 @@ function renderRitmos(){
       <div class="flex flex-wrap items-center gap-2 mt-3">
         <button type="button" data-rit-play class="px-3 py-1.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-800 text-xs font-bold hover:bg-orange-100">${rit.playing===open.id+':'+key?'⏹ parar':'▶ tocar'}</button>
         <button type="button" data-rit-mark-detail class="${lmStatusBtnClass(m.s)}">${inst.icon} ${lmStatusBtnHtml(m.s,m.d)}</button>
-        <span class="text-[11px] text-notion-muted">${escapeHtml(abcTexto)}</span>
+        ${v.abc?`<pre class="w-full text-[11px] text-notion-muted bg-notion-hover/60 rounded-lg px-3 py-2 overflow-x-auto whitespace-pre">${escapeHtml(abcTexto)}</pre>`:`<span class="text-[11px] text-notion-muted">${escapeHtml(abcTexto)}</span>`}
       </div>
       <div id="ritScoreDetail" class="mt-1 overflow-x-auto"></div>`
       :`<p class="text-xs text-notion-muted mt-3">Sem versão cadastrada ainda para <strong>${inst.label}</strong>. Cadastre o padrão em ABC na planilha separada <strong>Ritmos</strong> (<a href="https://docs.google.com/spreadsheets/d/1jQu5Mltln_h0anLCi1H1MAwAFL-8irOoXHlt2WlO3-c/edit" target="_blank" rel="noopener" class="underline font-semibold">abrir planilha de ritmos</a>), coluna <strong>${escapeHtml(inst.coluna)}</strong>, na linha do ritmo #${open.id}.</p>`}

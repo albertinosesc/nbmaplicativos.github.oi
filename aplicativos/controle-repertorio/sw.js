@@ -3,7 +3,7 @@
  * o cache é só reserva para uso offline.
  * (Antes era cache-first e segurava a página antiga para sempre.)
  */
-const CACHE_NAME = 'controle-repertorio-v20270101p';
+const CACHE_NAME = 'controle-repertorio-v20270101q';
 const OFFLINE_URLS = ['./index1.html', './index.html', './habilidades.json', './pdf.html', './abc.html'];
 
 self.addEventListener('install', (event) => {
